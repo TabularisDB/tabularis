@@ -18,11 +18,11 @@ use super::{
     RecordRpcCommand, RpcCommand, TunnelRpcCommand, WriteUnlockRpcCommand,
 };
 use crate::application::{
-    connections::ConnectionCommand, database_objects::DatabaseObjectCommand,
-    database_transfers::DatabaseTransferCommand, generic_exports::GenericExportCommand,
-    metadata::MetadataCommand, notebooks::NotebookCommand, productivity::ProductivityCommand,
-    queries::QueryCommand, records::RecordCommand, ApplicationApi, ApplicationRequestContext,
-    ConnectionAccessTarget, DatabaseCheck,
+    access_control::AdmittedConnectionTarget, connections::ConnectionCommand,
+    database_objects::DatabaseObjectCommand, database_transfers::DatabaseTransferCommand,
+    generic_exports::GenericExportCommand, metadata::MetadataCommand, notebooks::NotebookCommand,
+    productivity::ProductivityCommand, queries::QueryCommand, records::RecordCommand,
+    ApplicationApi, ApplicationRequestContext, ConnectionAccessTarget, DatabaseCheck,
 };
 use crate::models::ConnectionParams;
 use crate::routine_debug::DebugCommand;
@@ -578,12 +578,17 @@ fn write_unlock_access(cmd: WriteUnlockRpcCommand) -> TenantAccess {
 /// (`AllowSession`, `CatalogueFiltered`, `SessionJobOnly`, or an optional connection
 /// ID that was omitted), `Ok(Some(targets))` when admission/result checks must run,
 /// or `Err(TenantAccessDenied)` / `Err(InvalidPayload)`.
+pub(super) struct ResolvedTenantTargets {
+    pub checks: Vec<ConnectionAccessTarget>,
+    pub admitted: Vec<AdmittedConnectionTarget>,
+}
+
 pub(super) async fn resolve_targets(
     application: &dyn ApplicationApi,
     command: RpcCommand,
     context: &ApplicationRequestContext,
     body: &[u8],
-) -> Result<Option<Vec<ConnectionAccessTarget>>, InvocationError> {
+) -> Result<Option<ResolvedTenantTargets>, InvocationError> {
     match access(command) {
         TenantAccess::AllowSession | TenantAccess::CatalogueFiltered => return Ok(None),
         TenantAccess::DenyFailClosed => return Err(InvocationError::TenantAccessDenied),
@@ -597,6 +602,7 @@ pub(super) async fn resolve_targets(
     }
 
     let mut resolved = Vec::with_capacity(raw_targets.len());
+    let mut admitted = Vec::with_capacity(raw_targets.len());
     for raw in raw_targets {
         let params = application
             .connection_params_for_authorization(context.clone(), &raw.connection_id)
@@ -608,12 +614,23 @@ pub(super) async fn resolve_targets(
             return Err(InvocationError::TenantAccessDenied);
         };
         if raw.require_effective_database {
+            let explicit_database = raw
+                .explicit_database
+                .as_deref()
+                .map(str::trim)
+                .filter(|db| !db.is_empty())
+                .map(str::to_string);
             let effective_dbs = resolve_effective_databases(
                 &params,
                 raw.explicit_database.as_deref(),
                 raw.explicit_schema.as_deref(),
             )
             .await;
+            admitted.push(AdmittedConnectionTarget {
+                connection_id: raw.connection_id.clone(),
+                database_scoped: true,
+                explicit_database,
+            });
             for effective_db in effective_dbs {
                 resolved.push(ConnectionAccessTarget {
                     connection_id: raw.connection_id.clone(),
@@ -621,6 +638,11 @@ pub(super) async fn resolve_targets(
                 });
             }
         } else {
+            admitted.push(AdmittedConnectionTarget {
+                connection_id: raw.connection_id.clone(),
+                database_scoped: false,
+                explicit_database: None,
+            });
             resolved.push(ConnectionAccessTarget {
                 connection_id: raw.connection_id,
                 database_check: DatabaseCheck::ConnectionOnly,
@@ -628,7 +650,10 @@ pub(super) async fn resolve_targets(
         }
     }
 
-    Ok(Some(resolved))
+    Ok(Some(ResolvedTenantTargets {
+        checks: resolved,
+        admitted,
+    }))
 }
 
 fn decode_raw_targets(

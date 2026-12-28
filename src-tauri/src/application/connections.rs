@@ -579,7 +579,11 @@ pub(crate) fn resolve_saved_connection_params(
     }
     let saved_name = saved.name.clone();
     let mut params = saved.params;
-    super::missing_database::apply_live_selection(runtime, connection_id, &mut params.database);
+    super::missing_database::apply_live_selection_authorized(
+        runtime,
+        connection_id,
+        &mut params.database,
+    )?;
     super::read_only::prepare_params(&mut params);
     if !managed {
         restore_secrets_for_connect(runtime, connection_id, &mut params)?;
@@ -2577,19 +2581,16 @@ async fn list_databases(
         // Reuse (or silently refresh) the active session token when listing
         // databases for a saved connection whose IAM inputs have not changed,
         // avoiding an unnecessary MFA prompt when opening/editing the modal.
-        let can_reuse_active = request
-            .connection_id
-            .as_deref()
-            .and_then(|conn_id| {
-                let saved = find_connection(&load_file(runtime).ok()?, conn_id).ok()?;
-                if crate::rds_iam_auth::iam_token_inputs_changed(&saved.params, &request.params) {
-                    return None;
-                }
-                match crate::rds_iam_auth::global_cache().lookup(session_id, conn_id) {
-                    crate::rds_iam_auth::TokenLookup::Missing => None,
-                    _ => Some(conn_id.to_string()),
-                }
-            });
+        let can_reuse_active = request.connection_id.as_deref().and_then(|conn_id| {
+            let saved = find_connection(&load_file(runtime).ok()?, conn_id).ok()?;
+            if crate::rds_iam_auth::iam_token_inputs_changed(&saved.params, &request.params) {
+                return None;
+            }
+            match crate::rds_iam_auth::global_cache().lookup(session_id, conn_id) {
+                crate::rds_iam_auth::TokenLookup::Missing => None,
+                _ => Some(conn_id.to_string()),
+            }
+        });
         if let Some(conn_id) = can_reuse_active {
             let runtime_for_token = runtime.clone();
             let mut params_for_token = request.params.clone();

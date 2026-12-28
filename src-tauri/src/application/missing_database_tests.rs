@@ -442,3 +442,139 @@ async fn live_selections_are_partitioned_per_tenant_and_cleaned_independently() 
         DatabaseSelection::Multiple(vec!["db1".into(), "db2".into()])
     );
 }
+
+#[tokio::test]
+async fn unnamed_missing_database_error_uses_tenant_live_selection() {
+    use crate::application::access_control::scope_tenant_cache;
+
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime_in(temp.path());
+    let conn_id = "tenant-unnamed-1046";
+    save_as(
+        &runtime,
+        conn_id,
+        DatabaseSelection::Multiple(vec!["app".into(), "analytics".into()]),
+    );
+
+    scope_tenant_cache(Some("tenant-a".into()), async {
+        remember_live_selection(
+            &runtime,
+            conn_id,
+            DatabaseSelection::Single("analytics".into()),
+        );
+        // 1046 has no database name in the error text; in tenant mode it must
+        // resolve to the tenant's live primary ("analytics"), not saved "app".
+        let resolved = named_database(
+            &runtime,
+            conn_id,
+            None,
+            "error returned from database: 1046 (3D000): No database selected",
+        )
+        .await;
+        assert_eq!(resolved, Some("analytics".to_string()));
+        clear_live_selection_for_tenant(&runtime, "tenant-a", conn_id);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn tenant_prune_reopen_never_opens_pool_for_unauthorized_database() {
+    use crate::application::access_control::{
+        scope_tenant_request, AccessGrant, AccessGrantStore, AuthenticatedPrincipal,
+    };
+    use crate::pool_manager::{
+        close_pools_for_connection_id, get_sqlite_pool_with_id, has_pool,
+        sqlite_pool_count_for_tenant_test,
+    };
+    use tempfile::NamedTempFile;
+
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime_in(temp.path());
+    let state = std::sync::Arc::new(crate::runtime::state::ApplicationState::default());
+
+    let app_file = NamedTempFile::new().unwrap();
+    let secret_file = NamedTempFile::new().unwrap();
+    let app_path = app_file.path().to_str().unwrap().to_string();
+    let secret_path = secret_file.path().to_str().unwrap().to_string();
+    let conn_id = format!("tenant-reopen-auth-{}", ulid::Ulid::new());
+
+    let sqlite_saved = SavedConnection {
+        id: conn_id.clone(),
+        name: "Conn".into(),
+        params: ConnectionParams {
+            driver: "sqlite".into(),
+            database: DatabaseSelection::Multiple(vec![app_path.clone(), secret_path.clone()]),
+            ..Default::default()
+        },
+        plugin_secret_keys: Vec::new(),
+        group_id: None,
+        sort_order: None,
+        detect_json_in_text_columns: None,
+        appearance: None,
+        tag_ids: None,
+        environment: None,
+        managed: false,
+        managed_by: None,
+    };
+    crate::persistence::save_connections_file(
+        &runtime.paths.connections_file(),
+        &ConnectionsFile {
+            connections: vec![sqlite_saved],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let grants = std::sync::Arc::new(AccessGrantStore::empty());
+    let grant = AccessGrant {
+        tenant_id: "tenant-a".into(),
+        subject_type: crate::application::access_control::GrantSubjectType::User,
+        subject_id: "alice".into(),
+        connection_id: conn_id.clone(),
+        allowed_databases: Some(vec![app_path.clone()]),
+    };
+    grants.commit_upsert(temp.path(), grant).unwrap();
+    let alice = AuthenticatedPrincipal::new("tenant-a", "alice").unwrap();
+
+    let mut app_params = ConnectionParams {
+        driver: "sqlite".into(),
+        database: DatabaseSelection::Multiple(vec![app_path.clone(), secret_path.clone()]),
+        connection_id: Some(conn_id.clone()),
+        ..Default::default()
+    };
+    app_params.connection_id = Some(conn_id.clone());
+
+    let secret_params = ConnectionParams {
+        driver: "sqlite".into(),
+        database: DatabaseSelection::Single(secret_path.clone()),
+        connection_id: Some(conn_id.clone()),
+        ..Default::default()
+    };
+
+    scope_tenant_request(alice, Some(grants), async {
+        // Open a pool for the authorized primary (`app_path`) so `had_pool` is true.
+        get_sqlite_pool_with_id(&app_params, Some(&conn_id))
+            .await
+            .unwrap();
+        assert!(has_pool(&app_params, Some(&conn_id)).await);
+
+        // Prune `app_path`, leaving `secret_path` as the tenant's live selection.
+        note_missing_database(&runtime, &state, None, &conn_id, &app_path).await;
+
+        // Give any spawned recovery task plenty of time to run.
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+
+        assert!(
+            !has_pool(&secret_params, Some(&conn_id)).await,
+            "spawned pool recovery must not open a pool for unauthorized secret database"
+        );
+        assert_eq!(
+            sqlite_pool_count_for_tenant_test("tenant-a", &conn_id).await,
+            0
+        );
+        clear_live_selection_for_tenant(&runtime, "tenant-a", &conn_id);
+    })
+    .await;
+
+    close_pools_for_connection_id("sqlite", &conn_id).await;
+}

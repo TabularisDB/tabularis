@@ -1264,4 +1264,70 @@ mod bounded_close_tests {
         assert!(map.contains_key(&prefixed_b));
         assert!(map.contains_key("mysql:conn:c1:db1"));
     }
+
+    #[tokio::test]
+    async fn detached_tenant_pool_remains_usable_for_active_owner_during_narrowing_and_eviction() {
+        use crate::application::access_control::scope_tenant_cache;
+        use crate::pool_manager::{
+            detach_all_pools_for_tenant_connection, evict_lru_tenant_pool, get_sqlite_pool_with_id,
+            has_pool, PoolEntry,
+        };
+        use tempfile::NamedTempFile;
+
+        let db_file = NamedTempFile::new().expect("temp sqlite file");
+        let conn_id = format!("detach-narrow-sqlite-{}", ulid::Ulid::new());
+        let params = ConnectionParams {
+            driver: "sqlite".to_string(),
+            database: DatabaseSelection::Single(db_file.path().to_str().unwrap().to_string()),
+            connection_id: Some(conn_id.clone()),
+            ..Default::default()
+        };
+
+        // Simulate a still-authorized request obtaining a tenant pool right before
+        // concurrent grant narrowing runs teardown, then acquiring a connection.
+        let held_pool = scope_tenant_cache(Some("tenant-narrow".to_string()), async {
+            get_sqlite_pool_with_id(&params, Some(&conn_id))
+                .await
+                .unwrap()
+        })
+        .await;
+
+        detach_all_pools_for_tenant_connection("tenant-narrow", &conn_id).await;
+
+        // Registry entry is removed so new lookups open a fresh pool...
+        scope_tenant_cache(Some("tenant-narrow".to_string()), async {
+            assert!(!has_pool(&params, Some(&conn_id)).await);
+        })
+        .await;
+
+        // ...while the already-obtained Pool clone still acquires cleanly without PoolClosed.
+        assert!(!held_pool.is_closed());
+        let mut conn = held_pool
+            .acquire()
+            .await
+            .expect("detached pool must remain acquirable by an existing owner");
+        let row: (i64,) = sqlx::query_as("SELECT 1")
+            .fetch_one(&mut *conn)
+            .await
+            .expect("query on detached pool must succeed");
+        assert_eq!(row.0, 1);
+        drop(conn);
+
+        // Likewise, dropping an LRU-evicted cache entry without `.close()` keeps an
+        // actively held pool handle usable until the owner drops it.
+        let tenant_hash = crate::application::access_control::tenant_scope_hash("tenant-evict");
+        let mut map = HashMap::new();
+        map.insert(
+            format!("tenant:{tenant_hash}:sqlite:conn:{conn_id}:db"),
+            PoolEntry::new(held_pool.clone()),
+        );
+        let evicted = evict_lru_tenant_pool(&mut map, 1);
+        assert!(evicted.is_some());
+        drop(evicted);
+        assert!(!held_pool.is_closed());
+        let _conn_after_evict = held_pool
+            .acquire()
+            .await
+            .expect("LRU-detached pool must remain acquirable by an existing owner");
+    }
 }

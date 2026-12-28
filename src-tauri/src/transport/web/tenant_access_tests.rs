@@ -3878,3 +3878,217 @@ async fn tenant_live_selection_prune_cannot_escape_allowed_databases() {
         "execution-time live selection must never redirect to unauthorized secret_db"
     );
 }
+
+#[tokio::test]
+async fn post_admission_live_prune_never_falls_back_to_unauthorized_saved_primary() {
+    let harness = TenantTestHarness::start(AccessScope::Tenant).await;
+    let driver_id = "fake_tenant_post_admit_live_prune_abc";
+    let driver = FakeTenantDriver::new(driver_id, true);
+    crate::drivers::registry::register_driver(driver.clone()).await;
+
+    // Saved selection is [db_a, db_b, db_c]; Alice is only granted db_b.
+    let conn_id = harness
+        .provision_connection(
+            "abc-live-prune-conn",
+            driver_id,
+            json!(["db_a", "db_b", "db_c"]),
+        )
+        .await;
+    assert_eq!(
+        harness
+            .put_grant("tenant-a", "alice", &conn_id, Some(vec!["db_b".into()]))
+            .await
+            .status(),
+        200
+    );
+
+    let runtime = RuntimeContext::new(
+        Arc::new(FixedRuntimePaths::new(
+            harness._temp.path().into(),
+            harness._temp.path().into(),
+        )),
+        Arc::new(NoopRuntimeEvents),
+        Arc::new(MemorySecrets::default()),
+    );
+
+    // Tenant's live selection starts as [db_b, db_c] (db_a was pruned earlier).
+    crate::application::access_control::scope_tenant_cache(Some("tenant-a".to_string()), async {
+        crate::application::missing_database::remember_live_selection(
+            &runtime,
+            &conn_id,
+            crate::models::DatabaseSelection::Multiple(vec!["db_b".into(), "db_c".into()]),
+        );
+    })
+    .await;
+
+    let (cookie, csrf, _) = harness.sign_in(Some("tenant-a"), "alice").await;
+
+    // Pause execute_query (omitting `database`) right after admission of db_b.
+    let hook = harness
+        .state
+        .access_grants
+        .install_test_hook("req-abc-after-admit", TenantHookPoint::AfterAdmission);
+
+    let client = harness.client.clone();
+    let base = harness.base_url.clone();
+    let cookie_req = cookie.clone();
+    let csrf_req = csrf.clone();
+    let conn_req = conn_id.clone();
+    let rpc_task = tokio::spawn(async move {
+        let resp = client
+            .post(format!("{base}/api/v1/rpc/execute_query"))
+            .header("Cookie", cookie_req)
+            .header("Origin", &base)
+            .header(CSRF_HEADER_NAME, csrf_req)
+            .header(PROXY_SECRET_HEADER_NAME, PROXY_SECRET)
+            .header(PROXY_USER_HEADER_NAME, "alice")
+            .header(PROXY_TENANT_HEADER_NAME, "tenant-a")
+            .header("x-request-id", "req-abc-after-admit")
+            .json(&json!({ "connectionId": conn_req, "query": "SELECT 1" }))
+            .send()
+            .await
+            .unwrap();
+        let status = resp.status().as_u16();
+        let body: Value = resp.json().await.unwrap();
+        (status, body)
+    });
+
+    hook.reached.await.expect("request reached AfterAdmission");
+
+    // While paused, prune db_b so live selection becomes [db_c] (unauthorized),
+    // while saved primary db_a is ALSO unauthorized.
+    crate::application::access_control::scope_tenant_cache(Some("tenant-a".to_string()), async {
+        crate::application::missing_database::note_missing_database(
+            &runtime,
+            &harness.state,
+            None,
+            &conn_id,
+            "db_b",
+        )
+        .await;
+    })
+    .await;
+
+    let _ = hook.release.send(());
+    let (status, body) = rpc_task.await.unwrap();
+    assert_eq!(
+        status, 403,
+        "pruning admitted db_b to [db_c] must fail closed instead of running saved db_a: {body}"
+    );
+    assert_eq!(body["error"]["code"], "tenant_access_denied");
+    assert!(
+        driver.calls().is_empty(),
+        "driver must not execute on unauthorized db_a or db_c: {:?}",
+        driver.calls()
+    );
+
+    // Explicit authorized override ("db_b") must still work even when saved
+    // primary db_a and live primary db_c are both unauthorized.
+    let (status, body) = harness
+        .rpc(
+            &cookie,
+            &csrf,
+            Some("tenant-a"),
+            "alice",
+            "execute_query",
+            json!({ "connectionId": conn_id, "database": "db_b", "query": "SELECT 1" }),
+        )
+        .await;
+    assert_eq!(
+        status, 200,
+        "explicit authorized database override must still succeed: {body}"
+    );
+    assert_eq!(
+        driver
+            .calls()
+            .iter()
+            .map(|call| call.database.as_str())
+            .collect::<Vec<_>>(),
+        vec!["db_b"]
+    );
+}
+
+#[tokio::test]
+async fn group_change_session_rotation_cancels_inflight_rpc_for_old_principal() {
+    let harness = TenantTestHarness::start(AccessScope::Tenant).await;
+    let driver_id = "fake_tenant_group_rotation_cancel";
+    let driver = FakeTenantDriver::new(driver_id, true);
+    crate::drivers::registry::register_driver(driver.clone()).await;
+
+    let conn_id = harness
+        .provision_connection("eng-only-conn", driver_id, json!(["eng_db"]))
+        .await;
+    // Grant only to group "eng" (no direct user grant for Alice).
+    let grant_resp = harness
+        .put_group_grant("tenant-a", "eng", &conn_id, Some(vec!["eng_db"]))
+        .await;
+    assert_eq!(grant_resp.status(), 200);
+
+    let (alice_cookie, alice_csrf, _) = harness
+        .sign_in_with_groups(Some("tenant-a"), "alice", Some("eng"))
+        .await;
+
+    // Pause Alice's group-authorized execute_query right after admission (the
+    // task already captured principal with groups=["eng"] and the group grant
+    // itself remains unchanged).
+    let hook = harness
+        .state
+        .access_grants
+        .install_test_hook("req-group-rotate", TenantHookPoint::AfterAdmission);
+
+    let client = harness.client.clone();
+    let base = harness.base_url.clone();
+    let cookie_req = alice_cookie.clone();
+    let csrf_req = alice_csrf.clone();
+    let conn_req = conn_id.clone();
+    let rpc_task = tokio::spawn(async move {
+        let resp = client
+            .post(format!("{base}/api/v1/rpc/execute_query"))
+            .header("Cookie", cookie_req)
+            .header("Origin", &base)
+            .header(CSRF_HEADER_NAME, csrf_req)
+            .header(PROXY_SECRET_HEADER_NAME, PROXY_SECRET)
+            .header(PROXY_USER_HEADER_NAME, "alice")
+            .header(PROXY_TENANT_HEADER_NAME, "tenant-a")
+            .header(PROXY_GROUPS_HEADER_NAME, "eng")
+            .header("x-request-id", "req-group-rotate")
+            .json(&json!({ "connectionId": conn_req, "database": "eng_db", "query": "SELECT 1" }))
+            .send()
+            .await
+            .unwrap();
+        let status = resp.status().as_u16();
+        let body: Value = resp.json().await.unwrap();
+        (status, body)
+    });
+
+    hook.reached.await.expect("request reached AfterAdmission");
+
+    // Gateway removes "eng" from Alice's groups on a request carrying the same cookie.
+    let rotate_resp = harness
+        .client
+        .get(format!("{}/api/v1/session", harness.base_url))
+        .header("Cookie", &alice_cookie)
+        .header(PROXY_SECRET_HEADER_NAME, PROXY_SECRET)
+        .header(PROXY_USER_HEADER_NAME, "alice")
+        .header(PROXY_TENANT_HEADER_NAME, "tenant-a")
+        .header(PROXY_GROUPS_HEADER_NAME, "ops")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rotate_resp.status(), 200);
+
+    // Release the hook in case the task hadn't been aborted yet, then confirm
+    // the in-flight RPC was cancelled and never reached the driver.
+    let _ = hook.release.send(());
+    let (status, body) = rpc_task.await.unwrap();
+    assert_eq!(
+        status, 403,
+        "in-flight RPC for rotated session must be cancelled with 403: {body}"
+    );
+    assert_eq!(body["error"]["code"], "tenant_access_denied");
+    assert!(
+        driver.calls().is_empty(),
+        "cancelled in-flight RPC must never reach the driver: {:?}",
+        driver.calls()
+    );
+}

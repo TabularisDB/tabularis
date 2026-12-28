@@ -187,6 +187,76 @@ pub(crate) fn apply_live_selection_raw(
     }
 }
 
+/// Apply the tenant's live selection and enforce that the resulting primary
+/// database is authorized for the active tenant principal.
+///
+/// Unlike [`apply_live_selection`], this fails closed (`TENANT_ACCESS_DENIED`)
+/// if neither the live selection's primary database nor an explicitly admitted
+/// database override is authorized, preventing a concurrent live-selection prune
+/// from falling back to an unauthorized saved primary database.
+pub(crate) fn apply_live_selection_authorized(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+    database: &mut DatabaseSelection,
+) -> Result<(), String> {
+    apply_live_selection_raw(runtime, connection_id, database);
+    let Some(auth) = crate::application::access_control::current_tenant_auth() else {
+        return Ok(());
+    };
+    if auth
+        .grants
+        .authorize(&auth.principal, connection_id, Some(database.primary()))
+    {
+        return Ok(());
+    }
+    if let Some(explicit_db) = auth
+        .admitted_targets
+        .iter()
+        .filter(|target| target.connection_id == connection_id)
+        .find_map(|target| target.explicit_database.as_deref())
+    {
+        if auth
+            .grants
+            .authorize(&auth.principal, connection_id, Some(explicit_db))
+        {
+            *database = DatabaseSelection::Single(explicit_db.to_string());
+            return Ok(());
+        }
+    }
+    let is_connection_only = auth
+        .admitted_targets
+        .iter()
+        .any(|target| target.connection_id == connection_id && !target.database_scoped);
+    if is_connection_only {
+        let authorized_from_selection: Vec<String> = database
+            .as_vec()
+            .into_iter()
+            .filter(|db| {
+                auth.grants
+                    .authorize(&auth.principal, connection_id, Some(db))
+            })
+            .collect();
+        if !authorized_from_selection.is_empty() {
+            *database = if authorized_from_selection.len() == 1 {
+                DatabaseSelection::Single(authorized_from_selection[0].clone())
+            } else {
+                DatabaseSelection::Multiple(authorized_from_selection)
+            };
+            return Ok(());
+        }
+        if let Some(Some(allowed)) = auth
+            .grants
+            .allowed_databases(&auth.principal, connection_id)
+        {
+            if let Some(first) = allowed.first() {
+                *database = DatabaseSelection::Single(first.clone());
+                return Ok(());
+            }
+        }
+    }
+    Err(crate::application::access_control::TENANT_ACCESS_DENIED.to_string())
+}
+
 /// Replace `database` with the reduced selection from a prune whose write
 /// failed (or tenant-scoped in-memory prune). Inside a tenant-scoped RPC,
 /// refuses to substitute a selection whose primary database is not authorized
@@ -352,7 +422,7 @@ async fn named_database(
     let connection_id = connection_label.clone();
     let explicit_database = explicit_database.map(str::to_string);
     let error = error.to_string();
-    match tokio::task::spawn_blocking(move || {
+    match crate::application::access_control::spawn_blocking_in_tenant_scope(move || {
         named_database_blocking(
             &runtime,
             &connection_id,
@@ -389,6 +459,8 @@ fn named_database_blocking(
     let crate::drivers::db_error::DbErrorClass::DatabaseNotFound { database } = class else {
         return None;
     };
+    let mut selection = saved.params.database.clone();
+    apply_live_selection_raw(runtime, connection_id, &mut selection);
     let name = if let Some(name) = database.filter(|name| !name.trim().is_empty()) {
         name
     } else if let Some(name) = explicit_database
@@ -397,7 +469,7 @@ fn named_database_blocking(
     {
         name.to_string()
     } else {
-        let name = saved.params.database.primary().trim().to_string();
+        let name = selection.primary().trim().to_string();
         if name.is_empty() {
             return None;
         }
@@ -408,7 +480,7 @@ fn named_database_blocking(
     // and the message does not name the session file. Only treat it as a
     // missing database when that file is actually gone, the same path the
     // ping stats.
-    if sqlite_session_file_is_still_there(&saved.params.driver, &saved.params.database) {
+    if sqlite_session_file_is_still_there(&saved.params.driver, &selection) {
         return None;
     }
     Some(name)
@@ -451,7 +523,7 @@ pub async fn note_missing_database(
         }
     };
     let mut selection = saved.params.database.clone();
-    apply_live_selection(runtime, connection_id, &mut selection);
+    apply_live_selection_raw(runtime, connection_id, &mut selection);
     let action = missing_database_action(&selection, database);
     // Tests park here so two prunes can both snapshot the selection before
     // either one writes it.
@@ -571,17 +643,13 @@ async fn pool_open(params: &crate::models::ConnectionParams, database: &str) -> 
 
 fn spawn_reopen(runtime: &RuntimeContext, connection_id: &str) {
     // The query or ping that noticed the drop should not wait on a fresh
-    // handshake. Recovery opens the selection committed under the file lock,
-    // including the reduced one kept in memory when that write failed.
+    // handshake. Recovery inherits both tenant cache scope and authorization
+    // context so it never opens a replacement pool for an unauthorized database.
     let runtime = runtime.clone();
     let connection_id = connection_id.to_string();
-    let tenant_scope = crate::application::access_control::current_tenant_cache_scope();
-    crate::async_rt::spawn(crate::application::access_control::scope_tenant_cache(
-        tenant_scope,
-        async move {
-            reopen_primary_pool(&runtime, &connection_id).await;
-        },
-    ));
+    crate::application::access_control::spawn_in_tenant_scope(async move {
+        reopen_primary_pool(&runtime, &connection_id).await;
+    });
 }
 
 async fn reopen_primary_pool(runtime: &RuntimeContext, connection_id: &str) {
@@ -589,7 +657,13 @@ async fn reopen_primary_pool(runtime: &RuntimeContext, connection_id: &str) {
         return;
     };
     let mut params = saved.params;
-    apply_live_selection(runtime, connection_id, &mut params.database);
+    apply_live_selection_raw(runtime, connection_id, &mut params.database);
+    if !crate::application::access_control::is_current_tenant_database_authorized(
+        connection_id,
+        params.database.primary(),
+    ) {
+        return;
+    }
     params.connection_id = Some(connection_id.to_string());
     let opened = match params.driver.as_str() {
         "mysql" => crate::pool_manager::get_mysql_pool_with_id(&params, Some(connection_id))

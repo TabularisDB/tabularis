@@ -151,7 +151,12 @@ fn remember_session_state(session_id: Option<&str>, in_transaction: bool) {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         if states.len() >= MAX_PLUGIN_SESSION_STATES && !states.contains_key(id) {
-            states.clear();
+            // Evict only non-transactional entries so live open transactions are
+            // never wiped and reported as closed to the editor.
+            states.retain(|_, &mut open| open);
+            if states.len() >= MAX_PLUGIN_SESSION_STATES && !in_transaction {
+                return;
+            }
         }
         states.insert(id.to_string(), in_transaction);
     }
@@ -1983,8 +1988,16 @@ impl DatabaseDriver for RpcDriver {
                 return serde_json::from_value(res).map_err(|e| e.to_string());
             }
         }
-        self.update_record(params, table, pk_map, col_name, new_val, schema, max_blob_size)
-            .await
+        self.update_record(
+            params,
+            table,
+            pk_map,
+            col_name,
+            new_val,
+            schema,
+            max_blob_size,
+        )
+        .await
     }
 
     async fn delete_record(

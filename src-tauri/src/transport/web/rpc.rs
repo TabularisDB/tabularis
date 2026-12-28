@@ -1761,6 +1761,9 @@ impl RpcDispatcher {
     }
 
     pub fn clear_session(&self, session_id: uuid::Uuid) {
+        if let Some(grant_store) = self.application.access_grants() {
+            grant_store.cancel_tasks_for_session(session_id);
+        }
         self.application.clear_session(session_id);
     }
 
@@ -1983,13 +1986,15 @@ impl RpcDispatcher {
                     );
                     tokio::time::timeout(deadline, invocation).await
                 }
-                Some(targets) => {
+                Some(resolved_targets) => {
                     let Some(grant_store) = self.application.access_grants() else {
                         return tenant_denial(request_id.0);
                     };
-                    let Some(_sid) = session_id else {
+                    let Some(sid) = session_id else {
                         return tenant_denial(request_id.0);
                     };
+                    let targets = resolved_targets.checks;
+                    let admitted_targets = resolved_targets.admitted;
                     let conn_ids: Vec<String> =
                         targets.iter().map(|t| t.connection_id.clone()).collect();
                     let dispatcher = self.clone();
@@ -2055,15 +2060,17 @@ impl RpcDispatcher {
                                 }
                             }
                         };
-                        let outcome = crate::application::access_control::scope_tenant_request(
-                            principal_for_task.clone(),
-                            Some(grant_store_for_task.clone()),
-                            crate::application::query_sessions::scope_grant_epoch(
-                                Some(admitted_epoch),
-                                run,
-                            ),
-                        )
-                        .await;
+                        let outcome =
+                            crate::application::access_control::scope_tenant_request_with_targets(
+                                principal_for_task.clone(),
+                                Some(grant_store_for_task.clone()),
+                                admitted_targets,
+                                crate::application::query_sessions::scope_grant_epoch(
+                                    Some(admitted_epoch),
+                                    run,
+                                ),
+                            )
+                            .await;
                         #[cfg(test)]
                         grant_store_for_task
                             .run_test_hook(
@@ -2071,13 +2078,27 @@ impl RpcDispatcher {
                                 crate::application::access_control::TenantHookPoint::BeforeResultCheck,
                             )
                             .await;
-                        if !grant_store_for_task.check_result(&principal_for_task, &targets) {
+                        if registration.is_cancelled()
+                            || !grant_store_for_task.check_result(&principal_for_task, &targets)
+                        {
                             return Err(InvocationError::TenantAccessDenied);
                         }
-                        outcome
+                        match outcome {
+                            Err(InvocationError::Application(ref err))
+                                if err.message
+                                    == crate::application::access_control::TENANT_ACCESS_DENIED =>
+                            {
+                                Err(InvocationError::TenantAccessDenied)
+                            }
+                            other => other,
+                        }
                     });
-                    let registration =
-                        grant_store.register_task(principal, conn_ids, join_handle.abort_handle());
+                    let registration = grant_store.register_task(
+                        sid,
+                        principal,
+                        conn_ids,
+                        join_handle.abort_handle(),
+                    );
                     let _ = ready_tx.send(registration);
                     let abort_on_timeout = join_handle.abort_handle();
                     match tokio::time::timeout(deadline, join_handle).await {

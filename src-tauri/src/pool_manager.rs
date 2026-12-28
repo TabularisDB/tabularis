@@ -24,13 +24,13 @@ pub(crate) fn format_error_chain<E: std::error::Error + ?Sized>(err: &E) -> Stri
     out
 }
 
-struct PoolEntry<T: sqlx::Database> {
-    pool: Pool<T>,
+pub(crate) struct PoolEntry<T: sqlx::Database> {
+    pub(crate) pool: Pool<T>,
     last_access: AtomicU64,
 }
 
 impl<T: sqlx::Database> PoolEntry<T> {
-    fn new(pool: Pool<T>) -> Self {
+    pub(crate) fn new(pool: Pool<T>) -> Self {
         Self {
             pool,
             last_access: AtomicU64::new(next_access_seq()),
@@ -97,7 +97,7 @@ fn matches_connection_pool_key(key: &str, prefix: &str, tenant_hash: Option<&str
         .starts_with(prefix)
 }
 
-fn evict_lru_tenant_pool<T: sqlx::Database>(
+pub(crate) fn evict_lru_tenant_pool<T: sqlx::Database>(
     pools: &mut HashMap<String, PoolEntry<T>>,
     max_tenant_pools: usize,
 ) -> Option<(String, Pool<T>)> {
@@ -903,7 +903,10 @@ async fn get_mysql_pool_for_database_with_id(
         key
     );
 
-    // Store pool (evicting LRU tenant pool when tenant pool cap is reached)
+    // Store pool (evicting LRU tenant pool when tenant pool cap is reached).
+    // Detach the evicted cache handle without calling `.close().await` so any
+    // active operation still holding a cloned `Pool` handle can finish cleanly;
+    // `sqlx::Pool` closes idle connections automatically when its last clone drops.
     let evicted = {
         let mut pools = MYSQL_POOLS.write().await;
         let evicted = if strip_tenant_prefix(&key).0.is_some() && !pools.contains_key(&key) {
@@ -918,10 +921,8 @@ async fn get_mysql_pool_for_database_with_id(
         evicted
     };
     if let Some((evicted_key, evicted_pool)) = evicted {
-        tokio::spawn(async move {
-            log::info!("Closing LRU-evicted tenant MySQL pool (key: {evicted_key})");
-            evicted_pool.close().await;
-        });
+        log::info!("Detaching LRU-evicted tenant MySQL pool (key: {evicted_key})");
+        drop(evicted_pool);
     }
 
     Ok(pool)
@@ -989,7 +990,10 @@ pub async fn get_sqlite_pool_with_id(
         key
     );
 
-    // Store pool (evicting LRU tenant pool when tenant pool cap is reached)
+    // Store pool (evicting LRU tenant pool when tenant pool cap is reached).
+    // Detach the evicted cache handle without calling `.close().await` so any
+    // active operation still holding a cloned `Pool` handle can finish cleanly;
+    // `sqlx::Pool` closes idle connections automatically when its last clone drops.
     let evicted = {
         let mut pools = SQLITE_POOLS.write().await;
         let evicted = if strip_tenant_prefix(&key).0.is_some() && !pools.contains_key(&key) {
@@ -1001,10 +1005,8 @@ pub async fn get_sqlite_pool_with_id(
         evicted
     };
     if let Some((evicted_key, evicted_pool)) = evicted {
-        tokio::spawn(async move {
-            log::info!("Closing LRU-evicted tenant SQLite pool (key: {evicted_key})");
-            evicted_pool.close().await;
-        });
+        log::info!("Detaching LRU-evicted tenant SQLite pool (key: {evicted_key})");
+        drop(evicted_pool);
     }
 
     Ok(pool)
@@ -1339,9 +1341,45 @@ pub async fn close_pools_for_tenant_connection(driver: &str, tenant_id: &str, co
     }
 }
 
+/// Detach every built-in driver pool (MySQL and SQLite) belonging to
+/// `(tenant_id, connection_id)` without calling `.close().await`.
+///
+/// Removing the registry entries ensures subsequent lookups open fresh pools
+/// while any still-authorized request that already obtained a `Pool` handle
+/// before concurrent grant narrowing can still acquire a connection without
+/// hitting a transient `PoolClosed` error. Once all live clones drop, `sqlx`
+/// closes the underlying connections automatically.
+pub async fn detach_all_pools_for_tenant_connection(tenant_id: &str, connection_id: &str) {
+    let tenant_hash = crate::application::access_control::tenant_scope_hash(tenant_id);
+    let mysql_prefix = connection_pool_prefix("mysql", connection_id);
+    let sqlite_prefix = connection_pool_prefix("sqlite", connection_id);
+
+    let detached_mysql = {
+        let mut sessions = MYSQL_POOL_SESSION_IDS.write().await;
+        remove_pools_matching(&mut sessions, &mysql_prefix, Some(&tenant_hash));
+        drop(sessions);
+        let mut pools = MYSQL_POOLS.write().await;
+        remove_pools_matching(&mut pools, &mysql_prefix, Some(&tenant_hash))
+    };
+    for (key, entry) in detached_mysql {
+        log::info!("Detaching tenant MySQL connection pool (key: {key})");
+        drop(entry);
+    }
+
+    let detached_sqlite = {
+        let mut pools = SQLITE_POOLS.write().await;
+        remove_pools_matching(&mut pools, &sqlite_prefix, Some(&tenant_hash))
+    };
+    for (key, entry) in detached_sqlite {
+        log::info!("Detaching tenant SQLite connection pool (key: {key})");
+        drop(entry);
+    }
+}
+
 /// Close every built-in driver pool (MySQL and SQLite) belonging to
 /// `(tenant_id, connection_id)` within `limit`, leaving every other tenant's
-/// pools untouched. Used during grant revocation and narrowing teardown.
+/// pools untouched.
+#[allow(dead_code)]
 pub async fn close_all_pools_for_tenant_connection_within(
     tenant_id: &str,
     connection_id: &str,

@@ -321,3 +321,37 @@ async fn a_manual_commit_reply_needs_the_session_aware_envelope() {
 
     assert_eq!(error, MANUAL_COMMIT_UNREPORTED);
 }
+
+#[test]
+fn remember_session_state_preserves_open_transactions_at_capacity() {
+    let prefix = format!("cap-test-{}-", ulid::Ulid::new());
+    let live_key = format!("{prefix}live-tx");
+    let non_tx_keys: Vec<String> = (0..MAX_PLUGIN_SESSION_STATES)
+        .map(|i| format!("{prefix}idle-{i}"))
+        .collect();
+
+    remember_session_state(Some(&live_key), true);
+    for key in &non_tx_keys {
+        remember_session_state(Some(key), false);
+    }
+
+    // Inserting past MAX_PLUGIN_SESSION_STATES evicts idle (false) entries
+    // while keeping live open-transaction (true) entries intact.
+    let extra_key = format!("{prefix}extra");
+    remember_session_state(Some(&extra_key), false);
+
+    {
+        let mut states = plugin_session_states().lock().unwrap();
+        assert_eq!(
+            states.get(&live_key).copied(),
+            Some(true),
+            "live open-transaction state must not be wiped when map reaches capacity"
+        );
+        assert_eq!(states.get(&extra_key).copied(), Some(false));
+        states.remove(&live_key);
+        states.remove(&extra_key);
+        for key in &non_tx_keys {
+            states.remove(key);
+        }
+    }
+}

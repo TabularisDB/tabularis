@@ -437,12 +437,7 @@ impl ApplicationApi for RuntimeApplicationApi {
                     .await;
             }
         }
-        crate::pool_manager::close_all_pools_for_tenant_connection_within(
-            tenant_id,
-            connection_id,
-            super::connection_lifecycle::POOL_CLOSE_TIMEOUT,
-        )
-        .await;
+        crate::pool_manager::detach_all_pools_for_tenant_connection(tenant_id, connection_id).await;
         if !fully_revoked_session_ids.is_empty() {
             for &session_id in fully_revoked_session_ids {
                 crate::rds_iam_auth::global_cache().remove(Some(session_id), connection_id);

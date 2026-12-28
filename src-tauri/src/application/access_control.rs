@@ -23,10 +23,18 @@ pub const MAX_IDENTIFIER_BYTES: usize = 256;
 pub const MAX_PRINCIPAL_GROUPS: usize = 64;
 pub const MAX_GROUPS_HEADER_BYTES: usize = 16 * 1024;
 
+#[derive(Clone, Debug)]
+pub(crate) struct AdmittedConnectionTarget {
+    pub connection_id: String,
+    pub database_scoped: bool,
+    pub explicit_database: Option<String>,
+}
+
 #[derive(Clone)]
 pub(crate) struct TenantAuthContext {
     pub principal: AuthenticatedPrincipal,
     pub grants: Arc<AccessGrantStore>,
+    pub admitted_targets: Vec<AdmittedConnectionTarget>,
 }
 
 tokio::task_local! {
@@ -89,8 +97,24 @@ pub async fn scope_tenant_request<F, T>(
 where
     F: Future<Output = T>,
 {
+    scope_tenant_request_with_targets(principal, grants, Vec::new(), future).await
+}
+
+pub(crate) async fn scope_tenant_request_with_targets<F, T>(
+    principal: AuthenticatedPrincipal,
+    grants: Option<Arc<AccessGrantStore>>,
+    admitted_targets: Vec<AdmittedConnectionTarget>,
+    future: F,
+) -> T
+where
+    F: Future<Output = T>,
+{
     let tenant_id = principal.tenant_id.clone();
-    let auth = grants.map(|grants| TenantAuthContext { principal, grants });
+    let auth = grants.map(|grants| TenantAuthContext {
+        principal,
+        grants,
+        admitted_targets,
+    });
     CURRENT_TENANT_CACHE_SCOPE
         .scope(Some(tenant_id), CURRENT_TENANT_AUTH.scope(auth, future))
         .await
@@ -613,6 +637,7 @@ pub struct ConnectionAccessTarget {
 /// In-flight connection-scoped task tracked for epoch-scoped revocation teardown.
 pub struct TrackedTask {
     id: u64,
+    session_id: Uuid,
     principal: AuthenticatedPrincipal,
     /// `(connection_id, admitted_epoch)` pairs. `0` until admitted under the
     /// `AccessGrantStore` read lock; then `>= 1` (per-grant epoch for that connection).
@@ -901,9 +926,10 @@ impl AccessGrantStore {
     }
 
     /// Register a connection-scoped task BEFORE its admission check so any
-    /// concurrent revocation/narrowing sweep observes it.
+    /// concurrent revocation/narrowing sweep or session rotation observes it.
     pub fn register_task(
         &self,
+        session_id: Uuid,
         principal: AuthenticatedPrincipal,
         connection_ids: Vec<String>,
         abort_handle: AbortHandle,
@@ -915,6 +941,7 @@ impl AccessGrantStore {
             .collect();
         let task = Arc::new(TrackedTask {
             id,
+            session_id,
             principal,
             connection_epochs,
             cancelled: AtomicBool::new(false),
@@ -928,6 +955,25 @@ impl AccessGrantStore {
         TaskRegistration {
             store: self.clone(),
             task,
+        }
+    }
+
+    /// Cancel and abort every tracked RPC task owned by `session_id` (used when
+    /// a proxy principal or group-membership change rotates/invalidates a session).
+    pub fn cancel_tasks_for_session(&self, session_id: Uuid) {
+        let handles: Vec<AbortHandle> = {
+            let tasks = self.inner.tasks.lock().unwrap_or_else(|e| e.into_inner());
+            tasks
+                .values()
+                .filter(|task| task.session_id == session_id)
+                .map(|task| {
+                    task.cancelled.store(true, Ordering::Release);
+                    task.abort_handle.clone()
+                })
+                .collect()
+        };
+        for handle in handles {
+            handle.abort();
         }
     }
 
