@@ -554,6 +554,7 @@ async fn restore(runtime: &RuntimeContext, path: &Path, target: &str) -> Result<
 /// Routines and views from "Run SQL File" mean what they mean when the `mysql`
 /// client loads the file: the app's `PIPES_AS_CONCAT` and `IGNORE_SPACE` do
 /// not apply when they are created.
+/// Expects a server whose global `sql_mode` has neither, as a default one does.
 #[tokio::test]
 #[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
 async fn sql_file_runs_in_the_server_sql_mode() {
