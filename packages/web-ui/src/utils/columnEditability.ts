@@ -348,12 +348,12 @@ const CLAUSE_WORD =
 /**
  * True when the statement lists `ref.table` under `ref.alias` (or under its own
  * name, when that is the alias) and in `ref.schema`. MySQL reports a view column
- * by its base table, under the view's alias, which this tells apart.
- * `dialect` gives the comment rules.
+ * by its base table, under the view's alias, which this tells apart. Without
+ * `ref.alias`, any alias counts. `dialect` gives the comment rules.
  */
 export function listsTableAs(
     sql: string,
-    ref: {table: string; alias: string; schema?: string | null},
+    ref: {table: string; alias?: string | null; schema?: string | null},
     defaultSchema?: string | null,
     dialect?: DialectInput,
 ): boolean {
@@ -361,8 +361,12 @@ export function listsTableAs(
         `${tableReference(ref.table)}(?:\\s+(?:AS\\s+)?(${IDENTIFIER}))?`,
         'gi',
     );
-    // The dialect's own comments (MySQL `#`) are blanked in one more reading.
-    const readings = [sql, maskSqlComments(sql, optionsFor(dialect)).text].flatMap((text) =>
+    const options = optionsFor(dialect);
+    const uncommented = maskSqlComments(sql, options).text;
+    // The raw text is read too, except where `#` starts a comment: a quote in
+    // one (`# it's`) would pair with a later quote and hide the FROM.
+    const texts = options.hashComments ? [uncommented] : [sql, uncommented];
+    const readings = texts.flatMap((text) =>
         noiseFreeReadings(text, {spacedDoubleQuotesAreStrings: true}),
     );
     // Every reading must list it, so no string or comment can fake a listing.
@@ -370,7 +374,7 @@ export function listsTableAs(
         listings(stripped, pattern).some(([, outer, inner, written]) => {
             const schema = inner ?? outer;
             return (
-                sameName(declaredName(written, ref.table), ref.alias) &&
+                (!ref.alias || sameName(declaredName(written, ref.table), ref.alias)) &&
                 isSameSchema(schema ? unquoteIdentifier(schema) : defaultSchema, ref.schema)
             );
         }),

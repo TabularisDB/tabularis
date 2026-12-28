@@ -503,7 +503,71 @@ fn dialect_rules(dialect: SqlDialect) -> SqlScanRules {
 fn split_script(script: &str, dialect: SqlDialect) -> Vec<String> {
     let mut stream =
         SqlStatementStream::new(Cursor::new(script.as_bytes()), dialect_rules(dialect));
+    stream.delimiter_command = dialect == SqlDialect::Mysql;
     std::iter::from_fn(|| stream.next_statement().unwrap()).collect()
+}
+
+#[test]
+fn reads_the_triggers_and_routines_of_a_mysqldump_file() {
+    let trigger = "/*!50003 CREATE*/ /*!50017 DEFINER=`root`@`localhost`*/ /*!50003 TRIGGER `log_stock` AFTER UPDATE ON `products` FOR EACH ROW BEGIN\n  -- don't log the same value; it's noise\n\n  /* only changes; */\n  INSERT INTO log VALUES (OLD.id, 'was;;');\nEND */";
+    let procedure =
+        "CREATE DEFINER=`root`@`localhost` PROCEDURE `restock`(IN n INT)\nBEGIN\n  -- all of them\n\n  UPDATE products SET stock = stock + n;\nEND";
+    let script = format!(
+        "UNLOCK TABLES;\n/*!50003 SET sql_mode = '' */ ;\nDELIMITER ;;\n{trigger};;\nDELIMITER ;\n\n--\n-- Dumping routines\n--\nDELIMITER ;;\n{procedure} ;;\nDELIMITER ;\n/*!40101 SET SQL_MODE=@OLD_SQL_MODE */;\n\n-- Dump completed\n"
+    );
+    assert_eq!(
+        split_script(&script, SqlDialect::Mysql),
+        [
+            "UNLOCK TABLES;",
+            "/*!50003 SET sql_mode = '' */ ;",
+            trigger,
+            procedure,
+            "/*!40101 SET SQL_MODE=@OLD_SQL_MODE */;",
+        ]
+    );
+}
+
+#[test]
+fn a_custom_delimiter_ends_statements_anywhere_on_a_line() {
+    let script = "# Routines\n/* by hand */\ndelimiter //\nSELECT 1// SELECT '//;' // -- done\n//\nCREATE PROCEDURE p()\r\nBEGIN\r\n  SELECT 2;\r\nEND;\r\n//\r\nDELIMITER ;\r\nSELECT 3;\r\n";
+    assert_eq!(
+        split_script(script, SqlDialect::Mysql),
+        [
+            "SELECT 1",
+            "SELECT '//;'",
+            "CREATE PROCEDURE p()\r\nBEGIN\r\n  SELECT 2;\r\nEND;",
+            "SELECT 3;",
+        ]
+    );
+}
+
+#[test]
+fn a_custom_delimiter_may_be_quoted() {
+    for quote in ["'", "\"", "`"] {
+        let script = format!(
+            "DELIMITER {quote}//{quote}\nSELECT 1; //\nDELIMITER {quote};{quote}\nSELECT 2;\nSELECT 3;\n"
+        );
+        assert_eq!(
+            split_script(&script, SqlDialect::Mysql),
+            ["SELECT 1;", "SELECT 2;", "SELECT 3;"],
+            "{quote}"
+        );
+    }
+}
+
+#[test]
+fn delimiter_is_a_command_only_between_statements_of_mysql_scripts() {
+    let value = "INSERT INTO notes VALUES ('\nDELIMITER //\n');";
+    assert_eq!(
+        split_script(&format!("{value}\nSELECT 1;\n"), SqlDialect::Mysql),
+        [value, "SELECT 1;"]
+    );
+    let column = "CREATE TABLE exports (\n  delimiter char(1)\n);";
+    assert_eq!(split_script(column, SqlDialect::Mysql), [column]);
+    assert_eq!(
+        split_script("DELIMITER //\nSELECT 1;\n", SqlDialect::Postgres),
+        ["DELIMITER //\nSELECT 1;"]
+    );
 }
 
 #[test]
