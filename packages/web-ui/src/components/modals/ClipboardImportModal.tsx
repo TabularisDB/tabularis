@@ -39,6 +39,15 @@ import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {resolveCreateTableSchema} from '@/utils/createTable';
 import {TABLE_TRANSFER_DEADLINE_MS} from '@/utils/tableTransfer';
 import {
+    IMPORT_ROW_MODES,
+    autoMapColumns,
+    importKeys,
+    sameKeyColumns,
+    unmappedKeyColumns,
+    type ImportRowMode,
+} from '@/utils/importRowModes';
+import type {TableColumn} from '@/types/schema';
+import {
     parseClipboardText,
     reParseWithHeaderOption,
     type ParsedClipboardData,
@@ -59,16 +68,51 @@ class NoImportDataError extends Error {}
 type ImportMode = 'create' | 'append';
 type IfExistsStrategy = 'fail' | 'append' | 'replace';
 
+/** The columns and keys of the table at `destination`, once they have loaded. */
+interface TargetTable {
+    destination: string;
+    columns: TableColumn[];
+    keys: string[][];
+}
+
+const NO_TARGET: TargetTable = {destination: '', columns: [], keys: []};
+
+/** The row mode and key chosen for the table at `destination`. */
+interface RowChoice {
+    destination: string;
+    mode: ImportRowMode;
+    // The columns of the chosen key, or null for the table's first key. Kept
+    // by columns, not by position: a reload of the keys can reorder them.
+    key: string[] | null;
+}
+
+const NO_ROW_CHOICE: RowChoice = {destination: '', mode: 'insert', key: null};
+
+const NO_DATABASES: string[] = [];
+
+/** Table names loaded for one connection and schema (`target`). */
+interface LoadedTables {
+    target: string;
+    names: string[];
+}
+
+const NO_TABLES: LoadedTables = {target: '', names: []};
+
 interface ClipboardImportModalProps {
     isOpen: boolean;
     onClose: () => void;
-    onSuccess: () => void;
+    /** Called after the import with the schema (or database) it wrote to. */
+    onSuccess: (schema: string | null) => void;
     /** Schema to import into; the active schema when omitted. */
     schema?: string | null;
+    /** Databases to choose from when none is open; the import waits for a choice. */
+    databases?: string[];
 }
 
 interface ImportResult {
     rows_inserted: number;
+    rows_updated: number;
+    rows_skipped: number;
     table_created: boolean;
 }
 
@@ -77,6 +121,7 @@ export function ClipboardImportModal({
     onClose,
     onSuccess,
     schema,
+    databases = NO_DATABASES,
 }: ClipboardImportModalProps) {
     const client = useTabularisClient();
     const platform = usePlatformCapabilities();
@@ -84,9 +129,21 @@ export function ClipboardImportModal({
     const titleId = useId();
     const descriptionId = useId();
     const errorId = useId();
+    const databaseId = useId();
     const warningsId = useId();
     const {activeConnectionId, activeDriver, activeSchema} = useDatabase();
-    const targetSchema = resolveCreateTableSchema(schema, activeSchema);
+    const openSchema = resolveCreateTableSchema(schema, activeSchema);
+    const [chosenDatabase, setChosenDatabase] = useState<string | null>(null);
+    // Reset during render, not in an effect: each opening starts without a choice.
+    const [wasOpen, setWasOpen] = useState(isOpen);
+    if (wasOpen !== isOpen) {
+        setWasOpen(isOpen);
+        setChosenDatabase(null);
+    }
+    const needsDatabase = openSchema === null && databases.length > 0;
+    const targetSchema = needsDatabase ? chosenDatabase : openSchema;
+    const targetKnown = !needsDatabase || chosenDatabase !== null;
+    const tablesTarget = JSON.stringify([activeConnectionId, targetSchema]);
     const {settings} = useSettings();
     const {dataTypes} = useDataTypes(activeDriver ?? undefined);
 
@@ -100,9 +157,13 @@ export function ClipboardImportModal({
     const [tableName, setTableName] = useState('');
     const [importMode, setImportMode] = useState<ImportMode>('create');
     const [ifExists, setIfExists] = useState<IfExistsStrategy>('fail');
-    const [existingTables, setExistingTables] = useState<string[]>([]);
+    const [loadedTables, setLoadedTables] = useState<LoadedTables>(NO_TABLES);
+    // Another database's tables are not shown while this one's load.
+    const existingTables =
+        loadedTables.target === tablesTarget ? loadedTables.names : NO_TABLES.names;
     const [maximizedPane, setMaximizedPane] = useState<'schema' | 'preview' | null>(null);
-    const [targetColumns, setTargetColumns] = useState<Array<{name: string}>>([]);
+    const [target, setTarget] = useState<TargetTable>(NO_TARGET);
+    const [rowChoice, setRowChoice] = useState<RowChoice>(NO_ROW_CHOICE);
 
     const sourceRequest = useRef(0);
     const invalidateSource = useCallback(() => {
@@ -122,6 +183,7 @@ export function ClipboardImportModal({
         async (inferred: InferredColumn[]): Promise<SchemaColumn[]> => {
             const base = inferred.map((c, i) => ({
                 name: c.name,
+                sourceName: c.sourceName,
                 sqlType: c.sqlType,
                 nullable: c.nullable,
                 confidence: c.confidence,
@@ -250,20 +312,6 @@ export function ClipboardImportModal({
         onClose();
     }, [onClose, invalidateSource]);
 
-    // Load existing tables for conflict detection
-    const loadTables = useCallback(async () => {
-        if (!activeConnectionId) return;
-        try {
-            const tables = await client.call('get_tables', {
-                connectionId: activeConnectionId,
-                ...(targetSchema ? {schema: targetSchema} : {}),
-            });
-            setExistingTables(tables.map((t) => t.name));
-        } catch {
-            // Non-critical
-        }
-    }, [client, activeConnectionId, targetSchema]);
-
     useEffect(() => {
         if (isOpen) {
             setTableName('');
@@ -273,7 +321,8 @@ export function ClipboardImportModal({
             setIfExists('fail');
             setWarningsExpanded(false);
             setMaximizedPane(null);
-            setTargetColumns([]);
+            setTarget(NO_TARGET);
+            setRowChoice(NO_ROW_CHOICE);
             setRawText('');
             setParsed(null);
             setColumns([]);
@@ -283,49 +332,116 @@ export function ClipboardImportModal({
             setSelectedSheet(null);
             setIsSwitchingSheet(false);
             readClipboard();
-            loadTables();
         }
         return invalidateSource;
-    }, [isOpen, readClipboard, loadTables, invalidateSource]);
+    }, [isOpen, readClipboard, invalidateSource]);
 
-    // Fetch columns of the existing target table when append mode is active.
+    // Load the target's tables for conflict detection; apart from the reset so a
+    // database choice keeps the form, and a stale reply is dropped.
     useEffect(() => {
-        if (importMode !== 'append' || !tableExists || !activeConnectionId) {
-            setTargetColumns([]);
-            return;
-        }
+        if (!isOpen || !activeConnectionId || !targetKnown) return;
+        let current = true;
+        client
+            .call('get_tables', {
+                connectionId: activeConnectionId,
+                ...(targetSchema ? {schema: targetSchema} : {}),
+            })
+            .then((tables) => {
+                if (current)
+                    setLoadedTables({target: tablesTarget, names: tables.map((t) => t.name)});
+            })
+            .catch(() => {
+                // Non-critical
+            });
+        return () => {
+            current = false;
+        };
+    }, [isOpen, client, activeConnectionId, targetSchema, targetKnown, tablesTarget]);
+
+    // The existing table an append writes to. The columns, keys and row mode
+    // below belong to one destination, so a change of table never shows or
+    // sends the previous table's keys while the new ones load.
+    const destination =
+        importMode === 'append' && tableExists && activeConnectionId
+            ? JSON.stringify([activeConnectionId, targetSchema ?? null, tableName.trim()])
+            : '';
+    const loadedTarget =
+        destination !== '' && target.destination === destination ? target : NO_TARGET;
+    const targetColumns = loadedTarget.columns;
+    const tableKeys = loadedTarget.keys;
+    const rowMode = rowChoice.destination === destination ? rowChoice.mode : 'insert';
+    const chosenKey = rowChoice.destination === destination ? rowChoice.key : null;
+    // -1 when the chosen key is no longer among the table's keys (they were
+    // reloaded without it): the user picks again before importing.
+    const keyIndex =
+        chosenKey === null ? 0 : tableKeys.findIndex((k) => sameKeyColumns(k, chosenKey));
+    // A keyed mode keeps the key it starts with (the first one when none was
+    // picked), so a reload that puts another key first doesn't switch it.
+    const setRowMode = (mode: ImportRowMode) =>
+        setRowChoice((c) => {
+            const key = c.destination === destination ? c.key : null;
+            return {
+                destination,
+                mode,
+                key: key ?? (mode === 'insert' ? null : (tableKeys[0] ?? null)),
+            };
+        });
+    const setKeyIndex = (index: number) =>
+        setRowChoice((c) => ({
+            destination,
+            mode: c.destination === destination ? c.mode : 'insert',
+            key: tableKeys[index] ?? null,
+        }));
+
+    // Fetch the columns and keys of the existing target table when append mode is active.
+    useEffect(() => {
+        if (!destination || !activeConnectionId) return;
         let cancelled = false;
         (async () => {
+            const request = {
+                connectionId: activeConnectionId,
+                tableName: tableName.trim(),
+                schema: targetSchema ?? undefined,
+            };
             try {
-                const cols = await client.call('get_columns', {
-                    connectionId: activeConnectionId,
-                    tableName: tableName.trim(),
-                    schema: targetSchema ?? undefined,
-                });
-                if (!cancelled) setTargetColumns(cols);
+                const [cols, indexes] = await Promise.all([
+                    client.call('get_columns', request),
+                    client.call('get_indexes', request).catch(() => []),
+                ]);
+                if (cancelled) return;
+                setTarget({destination, columns: cols, keys: importKeys(cols, indexes)});
             } catch {
-                if (!cancelled) setTargetColumns([]);
+                if (cancelled) return;
+                setTarget({destination, columns: [], keys: []});
             }
         })();
         return () => {
             cancelled = true;
         };
-    }, [client, importMode, tableExists, tableName, activeConnectionId, targetSchema]);
+    }, [client, destination, tableName, activeConnectionId, targetSchema]);
 
-    // Auto-map parsed columns to target columns by name (case-insensitive) when
-    // entering append mode, when the target column list changes, or when parsed
-    // columns are rebuilt (sheet switch, header toggle, or new source).
+    // Auto-map parsed columns to target columns by name (the source header
+    // first, then the sanitized name; exact before case-insensitive) when
+    // entering append mode, when the target column list changes, or when
+    // parsed columns are rebuilt (sheet switch, header toggle, or new source).
     useEffect(() => {
         if (importMode !== 'append' || targetColumns.length === 0 || !parsed) return;
-        const lookup = new Map(targetColumns.map((c) => [c.name.toLowerCase(), c.name]));
-        setColumns((prev) =>
-            prev.map((c) => ({
+        const targetNames = targetColumns.map((c) => c.name);
+        setColumns((prev) => {
+            // Only columns still to be mapped get a guess; the targets the
+            // others already use stay theirs.
+            const guesses = autoMapColumns(
+                prev.map((c) =>
+                    c.isNewColumn || c.targetColumn ? [] : [c.sourceName ?? c.name, c.name],
+                ),
+                targetNames,
+                prev.flatMap((c) => (c.isNewColumn || !c.targetColumn ? [] : [c.targetColumn])),
+            );
+            return prev.map((c, i) => ({
                 ...c,
-                targetColumn: c.isNewColumn
-                    ? null
-                    : (c.targetColumn ?? lookup.get(c.name.toLowerCase()) ?? null),
-            })),
-        );
+                targetColumn: c.isNewColumn ? null : (c.targetColumn ?? guesses[i]),
+            }));
+        });
     }, [importMode, targetColumns, parsed]);
 
     // Auto-switch mode when table already exists
@@ -335,8 +451,31 @@ export function ClipboardImportModal({
         }
     }, [tableExists, importMode]);
 
+    // Column mappings and the loaded table belong to the old database; the pasted data stays.
+    const chooseDatabase = useCallback(
+        (database: string) => {
+            if (database === chosenDatabase) return;
+            setChosenDatabase(database);
+            setTarget(NO_TARGET);
+            setColumns((prev) =>
+                prev.map((col) => ({...col, targetColumn: null, isNewColumn: false})),
+            );
+        },
+        [chosenDatabase],
+    );
+
     const handleColumnChange = useCallback((index: number, patch: Partial<SchemaColumn>) => {
-        setColumns((prev) => prev.map((col, i) => (i === index ? {...col, ...patch} : col)));
+        setColumns((prev) =>
+            prev.map((col, i) => {
+                if (i !== index) return col;
+                const next = {...col, ...patch};
+                // A renamed column is matched by the name the user gave it,
+                // not by the header it came with.
+                if (patch.name !== undefined && patch.name !== col.name)
+                    next.sourceName = undefined;
+                return next;
+            }),
+        );
     }, []);
 
     const handleDeleteColumns = useCallback((indices: number[]) => {
@@ -450,6 +589,31 @@ export function ClipboardImportModal({
         }
     }, [client, settings, parsed]);
 
+    const rowModeAvailable = importMode === 'append' && tableExists && tableKeys.length > 0;
+    // A keyed mode chosen for this destination, while its keys are not loaded
+    // (still loading, or the reload failed) or the table has none. Sending the
+    // import then would quietly turn it into an insert.
+    const keyedChoiceUnavailable =
+        destination !== '' &&
+        rowChoice.destination === destination &&
+        rowChoice.mode !== 'insert' &&
+        !rowModeAvailable;
+    const matchesByKey = rowModeAvailable && rowMode !== 'insert';
+    const selectedKey = useMemo(() => tableKeys[keyIndex] ?? [], [tableKeys, keyIndex]);
+    const chosenKeyGone = matchesByKey && keyIndex < 0;
+    const missingKeyColumns = useMemo(
+        () =>
+            matchesByKey
+                ? unmappedKeyColumns(
+                      selectedKey,
+                      columns
+                          .filter((c) => !c.isNewColumn && c.targetColumn)
+                          .map((c) => c.targetColumn as string),
+                  )
+                : [],
+        [matchesByKey, selectedKey, columns],
+    );
+
     const handleImport = useCallback(async () => {
         if (!activeConnectionId || !parsed || !tableName.trim() || columns.length === 0) return;
 
@@ -495,6 +659,9 @@ export function ClipboardImportModal({
                           }))
                     : [];
 
+            const byKey = matchesByKey && !chosenKeyGone && missingKeyColumns.length === 0;
+            const row_mode: ImportRowMode = byKey ? rowMode : 'insert';
+            const key_columns = byKey ? selectedKey : [];
             let result: ImportResult;
             if (xlsxSource && selectedSheet) {
                 const req = {
@@ -508,6 +675,8 @@ export function ClipboardImportModal({
                     create_table: importMode === 'create',
                     if_exists: tableExists ? ifExists : 'fail',
                     add_columns: addColumns,
+                    row_mode,
+                    key_columns,
                 };
                 const imported = await callWithXlsxSource(client, xlsxSource, (request) =>
                     client.call(
@@ -534,12 +703,14 @@ export function ClipboardImportModal({
                         create_table: importMode === 'create',
                         if_exists: tableExists ? ifExists : 'fail',
                         add_columns: addColumns,
+                        row_mode,
+                        key_columns,
                     },
                 });
             }
 
             setSuccess(result);
-            onSuccess();
+            onSuccess(targetSchema);
         } catch (e) {
             setError(String(e));
         } finally {
@@ -558,6 +729,11 @@ export function ClipboardImportModal({
         xlsxSource,
         selectedSheet,
         onSuccess,
+        matchesByKey,
+        missingKeyColumns,
+        chosenKeyGone,
+        rowMode,
+        selectedKey,
     ]);
 
     const mappedColumnsCount =
@@ -577,11 +753,15 @@ export function ClipboardImportModal({
         .filter(Boolean)
         .join(' ');
     const canImport =
+        targetKnown &&
         !!parsed &&
         parsed.rowCount > 0 &&
         tableName.trim() !== '' &&
         mappedColumnsCount > 0 &&
         !appendModeBlocked &&
+        missingKeyColumns.length === 0 &&
+        !chosenKeyGone &&
+        !keyedChoiceUnavailable &&
         !isImporting &&
         !isLoadingClipboard &&
         !isLoadingFile &&
@@ -750,6 +930,28 @@ export function ClipboardImportModal({
                                     </div>
 
                                     <div className="lg:col-span-7 rounded-lg border border-default bg-base/60 p-3 flex flex-col gap-3">
+                                        {needsDatabase && (
+                                            <div>
+                                                <label
+                                                    htmlFor={databaseId}
+                                                    className="block text-xs uppercase font-bold text-muted mb-2"
+                                                >
+                                                    {t('clipboardImport.database')}
+                                                </label>
+                                                <Select
+                                                    id={databaseId}
+                                                    value={chosenDatabase}
+                                                    options={databases}
+                                                    onChange={chooseDatabase}
+                                                    placeholder={t(
+                                                        'clipboardImport.selectDatabasePlaceholder',
+                                                    )}
+                                                    searchPlaceholder={t('common.search')}
+                                                    noResultsLabel={t('common.noResults')}
+                                                    hasError={!chosenDatabase}
+                                                />
+                                            </div>
+                                        )}
                                         <div>
                                             {importMode === 'create' ? (
                                                 <TableNameInput
@@ -785,6 +987,88 @@ export function ClipboardImportModal({
                                                 {selectedModeHint}
                                             </span>
                                         </div>
+
+                                        {rowModeAvailable && (
+                                            <div className="flex flex-col gap-2">
+                                                <label className="block text-xs uppercase font-bold text-muted">
+                                                    {t('clipboardImport.rowMode')}
+                                                </label>
+                                                <Select
+                                                    value={rowMode}
+                                                    options={IMPORT_ROW_MODES}
+                                                    onChange={(v) => setRowMode(v as ImportRowMode)}
+                                                    searchable={false}
+                                                    ariaLabel={t('clipboardImport.rowMode')}
+                                                    labels={{
+                                                        insert: t('clipboardImport.rowModeInsert'),
+                                                        update: t('clipboardImport.rowModeUpdate'),
+                                                        upsert: t('clipboardImport.rowModeUpsert'),
+                                                        skip: t('clipboardImport.rowModeSkip'),
+                                                    }}
+                                                />
+                                                {matchesByKey &&
+                                                    (tableKeys.length > 1 || chosenKeyGone ? (
+                                                        <Select
+                                                            value={
+                                                                keyIndex < 0 ? '' : String(keyIndex)
+                                                            }
+                                                            options={tableKeys.map((_, i) =>
+                                                                String(i),
+                                                            )}
+                                                            onChange={(v) => setKeyIndex(Number(v))}
+                                                            placeholder={t(
+                                                                'clipboardImport.matchKeyPlaceholder',
+                                                            )}
+                                                            searchable={false}
+                                                            ariaLabel={t(
+                                                                'clipboardImport.matchKey',
+                                                            )}
+                                                            labels={Object.fromEntries(
+                                                                tableKeys.map((k, i) => [
+                                                                    String(i),
+                                                                    t(
+                                                                        'clipboardImport.matchKeyOption',
+                                                                        {
+                                                                            columns: k.join(', '),
+                                                                        },
+                                                                    ),
+                                                                ]),
+                                                            )}
+                                                        />
+                                                    ) : (
+                                                        <span className="text-xs text-secondary">
+                                                            {t('clipboardImport.matchKeyOption', {
+                                                                columns: selectedKey.join(', '),
+                                                            })}
+                                                        </span>
+                                                    ))}
+                                                {chosenKeyGone && (
+                                                    <div className="flex items-center gap-2 text-xs text-accent-warning">
+                                                        <AlertTriangle
+                                                            size={12}
+                                                            className="shrink-0"
+                                                        />
+                                                        <span>
+                                                            {t('clipboardImport.matchKeyGone')}
+                                                        </span>
+                                                    </div>
+                                                )}
+                                                {missingKeyColumns.length > 0 && (
+                                                    <div className="flex items-center gap-2 text-xs text-accent-warning">
+                                                        <AlertTriangle
+                                                            size={12}
+                                                            className="shrink-0"
+                                                        />
+                                                        <span>
+                                                            {t('clipboardImport.keyNotMapped', {
+                                                                columns:
+                                                                    missingKeyColumns.join(', '),
+                                                            })}
+                                                        </span>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
 
                                         {tableExists && importMode === 'create' && (
                                             <div className="flex flex-col gap-2 rounded-lg border border-accent-warning/30 bg-accent-warning/10 px-3 py-3">
@@ -1012,7 +1296,17 @@ function SuccessState({result, tableName, onClose}: SuccessStateProps) {
             <CheckCircle2 size={40} className="text-accent-success" />
             <div>
                 <p className="text-sm font-medium text-primary">
-                    {t('clipboardImport.success', {count: result.rows_inserted, table: tableName})}
+                    {result.rows_updated || result.rows_skipped
+                        ? t('clipboardImport.successByKey', {
+                              table: tableName,
+                              inserted: result.rows_inserted,
+                              updated: result.rows_updated,
+                              skipped: result.rows_skipped,
+                          })
+                        : t('clipboardImport.success', {
+                              count: result.rows_inserted,
+                              table: tableName,
+                          })}
                 </p>
                 {result.table_created && (
                     <p className="text-xs text-muted mt-1">{t('clipboardImport.tableCreated')}</p>

@@ -13,6 +13,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use crate::paths::get_app_config_dir;
@@ -97,12 +98,17 @@ pub fn is_alive() -> bool {
 
 /// Owns the approval host ticker; dropping it stops refreshing the shared file.
 #[must_use = "Keep the heartbeat task alive for the lifetime of the approval host"]
-pub struct HeartbeatTask(crate::async_rt::JoinHandle<()>);
+pub struct HeartbeatTask {
+    task: crate::async_rt::JoinHandle<()>,
+    /// Held during each write, so that `stop` returns only once none can follow.
+    stopped: Arc<Mutex<bool>>,
+}
 
 impl HeartbeatTask {
     pub fn stop(&self) {
         // Another host may still be running, even when this process wrote last.
-        self.0.abort();
+        *self.stopped.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.task.abort();
     }
 }
 
@@ -117,17 +123,23 @@ pub fn spawn_in(base: PathBuf) -> HeartbeatTask {
     if let Err(error) = write_now_in(&base) {
         log::warn!("Failed to write initial heartbeat: {}", error);
     }
+    let stopped = Arc::new(Mutex::new(false));
+    let is_stopped = stopped.clone();
     let task = crate::async_rt::spawn(async move {
         let mut ticker = tokio::time::interval(TICK_INTERVAL);
         ticker.tick().await;
         loop {
             ticker.tick().await;
+            let stopped = is_stopped.lock().unwrap_or_else(|e| e.into_inner());
+            if *stopped {
+                return;
+            }
             if let Err(error) = write_now_in(&base) {
                 log::warn!("Heartbeat refresh failed: {}", error);
             }
         }
     });
-    HeartbeatTask(task)
+    HeartbeatTask { task, stopped }
 }
 
 pub fn spawn() -> HeartbeatTask {

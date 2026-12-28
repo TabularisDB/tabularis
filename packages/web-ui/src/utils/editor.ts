@@ -3,7 +3,7 @@ import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import {quoteTableRef} from './identifiers';
 import {optionsFor, scanNonCodeSpans, type DialectInput} from './sqlSplitter';
 import {maskSqlComments, trimSqlPreservingTrailingLineComment} from './sqlSplitter/comments';
-import {resolveSqlSyntax} from './sqlSyntax';
+import {breakTrailingLineComment, resolveSqlSyntax} from './sqlSyntax';
 import type {TypedCommandCaller} from '@/api/contract';
 import {cleanTabForStorage, restoreTabFromStorage} from './tabCleaner';
 import {filterTabsByConnection, getActiveTabForConnection} from './tabFilters';
@@ -23,17 +23,60 @@ export function generateTabId(): string {
 export async function loadEditorPreferences(
     client: TypedCommandCaller,
     connectionId: string | null,
+    /** Called when the read failed or nothing has been saved for the connection. */
+    onNothingRead?: () => void,
 ): Promise<{tabs: Tab[]; activeTabId: string | null}> {
     if (!connectionId) return {tabs: [], activeTabId: null};
 
     try {
         const prefs = await client.call('load_editor_preferences', {connectionId});
+        if (!prefs) onNothingRead?.();
         const tabs = (prefs?.tabs || []).map(restoreTabFromStorage);
         return {tabs, activeTabId: prefs?.active_tab_id || null};
     } catch (e) {
         console.error('Failed to load editor preferences', e);
+        onNothingRead?.();
         return {tabs: [], activeTabId: null};
     }
+}
+
+/** The saved form of a tab as text, ignoring the order of object keys. */
+function savedForm(tab: Tab): string {
+    // Restoring fills the same defaults a tab read from storage has.
+    return JSON.stringify(
+        restoreTabFromStorage(cleanTabForStorage(tab) as Partial<Tab>),
+        (_key, value) =>
+            value && typeof value === 'object' && !Array.isArray(value)
+                ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+                : value,
+    );
+}
+
+/**
+ * Combines the tabs held in memory with the stored ones, given what this window
+ * saved last. If storage still has exactly that, nobody else wrote it and the
+ * held tabs stand, unsaved changes included. Otherwise storage decides which
+ * tabs exist, and a held tab (with its results and pending edits) stays only
+ * where the stored one did not change.
+ */
+export function mergeStoredTabs(held: Tab[], stored: Tab[], lastSaved: Tab[]): Tab[] {
+    // Leaving the last open connection clears the tabs held here.
+    if (held.length === 0) return stored;
+
+    const storedForms = stored.map(savedForm);
+    const savedForms = lastSaved.map(savedForm);
+    // The form holds the id, so this also compares membership and order.
+    if (JSON.stringify(storedForms) === JSON.stringify(savedForms)) return held;
+
+    const heldById = new Map(held.map((tab) => [tab.id, tab]));
+    const savedById = new Map(lastSaved.map((tab, i) => [tab.id, savedForms[i]]));
+    return stored.map((tab, i) => {
+        const live = heldById.get(tab.id);
+        if (!live) return tab;
+        const unchanged =
+            storedForms[i] === savedById.get(tab.id) || storedForms[i] === savedForm(live);
+        return unchanged ? live : tab;
+    });
 }
 
 /** @deprecated Use loadEditorPreferences instead */
@@ -52,12 +95,13 @@ export async function loadActiveTabId(
     return (await loadEditorPreferences(client, connectionId)).activeTabId;
 }
 
+/** Saves the tabs of a connection. Returns whether they were saved. */
 export async function saveTabsToStorage(
     client: TypedCommandCaller,
     connectionId: string,
     tabs: Tab[],
     activeTabId: string | null,
-): Promise<void> {
+): Promise<boolean> {
     try {
         // Clean tabs before saving: remove temporary data like results, errors, etc.
         const cleanedTabs = tabs.map(cleanTabForStorage);
@@ -69,8 +113,10 @@ export async function saveTabsToStorage(
                 active_tab_id: activeTabId,
             },
         });
+        return true;
     } catch (e) {
         console.error('Failed to save tabs to storage', e);
+        return false;
     }
 }
 
@@ -287,16 +333,17 @@ export function closeTabWithState(
 /**
  * Closes every unpinned tab of a connection. Pinned tabs stay open: the active tab
  * stays active when it is one of them, otherwise the last pinned tab becomes active.
+ * `closedIds`, when given, are the tabs to close, as checked before closing them.
  */
 export function closeAllTabsForConnection(
     tabs: Tab[],
     connectionId: string,
     activeTabId: string | null = null,
-): {newTabs: Tab[]; newActiveTabId: string | null} {
-    const closedIds = getBulkClosedTabIds(
+    closedIds: readonly string[] = getBulkClosedTabIds(
         tabs.filter((t) => t.connectionId === connectionId),
         'all',
-    );
+    ),
+): {newTabs: Tab[]; newActiveTabId: string | null} {
     const newTabs = tabs.filter(
         (t) => t.connectionId !== connectionId || !closedIds.includes(t.id),
     );
@@ -309,17 +356,20 @@ export function closeAllTabsForConnection(
     };
 }
 
-/** Closes every other unpinned tab of a connection, keeping `keepTabId` and pinned tabs. */
+/**
+ * Closes every other unpinned tab of a connection, keeping `keepTabId` and pinned tabs.
+ * `closedIds`, when given, are the tabs to close, as checked before closing them.
+ */
 export function closeOtherTabsForConnection(
     tabs: Tab[],
     connectionId: string,
     keepTabId: string,
-): Tab[] {
-    const closedIds = getBulkClosedTabIds(
+    closedIds: readonly string[] = getBulkClosedTabIds(
         tabs.filter((t) => t.connectionId === connectionId),
         'others',
         keepTabId,
-    );
+    ),
+): Tab[] {
     return tabs.filter((t) => t.connectionId !== connectionId || !closedIds.includes(t.id));
 }
 
@@ -328,6 +378,7 @@ export function closeTabsToLeft(
     connectionId: string,
     targetTabId: string,
     activeTabId: string | null,
+    closedIds?: readonly string[],
 ): {newTabs: Tab[]; newActiveTabId: string | null} {
     const connTabs = tabs.filter((t) => t.connectionId === connectionId);
     const targetIndex = connTabs.findIndex((t) => t.id === targetTabId);
@@ -337,7 +388,7 @@ export function closeTabsToLeft(
     }
 
     // Pinned tabs to the left stay open.
-    const tabsToClose = getBulkClosedTabIds(connTabs, 'left', targetTabId);
+    const tabsToClose = closedIds ?? getBulkClosedTabIds(connTabs, 'left', targetTabId);
     const otherConnTabs = tabs.filter((t) => t.connectionId !== connectionId);
     const remainingConnTabs = connTabs.filter((t) => !tabsToClose.includes(t.id));
 
@@ -355,6 +406,7 @@ export function closeTabsToRight(
     connectionId: string,
     targetTabId: string,
     activeTabId: string | null,
+    closedIds?: readonly string[],
 ): {newTabs: Tab[]; newActiveTabId: string | null} {
     const connTabs = tabs.filter((t) => t.connectionId === connectionId);
     const targetIndex = connTabs.findIndex((t) => t.id === targetTabId);
@@ -364,7 +416,7 @@ export function closeTabsToRight(
     }
 
     // Pinned tabs to the right stay open.
-    const tabsToClose = getBulkClosedTabIds(connTabs, 'right', targetTabId);
+    const tabsToClose = closedIds ?? getBulkClosedTabIds(connTabs, 'right', targetTabId);
     const otherConnTabs = tabs.filter((t) => t.connectionId !== connectionId);
     const remainingConnTabs = connTabs.filter((t) => !tabsToClose.includes(t.id));
 
@@ -465,7 +517,9 @@ export function reconstructTableQuery(
     const limitClause =
         options?.limitOverride !== undefined ? options.limitOverride : tab.limitClause;
 
-    const filter = filterClause ? `WHERE ${normalizeSmartQuotes(filterClause)}` : '';
+    const filter = filterClause
+        ? `WHERE ${breakTrailingLineComment(normalizeSmartQuotes(filterClause), driver)}`
+        : '';
     const sort = sortClause ? `ORDER BY ${normalizeSmartQuotes(sortClause)}` : '';
     const quotedTable = quoteTableRef(tab.activeTable, driver, tab.schema);
     const dialect = typeof driver === 'string' ? driver : resolveSqlSyntax(driver);

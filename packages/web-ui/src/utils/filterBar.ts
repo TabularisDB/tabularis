@@ -14,6 +14,7 @@ import {
     stringEscapeStyle,
     supportsLikeEscape,
 } from './sqlLiteral';
+import {breakTrailingLineComment} from './sqlSyntax';
 
 export type FilterOperator =
     | '='
@@ -89,6 +90,12 @@ const MAX_AUTOCOMPLETE_SUGGESTIONS = 10;
 function isStringColumnType(dataType: string): boolean {
     const lower = dataType.toLowerCase();
     return STRING_TYPES.some((t) => lower.includes(t));
+}
+
+// Quoted members are dropped first, so `enum('point')` is not read as `int`.
+function isNumericColumnType(dataType: string): boolean {
+    const type = dataType.toLowerCase().replace(/'[^']*'/g, '');
+    return NUMERIC_TYPES.some((t) => type.includes(t));
 }
 
 /**
@@ -415,6 +422,12 @@ function splitFilterValues(input: string): string[] {
     return values;
 }
 
+// A valid pre-quoted literal has distinct opening and closing quotes and only
+// doubled quotes inside. Checking this avoids mistaking a lone `'` / `"` or
+// plain text like `'don't'` for an already-escaped SQL literal.
+const SINGLE_QUOTED_LITERAL = /^'(?:[^']|'')*'$/;
+const DOUBLE_QUOTED_LITERAL = /^"(?:[^"]|"")*"$/;
+
 function quoteIfNeeded(
     value: string,
     driver: string | PluginManifest | DriverCapabilities | null | undefined,
@@ -428,15 +441,16 @@ function quoteIfNeeded(
     // existing identifier behavior. A pre-quoted literal uses the standard
     // doubled-quote escape, which a backslash-escape syntax lacks, so it is
     // re-quoted there.
-    if (value.startsWith("'") && value.endsWith("'")) {
-        return stringEscapeStyle(driver) === 'backslash' && value.length >= 2
+    if (SINGLE_QUOTED_LITERAL.test(value)) {
+        return stringEscapeStyle(driver) === 'backslash'
             ? quoteLiteral(value.slice(1, -1).replace(/''/g, "'"), driver)
             : value;
     }
-    if (doubleQuotedValue && value.startsWith('"') && value.endsWith('"')) {
-        return quoteLiteral(value.slice(1, -1).replace(/""/g, '"'), driver);
+    if (DOUBLE_QUOTED_LITERAL.test(value)) {
+        return doubleQuotedValue
+            ? quoteLiteral(value.slice(1, -1).replace(/""/g, '"'), driver)
+            : value;
     }
-    if (value.startsWith('"') && value.endsWith('"')) return value;
     // Escape single quotes inside the value
     return quoteLiteral(value, driver);
 }
@@ -560,6 +574,8 @@ export const VALUE_PICKER_LIMIT = 100;
 export interface DistinctValue {
     value: string;
     count: number;
+    /** The database returned the value as text, not as a number or boolean. */
+    isText?: boolean;
 }
 
 /** Binary and document types whose values can't be picked from a list. */
@@ -631,7 +647,8 @@ export function buildDistinctValuesQuery({
 }: DistinctValuesQueryOptions): string {
     const col = quoteIdentifier(column, driver);
     const conditions = [`${col} IS NOT NULL`];
-    if (where && where.trim()) conditions.push(`(${where.trim()})`);
+    const filter = where?.trim();
+    if (filter) conditions.push(`(${breakTrailingLineComment(filter, driver)})`);
     return (
         `SELECT ${col}, COUNT(*) FROM ${quoteTableRef(table, driver, schema)} ` +
         `WHERE ${conditions.join(' AND ')} GROUP BY ${col} ORDER BY 2 DESC, 1 LIMIT ${limit}`
@@ -670,7 +687,11 @@ export function parseDistinctValues(rows: unknown[][]): DistinctValue[] {
         if (!Array.isArray(row) || row.length < 2) continue;
         const [value, count] = row;
         if (value === null || value === undefined) continue;
-        values.push({value: stringifyCell(value), count: Number(count) || 0});
+        values.push({
+            value: stringifyCell(value),
+            count: Number(count) || 0,
+            isText: typeof value === 'string',
+        });
     }
     return values;
 }
@@ -688,14 +709,22 @@ export function filterDistinctValues(values: DistinctValue[], search: string): D
  * the builder would otherwise misread it: number-like text in a string
  * column, commas (IN lists), edge whitespace (trimmed by IN) or quote
  * characters (a wrapped value would be taken as already quoted).
+ *
+ * Number-like text is also quoted when the database returned it as text and
+ * the column isn't declared numeric: a MySQL `ENUM('0','1')` compares an
+ * unquoted number by member position, and an untyped SQLite column holding
+ * `'2025'` never equals `2025`. Declared numeric columns stay unquoted, since
+ * big integers and decimals also arrive as text.
  */
-export function formatPickedValue(value: string, dataType: string): string {
+export function formatPickedValue(value: string, dataType: string, isText = false): string {
+    const numberLike = /^-?\d+(\.\d+)?$/.test(value);
     const needsQuotes =
         value === '' ||
         value !== value.trim() ||
         value.includes(',') ||
         /['"]/.test(value) ||
-        (isStringColumnType(dataType) && /^-?\d+(\.\d+)?$/.test(value));
+        (numberLike &&
+            (isStringColumnType(dataType) || (isText && !isNumericColumnType(dataType))));
     // Stored in the dialect-independent standard form; the clause builder
     // converts it for the active dialect.
     return needsQuotes ? quoteLiteral(value, null) : value;
@@ -708,7 +737,7 @@ export function formatPickedValue(value: string, dataType: string): string {
  */
 export function applyPickedValues(
     filter: StructuredFilter,
-    values: string[],
+    values: readonly DistinctValue[],
     dataType: string,
 ): StructuredFilter {
     if (values.length === 0) return filter;
@@ -718,17 +747,16 @@ export function applyPickedValues(
     return {
         ...filter,
         operator,
-        value: values.map((v) => formatPickedValue(v, dataType)).join(', '),
+        value: values.map((v) => formatPickedValue(v.value, dataType, v.isText)).join(', '),
     };
 }
 
 function unquote(item: string): string {
-    const q = item[0];
-    if (item.length >= 2 && (q === "'" || q === '"') && item.endsWith(q)) {
-        return item
-            .slice(1, -1)
-            .split(q + q)
-            .join(q);
+    if (SINGLE_QUOTED_LITERAL.test(item)) {
+        return item.slice(1, -1).replace(/''/g, "'");
+    }
+    if (DOUBLE_QUOTED_LITERAL.test(item)) {
+        return item.slice(1, -1).replace(/""/g, '"');
     }
     return item;
 }

@@ -231,6 +231,8 @@ function checkFile(full, rel, ext) {
 }
 
 walk(SRC);
+// Shared packages rendered inside the web UI follow the same theme contract.
+walk(join(ROOT, 'packages', 'explain', 'src'));
 // Plugin UI runs inside the host and must follow the same theme contract.
 for (const plugin of readdirSync(join(ROOT, 'plugins'), {withFileTypes: true})) {
     if (!plugin.isDirectory()) continue;

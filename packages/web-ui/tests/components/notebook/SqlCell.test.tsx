@@ -32,7 +32,13 @@ vi.mock('@/components/notebook/SqlCellEditor', () => ({
 }));
 vi.mock('@/components/notebook/SqlCellResult', () => ({
     SqlCellResult: (props: ComponentProps<typeof SqlCellResult>) => (
-        <div data-testid="result-error">{props.error}</div>
+        <div
+            data-testid="result-error"
+            data-outdated={String(props.isOutdated)}
+            data-input-partial={String(props.isInputPartial)}
+        >
+            {props.error}
+        </div>
     ),
 }));
 vi.mock('@/components/notebook/SqlCellExplain', () => ({
@@ -216,5 +222,36 @@ describe('SqlCell disabled state', () => {
         render(<SqlCell {...makeProps()} />);
         expect(screen.queryByRole('status')).not.toBeInTheDocument();
         expect(screen.getByTestId('explain')).toHaveAttribute('data-visible', 'true');
+    });
+});
+
+describe('SqlCell output currency for the row count check', () => {
+    const ran = {
+        result: {columns: ['n'], rows: [], affected_rows: 0},
+        history: [{query: 'SELECT * FROM {{cell_1}}', timestamp: 1, executionTime: 1}],
+    };
+    const outdated = () => screen.getByTestId('result-error').getAttribute('data-outdated');
+
+    it('marks the output outdated while the SQL differs from what ran, and current again on revert', () => {
+        const props = makeProps();
+        const cell = {...props.cell, ...ran};
+        const {rerender} = render(<SqlCell {...props} cell={cell} />);
+        expect(outdated()).toBe('false');
+        rerender(<SqlCell {...props} cell={{...cell, content: 'SELECT 1'}} />);
+        expect(outdated()).toBe('true');
+        rerender(<SqlCell {...props} cell={cell} />);
+        expect(outdated()).toBe('false');
+    });
+
+    it('marks the output outdated when the notebook parameters changed since the run', () => {
+        const props = makeProps();
+        render(<SqlCell {...props} cell={{...props.cell, ...ran}} isInputOutdated />);
+        expect(outdated()).toBe('true');
+    });
+
+    it('passes on that a referenced cell loaded only part of its rows', () => {
+        const props = makeProps();
+        render(<SqlCell {...props} cell={{...props.cell, ...ran}} isInputPartial />);
+        expect(screen.getByTestId('result-error')).toHaveAttribute('data-input-partial', 'true');
     });
 });

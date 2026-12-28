@@ -85,10 +85,23 @@ impl MySqlConnection {
             .is_some()
     }
 
-    pub(crate) fn in_transaction(&self) -> bool {
+    /// Whether the server reported an open transaction
+    /// (`SERVER_STATUS_IN_TRANS`) in the last OK or EOF packet it sent.
+    ///
+    /// An error packet carries no status, so after a failed statement this
+    /// still reads the state from before it: run any statement to refresh it.
+    pub fn in_transaction(&self) -> bool {
         self.inner
             .status_flags
             .intersects(Status::SERVER_STATUS_IN_TRANS)
+    }
+
+    /// Whether autocommit was on (`SERVER_STATUS_AUTOCOMMIT`) in the last OK
+    /// or EOF packet, or in the handshake before any statement ran.
+    pub fn autocommit(&self) -> bool {
+        self.inner
+            .status_flags
+            .intersects(Status::SERVER_STATUS_AUTOCOMMIT)
     }
 }
 

@@ -91,8 +91,8 @@ export function isSelect(query: string): boolean {
     return leadingKeyword(query) === 'SELECT';
 }
 
-export function returnsResultSet(query: string): boolean {
-    return RESULT_SET_KEYWORDS.has(leadingKeyword(query));
+export function returnsResultSet(query: string, options: LeadingCommentOptions = {}): boolean {
+    return RESULT_SET_KEYWORDS.has(leadingKeyword(query, options));
 }
 
 export function isExplainable(query: string): boolean {

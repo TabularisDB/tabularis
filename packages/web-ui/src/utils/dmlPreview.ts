@@ -15,6 +15,11 @@ export function previewableStatementKind(sql: string): DmlPreviewKind | null {
     return null;
 }
 
+/** An exact row count, grouped the way the interface language writes numbers. */
+export function formatRowCount(rows: number, language: string): string {
+    return new Intl.NumberFormat(language).format(rows);
+}
+
 export function canShowPreviewAction(
     capabilities: DriverCapabilities | null | undefined,
     sql: string,

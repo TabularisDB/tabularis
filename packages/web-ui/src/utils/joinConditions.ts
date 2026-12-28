@@ -141,6 +141,34 @@ function referencedColumns(key: Key, table: JoinTable): string[] | null {
 }
 
 /**
+ * The tables among `joined` and `earlier` whose primary key a condition
+ * needs: the ones a single-column key between them references without naming
+ * a column (see `referencedColumns`). Every other key carries its own
+ * referenced columns, so its tables need nothing read. `knownTables` is the
+ * list `buildJoinConditions` gets, so the two agree on which table a key
+ * points at.
+ */
+export function primaryKeyTargets(
+    joined: JoinTable,
+    earlier: readonly JoinTable[],
+    knownTables: readonly TableName[] = [],
+): JoinTable[] {
+    const targets = new Set<JoinTable>();
+    const collect = (source: JoinTable, target: JoinTable): void => {
+        for (const key of groupKeys(source.foreignKeys)) {
+            if (key.columns.length === 1 && key.columns[0].refColumn === '') {
+                if (references(key, target, knownTables)) targets.add(target);
+            }
+        }
+    };
+    for (const table of earlier) {
+        collect(joined, table);
+        collect(table, joined);
+    }
+    return [...targets];
+}
+
+/**
  * One condition per foreign key between `joined` and each of the `earlier`
  * tables of the query, in both directions: a key `joined` declares and a key
  * that references it. The column of `joined` is always the left operand and a

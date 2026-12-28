@@ -434,4 +434,26 @@ describe('Run statement and move to next', () => {
         expect(executedQueries()).toHaveLength(0);
         expect(editor.setPosition).not.toHaveBeenCalled();
     });
+
+    it('asks the backend for the transaction state after a failed Manual commit run', async () => {
+        mocks.capabilities = {...mocks.capabilities, manual_commit: true};
+        // A web request past its deadline: the run may still open the transaction.
+        vi.mocked(invoke).mockImplementation((command) =>
+            command === 'execute_query'
+                ? Promise.reject(new Error('Request timed out'))
+                : Promise.resolve([]),
+        );
+        mountEditor(sql, {lineNumber: 1, column: 4}, {transactionMode: 'manual'});
+
+        await act(async () => {
+            mocks.onRunStatementAndAdvance?.();
+        });
+
+        await waitFor(() =>
+            expect(invoke).toHaveBeenCalledWith('get_open_transactions', {
+                connectionId: 'connection-1',
+            }),
+        );
+        delete mocks.capabilities.manual_commit;
+    });
 });

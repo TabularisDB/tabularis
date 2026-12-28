@@ -1,10 +1,11 @@
 use std::collections::HashSet;
 
-use crate::models::ServerSession;
+use crate::models::{BlockingWaitsStatus, ServerSession, ServerSessionWait};
 
 use super::{
-    extract_set_role_statements, finalize_sessions, non_empty_opt, parse_mysql_session_id,
-    seconds_str_to_duration_ms, stale_session_ids, PROCESSLIST_SQL,
+    classify_mysql_wait_error, extract_set_role_statements, finalize_sessions, finalize_waits,
+    non_empty_opt, parse_mysql_session_id, resolve_wait_query_outcomes, seconds_str_to_duration_ms,
+    stale_session_ids, WaitQueryFailure, WaitQueryOutcome, PROCESSLIST_SQL,
 };
 
 fn sample_session(id: &str) -> ServerSession {
@@ -140,4 +141,158 @@ fn extracts_only_set_role_statements_from_startup_script() {
     assert!(extract_set_role_statements("INSERT INTO t VALUES (1)").is_empty());
     assert!(extract_set_role_statements("SET /* comment */").is_empty());
     assert!(extract_set_role_statements("SET ROLE").is_empty());
+}
+
+#[test]
+fn finalize_waits_deduplicates_filters_self_and_observer_and_sorts() {
+    let raw = vec![
+        ("21".into(), "14".into()),
+        ("14".into(), "8".into()),
+        ("21".into(), "14".into()), // duplicate
+        ("14".into(), "14".into()), // self-edge
+        ("99".into(), "8".into()),  // observer waiting
+        ("21".into(), "99".into()), // observer blocking
+        ("bad".into(), "8".into()), // invalid id
+        ("21".into(), "15".into()), // second blocker for 21
+    ];
+    let waits = finalize_waits(raw, 99);
+    assert_eq!(
+        waits,
+        vec![
+            ServerSessionWait {
+                waiting_session_id: "14".into(),
+                blocking_session_id: "8".into(),
+            },
+            ServerSessionWait {
+                waiting_session_id: "21".into(),
+                blocking_session_id: "14".into(),
+            },
+            ServerSessionWait {
+                waiting_session_id: "21".into(),
+                blocking_session_id: "15".into(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn classifies_mysql_wait_query_privilege_and_missing_metadata_errors() {
+    // Realistic (MySQL error number, SQLSTATE, message) tuples matching MySqlDatabaseError
+    assert_eq!(
+        classify_mysql_wait_error(Some(1142), Some("42000"), "non-matching localized text"),
+        WaitQueryFailure::InsufficientPrivileges
+    );
+    assert_eq!(
+        classify_mysql_wait_error(Some(1227), Some("42000"), "non-matching localized text"),
+        WaitQueryFailure::InsufficientPrivileges
+    );
+    assert_eq!(
+        classify_mysql_wait_error(Some(1146), Some("42S02"), "non-matching localized text"),
+        WaitQueryFailure::MissingMetadata
+    );
+    // SQLSTATE fallback when numeric code is unavailable
+    assert_eq!(
+        classify_mysql_wait_error(None, Some("42S02"), "missing table"),
+        WaitQueryFailure::MissingMetadata
+    );
+    assert_eq!(
+        classify_mysql_wait_error(
+            None,
+            Some("42000"),
+            "SELECT command denied to user 'reader'@'%' for table 'data_lock_waits'"
+        ),
+        WaitQueryFailure::InsufficientPrivileges
+    );
+    // Generic SQLSTATE 42000 syntax error without privilege keywords stays Other
+    assert_eq!(
+        classify_mysql_wait_error(
+            Some(1064),
+            Some("42000"),
+            "You have an error in your SQL syntax"
+        ),
+        WaitQueryFailure::Other
+    );
+    // Transient / transport error stays Other
+    assert_eq!(
+        classify_mysql_wait_error(Some(2013), Some("HY000"), "Lost connection to MySQL server"),
+        WaitQueryFailure::Other
+    );
+}
+
+#[test]
+fn resolves_primary_and_fallback_wait_query_outcomes() {
+    // Primary rows succeed directly
+    let ok = resolve_wait_query_outcomes(
+        WaitQueryOutcome::Rows(vec![("11".into(), "10".into()), ("99".into(), "10".into())]),
+        None,
+        99,
+    );
+    assert_eq!(ok.status, BlockingWaitsStatus::Available);
+    assert_eq!(ok.waits.len(), 1);
+    assert_eq!(ok.waits[0].waiting_session_id, "11");
+    assert_eq!(ok.waits[0].blocking_session_id, "10");
+
+    // performance_schema=OFF on MySQL 8+ (legacy INNODB_LOCK_WAITS missing) -> Unavailable
+    let ps_off_mysql8 = resolve_wait_query_outcomes(
+        WaitQueryOutcome::Disabled("performance_schema is disabled on this MySQL server".into()),
+        Some(WaitQueryOutcome::Failed(
+            WaitQueryFailure::MissingMetadata,
+            "Unknown table 'INNODB_LOCK_WAITS'".into(),
+        )),
+        99,
+    );
+    assert_eq!(ps_off_mysql8.status, BlockingWaitsStatus::Unavailable);
+    assert!(ps_off_mysql8
+        .message
+        .as_deref()
+        .unwrap_or("")
+        .contains("performance_schema is disabled"));
+
+    // performance_schema=OFF on MySQL 5.7 where INNODB_LOCK_WAITS succeeds -> Available
+    let ps_off_mysql57 = resolve_wait_query_outcomes(
+        WaitQueryOutcome::Disabled("performance_schema is disabled".into()),
+        Some(WaitQueryOutcome::Rows(vec![("12".into(), "10".into())])),
+        99,
+    );
+    assert_eq!(ps_off_mysql57.status, BlockingWaitsStatus::Available);
+    assert_eq!(ps_off_mysql57.waits.len(), 1);
+
+    // Primary denied + fallback missing -> preserve InsufficientPrivileges
+    let denied = resolve_wait_query_outcomes(
+        WaitQueryOutcome::Failed(
+            WaitQueryFailure::InsufficientPrivileges,
+            "SELECT command denied".into(),
+        ),
+        Some(WaitQueryOutcome::Failed(
+            WaitQueryFailure::MissingMetadata,
+            "Unknown table".into(),
+        )),
+        99,
+    );
+    assert_eq!(denied.status, BlockingWaitsStatus::InsufficientPrivileges);
+
+    // Primary denied + fallback timeout -> Unavailable (do not mask transient failure)
+    let denied_then_timeout = resolve_wait_query_outcomes(
+        WaitQueryOutcome::Failed(
+            WaitQueryFailure::InsufficientPrivileges,
+            "SELECT command denied".into(),
+        ),
+        Some(WaitQueryOutcome::TimedOut),
+        99,
+    );
+    assert_eq!(denied_then_timeout.status, BlockingWaitsStatus::Unavailable);
+
+    // Primary missing + fallback denied -> InsufficientPrivileges
+    let missing_then_denied = resolve_wait_query_outcomes(
+        WaitQueryOutcome::Failed(WaitQueryFailure::MissingMetadata, "doesn't exist".into()),
+        Some(WaitQueryOutcome::Failed(
+            WaitQueryFailure::InsufficientPrivileges,
+            "Access denied".into(),
+        )),
+        99,
+    );
+    assert_eq!(
+        missing_then_denied.status,
+        BlockingWaitsStatus::InsufficientPrivileges
+    );
 }

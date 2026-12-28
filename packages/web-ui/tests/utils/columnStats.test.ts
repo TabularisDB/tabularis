@@ -208,6 +208,20 @@ describe('columnStats', () => {
             );
         });
 
+        it('closes the parentheses after a filter that ends in a line comment', () => {
+            expect(
+                buildColumnStatsQuery({
+                    table: 'orders',
+                    column: 'status',
+                    driver: 'mysql',
+                    where: 'id > 0 # all rows',
+                    support: COUNTS_ONLY,
+                }),
+            ).toBe(
+                'SELECT COUNT(*), COUNT(*) - COUNT(`status`) FROM `orders` WHERE (id > 0 # all rows\n)',
+            );
+        });
+
         it('ignores a blank filter', () => {
             expect(
                 buildColumnStatsQuery({
@@ -313,8 +327,8 @@ describe('columnStats', () => {
                 min: null,
                 max: null,
                 topValues: [
-                    {value: 'open', count: 3},
-                    {value: 'closed', count: 1},
+                    {value: 'open', count: 3, isText: true},
+                    {value: 'closed', count: 1, isText: true},
                 ],
                 filtered: true,
             });
@@ -486,8 +500,8 @@ describe('columnStats for plugin drivers (#1137)', () => {
                 min: 1,
                 max: 9,
                 topValues: [
-                    {value: '1', count: 5},
-                    {value: '{"nested":true}', count: 1},
+                    {value: '1', count: 5, isText: false},
+                    {value: '{"nested":true}', count: 1, isText: false},
                 ],
                 filtered: true,
                 sampleSize: null,

@@ -198,7 +198,7 @@ function peekWord(
  * Skips whitespace and comments with the same comment rules as the
  * tokenizer, so the look-ahead reads the source the way the splitter does.
  */
-function skipTrivia(source: string, position: number, options: DialectOptions): number {
+export function skipTrivia(source: string, position: number, options: DialectOptions): number {
     let p = position;
     for (;;) {
         while (p < source.length && /\s/.test(source[p])) p++;

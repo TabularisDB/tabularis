@@ -133,6 +133,208 @@ async fn exercise_float_identity(connection: &mut MySqlConnection, params: &Conn
     }
 }
 
+async fn exercise_decimal_expected_values(
+    connection: &mut MySqlConnection,
+    params: &ConnectionParams,
+) {
+    execute(
+        connection,
+        "CREATE TABLE decimal_expected_demo (id INT PRIMARY KEY, amount DECIMAL(20, 2), amount_num NUMERIC(20, 2), amount_big DECIMAL(60, 0), note VARCHAR(32))",
+    )
+    .await;
+    for text_protocol in [false, true] {
+        let params = ConnectionParams {
+            enable_cleartext_plugin: Some(text_protocol),
+            ..params.clone()
+        };
+        execute(connection, "TRUNCATE TABLE decimal_expected_demo").await;
+        execute(
+            connection,
+            "INSERT INTO decimal_expected_demo VALUES (1, 9007199254740992.01, 9007199254740992.01, 1234567890123456789012345678901234567890, 'orig')",
+        )
+        .await;
+
+        let pk = std::collections::HashMap::from([("id".to_string(), serde_json::json!(1))]);
+        // One-cent difference above 2^53 would collide under DOUBLE coercion
+        // and must return 0 affected rows on both DECIMAL and NUMERIC columns.
+        let stale_expected = std::collections::HashMap::from([
+            (
+                "amount".to_string(),
+                serde_json::json!("9007199254740992.00"),
+            ),
+            (
+                "amount_num".to_string(),
+                serde_json::json!("9007199254740992.00"),
+            ),
+        ]);
+        assert_eq!(
+            mysql::update_record_with_expected(
+                &params,
+                "decimal_expected_demo",
+                &pk,
+                "note",
+                serde_json::json!("stale"),
+                Some(&stale_expected),
+                1024,
+            )
+            .await
+            .expect("stale DECIMAL expected value check"),
+            0
+        );
+
+        let exact_expected = std::collections::HashMap::from([
+            (
+                "amount".to_string(),
+                serde_json::json!("9007199254740992.01"),
+            ),
+            (
+                "amount_num".to_string(),
+                serde_json::json!("9007199254740992.01"),
+            ),
+            (
+                "amount_big".to_string(),
+                serde_json::json!("1234567890123456789012345678901234567890"),
+            ),
+        ]);
+        assert_eq!(
+            mysql::update_record_with_expected(
+                &params,
+                "decimal_expected_demo",
+                &pk,
+                "note",
+                serde_json::json!("updated"),
+                Some(&exact_expected),
+                1024,
+            )
+            .await
+            .expect("exact DECIMAL expected value update"),
+            1
+        );
+
+        let stale_big = std::collections::HashMap::from([(
+            "amount_big".to_string(),
+            serde_json::json!("1234567890123456789012345678901234567891"),
+        )]);
+        assert_eq!(
+            mysql::update_record_with_expected(
+                &params,
+                "decimal_expected_demo",
+                &pk,
+                "note",
+                serde_json::json!("stale-big"),
+                Some(&stale_big),
+                1024,
+            )
+            .await
+            .expect("stale 40-digit DECIMAL(60,0) check"),
+            0
+        );
+        close_pool(&params).await;
+    }
+}
+
+async fn exercise_case_sensitive_text_expected_values(
+    connection: &mut MySqlConnection,
+    params: &ConnectionParams,
+) {
+    execute(
+        connection,
+        "CREATE TABLE text_expected_demo (\
+            code VARCHAR(32) COLLATE utf8mb4_unicode_ci PRIMARY KEY, \
+            note VARCHAR(64) COLLATE utf8mb4_unicode_ci, \
+            legacy_note VARCHAR(64) CHARACTER SET latin1 COLLATE latin1_swedish_ci\
+        )",
+    )
+    .await;
+    for text_protocol in [false, true] {
+        let params = ConnectionParams {
+            enable_cleartext_plugin: Some(text_protocol),
+            ..params.clone()
+        };
+        execute(connection, "TRUNCATE TABLE text_expected_demo").await;
+        execute(
+            connection,
+            "INSERT INTO text_expected_demo VALUES ('ABC', 'alice', 'café')",
+        )
+        .await;
+
+        let pk = std::collections::HashMap::from([("code".to_string(), serde_json::json!("abc"))]);
+        // Expected text comparison must detect case-only drift even on
+        // case-insensitive columns while PK lookup keeps normal collation.
+        let case_stale = std::collections::HashMap::from([
+            ("note".to_string(), serde_json::json!("Alice")),
+            ("legacy_note".to_string(), serde_json::json!("café")),
+        ]);
+        assert_eq!(
+            mysql::update_record_with_expected(
+                &params,
+                "text_expected_demo",
+                &pk,
+                "note",
+                serde_json::json!("Bob"),
+                Some(&case_stale),
+                1024,
+            )
+            .await
+            .expect("case-only expected drift check"),
+            0
+        );
+
+        let latin1_stale = std::collections::HashMap::from([
+            ("note".to_string(), serde_json::json!("alice")),
+            ("legacy_note".to_string(), serde_json::json!("Café")),
+        ]);
+        assert_eq!(
+            mysql::update_record_with_expected(
+                &params,
+                "text_expected_demo",
+                &pk,
+                "note",
+                serde_json::json!("Bob"),
+                Some(&latin1_stale),
+                1024,
+            )
+            .await
+            .expect("latin1 accent drift check"),
+            0
+        );
+
+        let exact_expected = std::collections::HashMap::from([
+            ("note".to_string(), serde_json::json!("alice")),
+            ("legacy_note".to_string(), serde_json::json!("café")),
+        ]);
+        assert_eq!(
+            mysql::update_record_with_expected(
+                &params,
+                "text_expected_demo",
+                &pk,
+                "note",
+                serde_json::json!("Bob"),
+                Some(&exact_expected),
+                1024,
+            )
+            .await
+            .expect("exact expected case and latin1 non-ASCII match succeeds"),
+            1
+        );
+
+        let after = mysql::execute_query(
+            &params,
+            "SELECT note, legacy_note FROM text_expected_demo WHERE code = 'ABC'",
+            None,
+            1,
+            None,
+        )
+        .await
+        .expect("read updated note");
+        assert_eq!(
+            after.rows,
+            vec![vec![serde_json::json!("Bob"), serde_json::json!("café")]]
+        );
+        close_pool(&params).await;
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
 async fn float_display_and_row_identity() {
@@ -186,6 +388,8 @@ async fn float_display_and_row_identity() {
         created = true;
         execute(&mut connection, &format!("USE {}", quoted(&schema))).await;
         exercise_float_identity(&mut connection, &params).await;
+        exercise_decimal_expected_values(&mut connection, &params).await;
+        exercise_case_sensitive_text_expected_values(&mut connection, &params).await;
     })
     .catch_unwind()
     .await;

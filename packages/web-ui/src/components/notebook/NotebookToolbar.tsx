@@ -10,6 +10,7 @@ import {
     FileCode,
     FileText,
     FileDown,
+    FileJson,
     Database,
     ChevronsDownUp,
     ChevronsUpDown,
@@ -46,6 +47,7 @@ interface NotebookToolbarProps {
     onExportHtml: () => void;
     onExportSql: () => void;
     onExportMarkdown: () => void;
+    onExportIpynb: () => void;
     onImport: () => void;
     isRunning: boolean;
     runDisabled?: boolean;
@@ -118,6 +120,7 @@ export function NotebookToolbar({
     onExportHtml,
     onExportSql,
     onExportMarkdown,
+    onExportIpynb,
     onImport,
     isRunning,
     runDisabled,
@@ -186,6 +189,11 @@ export function NotebookToolbar({
             label: t('editor.notebook.exportMarkdown'),
             icon: FileText,
             action: onExportMarkdown,
+        },
+        {
+            label: t('editor.notebook.exportIpynb'),
+            icon: FileJson,
+            action: onExportIpynb,
         },
     ];
 

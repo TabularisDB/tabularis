@@ -2,7 +2,7 @@ import {formatCellValue} from './dataGrid';
 import {writeActiveClipboard} from '@/platform/activeCapabilities';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import {quoteIdentifier} from './identifiers';
-import {quoteSqlString, sqlBooleanLiteral, stringEscapeStyle} from './sqlLiteral';
+import {quoteSqlStringAnyMode, sqlBooleanLiteral} from './sqlLiteral';
 import {escapeHtml} from './escape';
 
 /** Driver whose dialect the copied SQL literals follow. */
@@ -17,12 +17,24 @@ export function csvField(text: string, delimiter: string): string {
     return text;
 }
 
+export function csvRecord(
+    row: unknown[],
+    delimiter: string,
+    encodeField: (value: unknown) => string,
+): string {
+    // Readers may skip blank lines. Check the raw value so an empty NULL label stays distinct.
+    if (row.length === 1 && row[0] === '') return '""';
+    return row.map(encodeField).join(delimiter);
+}
+
 export function rowToCSV(
     row: unknown[],
     nullLabel: string = 'null',
     delimiter: string = ',',
 ): string {
-    return row.map((cell) => csvField(formatCellValue(cell, nullLabel), delimiter)).join(delimiter);
+    return csvRecord(row, delimiter, (cell) =>
+        csvField(formatCellValue(cell, nullLabel), delimiter),
+    );
 }
 
 export function rowsToCSV(
@@ -94,7 +106,9 @@ export function columnNamesAsJson(columns: string[]): string {
 }
 
 function markdownCell(cell: unknown, nullLabel: string = 'null'): string {
-    return formatCellValue(cell, nullLabel).replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>');
+    return formatCellValue(cell, nullLabel)
+        .replace(/\|/g, '\\|')
+        .replace(/\r\n|[\r\n]/g, '<br>');
 }
 
 export function rowsToMarkdown(
@@ -280,10 +294,7 @@ function sqlValue(cell: unknown, driver?: CopyDriver): string {
     if (typeof cell === 'boolean') return sqlBooleanLiteral(cell, driver);
     if (typeof cell === 'number') return String(cell);
     const str = typeof cell === 'object' ? JSON.stringify(cell) : String(cell);
-    // A backslash-escape syntax (GoogleSQL) has no doubled-quote escape;
-    // every other driver, MySQL included, keeps the standard form.
-    if (stringEscapeStyle(driver) === 'backslash') return quoteSqlString(str, driver);
-    return `'${str.replace(/'/g, "''")}'`;
+    return quoteSqlStringAnyMode(str, driver);
 }
 
 function rowToSqlInsert(

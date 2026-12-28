@@ -26,6 +26,15 @@ pub enum WebConnectionMode {
     ManagedOnly,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
+pub enum WebAccessScope {
+    /// Existing instance-wide access (default).
+    #[default]
+    Instance,
+    /// Opt-in per-user and tenant-scoped access enforced by administrator grants.
+    Tenant,
+}
+
 #[derive(Parser, Debug)]
 #[command(
     version,
@@ -133,6 +142,12 @@ pub struct WebArgs {
     #[arg(long, requires = "connection_mode")]
     pub managed_allow_organization: bool,
 
+    /// Access isolation scope for Tabularis Web. `tenant` requires `--auth proxy`,
+    /// `--connection-mode managed-only` (without branding or organization overrides),
+    /// a provisioning token, and cannot be combined with `--allow-high-risk`
+    #[arg(long, value_name = "SCOPE", value_enum, default_value_t = WebAccessScope::Instance)]
+    pub access_scope: WebAccessScope,
+
     /// Allow the Web UI to browse this server directory; repeat as needed
     #[arg(
         long = "server-file-browser-root",
@@ -155,6 +170,13 @@ impl WebArgs {
             Some(WebConnectionMode::Standalone) | None => {
                 crate::application::ManagedConnectionPolicy::standalone()
             }
+        }
+    }
+
+    pub fn access_scope(&self) -> crate::application::AccessScope {
+        match self.access_scope {
+            WebAccessScope::Instance => crate::application::AccessScope::Instance,
+            WebAccessScope::Tenant => crate::application::AccessScope::Tenant,
         }
     }
 }

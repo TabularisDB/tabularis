@@ -490,6 +490,29 @@ describe('default shortcut conflicts', () => {
         ).toBe(false);
     });
 
+    it('lists the editor bookmark shortcuts as rebindable and free of default conflicts', () => {
+        const ids = ['toggle_bookmark', 'next_bookmark', 'previous_bookmark', 'clear_bookmarks'];
+        for (const id of ids) {
+            const bookmark = shortcutDefs.find((shortcut) => shortcut.id === id);
+            expect(bookmark).toBeDefined();
+            expect(bookmark?.category).toBe('editor');
+            expect(bookmark?.overridable).toBe(true);
+            for (const other of shortcutDefs) {
+                if (other.id === id) continue;
+                expect(keyMatchesOverlap(bookmark!.macMatch, other.macMatch, true)).toBe(false);
+                expect(keyMatchesOverlap(bookmark!.winMatch, other.winMatch, false)).toBe(false);
+            }
+        }
+        const next = shortcutDefs.find((shortcut) => shortcut.id === 'next_bookmark')!;
+        // Matched by the physical key: Option changes the character typed on a Mac.
+        expect(
+            matchesEvent(
+                makeEvent({key: '≥', code: 'Period', metaKey: true, altKey: true}),
+                next.macMatch,
+            ),
+        ).toBe(true);
+    });
+
     it('reopen_closed_tab does not overlap any other default shortcut', () => {
         const reopen = shortcutDefs.find((shortcut) => shortcut.id === 'reopen_closed_tab');
         expect(reopen).toBeDefined();

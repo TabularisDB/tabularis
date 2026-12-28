@@ -24,6 +24,8 @@ import {
     computePasteTargets,
     getRangeCursor,
     buildCellRange,
+    getNearestRevealDelta,
+    getSnappedRevealDelta,
     extendCellRange,
     moveCellPosition,
     type ColumnDisplayInfo,
@@ -2444,6 +2446,79 @@ describe('dataGrid utils', () => {
         });
     });
 
+    describe('getSnappedRevealDelta', () => {
+        it.each([
+            [120, 270, 225],
+            [342.1, 492.1, 0],
+            [219.75, 369.75, 90],
+        ])(
+            'keeps both edges visible from %s..%s at device offset %s',
+            (start, end, deviceOffset) => {
+                const ratio = 0.9;
+                const offset = Math.floor(deviceOffset / ratio);
+                const delta = getSnappedRevealDelta(start, end, 220, 371, ratio, offset);
+                const snapped = Math.floor((offset + delta) * ratio);
+                const movement = (snapped - deviceOffset) / ratio;
+                expect(start - movement).toBeGreaterThanOrEqual(220);
+                expect(end - movement).toBeLessThanOrEqual(371);
+            },
+        );
+
+        it.each([
+            [119.983, 269.967, 225],
+            [339.99, 489.98, 27],
+        ])('minimizes clipping when no physical offset fits %s..%s', (start, end, deviceOffset) => {
+            const ratio = 0.9;
+            const offset = Math.floor(deviceOffset / ratio);
+            const delta = getSnappedRevealDelta(start, end, 220, 371, ratio, offset);
+            const snapped = Math.floor((offset + delta) * ratio);
+            const overflow = (target: number) => {
+                const movement = (target - deviceOffset) / ratio;
+                return Math.max(0, 220 - (start - movement), end - movement - 371);
+            };
+            expect(overflow(snapped)).toBeLessThan(0.02);
+            expect(overflow(snapped)).toBeLessThan(overflow(snapped - 1));
+            expect(overflow(snapped)).toBeLessThan(overflow(snapped + 1));
+        });
+
+        it('preserves fractional offsets and avoids unnecessary writes', () => {
+            expect(getSnappedRevealDelta(342.1, 492.1, 220, 371, 0.9, 10 / 0.9)).toBeCloseTo(
+                109 / 0.9,
+            );
+            expect(getSnappedRevealDelta(220.5, 370.5, 220, 371, 0.9, 250)).toBe(0);
+            expect(getSnappedRevealDelta(219.9, 370.9, 220, 371, 0.9, 250)).toBe(0);
+        });
+
+        it('caps the rounding allowance at the free space on the opposite edge', () => {
+            expect(getSnappedRevealDelta(70.5, 170, 50, 150)).toBe(20.5);
+            expect(getSnappedRevealDelta(29.5, 129, 50, 150)).toBe(-21);
+        });
+
+        it('aligns the start exactly for oversized cells and leaves visible cells alone', () => {
+            expect(getSnappedRevealDelta(70.5, 175, 50, 150)).toBe(20.5);
+            expect(getSnappedRevealDelta(50, 150, 50, 150)).toBe(0);
+            expect(getSnappedRevealDelta(60, 120, 50, 150)).toBe(0);
+        });
+    });
+
+    describe('getNearestRevealDelta', () => {
+        it('is zero when the element already fits', () => {
+            expect(getNearestRevealDelta(10, 30, 0, 100)).toBe(0);
+        });
+
+        it('scrolls just enough for an element clipped at the end', () => {
+            expect(getNearestRevealDelta(80, 120, 0, 100)).toBe(20);
+        });
+
+        it('scrolls just enough for an element clipped at the start', () => {
+            expect(getNearestRevealDelta(-5, 20, 0, 100)).toBe(-5);
+        });
+
+        it('aligns the start of an element larger than the viewport', () => {
+            expect(getNearestRevealDelta(40, 160, 0, 100)).toBe(40);
+        });
+    });
+
     describe('buildCellRange', () => {
         it('should normalize the two corners regardless of order', () => {
             const expected = {minRow: 1, maxRow: 5, minCol: 0, maxCol: 2};
@@ -3252,6 +3327,25 @@ describe('summarizeSelection', () => {
             average: '0',
             minimum: '0',
             maximum: '0',
+        });
+    });
+
+    it('excludes placeholder cells from the null count without changing other aggregates', () => {
+        expect(summarizeSelection([null, null, 4], undefined, new Set([0]))).toEqual({
+            count: 3,
+            nullCount: 1,
+            sum: '4',
+            average: '4',
+            minimum: '4',
+            maximum: '4',
+        });
+        expect(summarizeSelection([null, null], undefined, new Set([0, 1]))).toEqual({
+            count: 2,
+            nullCount: 0,
+            sum: null,
+            average: null,
+            minimum: null,
+            maximum: null,
         });
     });
 

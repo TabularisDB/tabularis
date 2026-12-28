@@ -2,6 +2,14 @@ import type {AiAssistantManifest} from '@/types/ai';
 import type {RegistryPluginWithStatus} from '@/types/plugins';
 import {versionGte} from './plugins';
 
+/** Plugin setting the backend reads the chosen connection from. */
+export const AI_CONNECTION_SETTING = 'ai_connection_id';
+
+/** Declared by a driver plugin, which installs and removes it. */
+export function usesSavedConnection(provider: AiAssistantManifest | undefined): boolean {
+    return !!provider?.ai_assistant.connection;
+}
+
 /** Keep installed providers visible when the registry is offline. */
 export function mergeLocalAiProviders(
     remote: RegistryPluginWithStatus[],
@@ -13,7 +21,8 @@ export function mergeLocalAiProviders(
     remote = remote.filter(
         (plugin) => plugin.kind !== 'ai-assistant' || !builtinIds.has(plugin.id),
     );
-    installed = installed.filter((provider) => !provider.builtin);
+    // Drivers own their assistant: it is not a package to install or remove here.
+    installed = installed.filter((provider) => !provider.builtin && !usesSavedConnection(provider));
     const known = new Set(
         remote.filter((plugin) => plugin.kind === 'ai-assistant').map((plugin) => plugin.id),
     );

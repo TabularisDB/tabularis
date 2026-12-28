@@ -270,13 +270,71 @@ fn spaced_definer_view_with_routine_words_in_body_is_not_text_protocol() {
     }
 }
 
+#[test]
+fn routes_mysql_trigger_and_event_ddl_through_text_protocol() {
+    for sql in [
+        "CREATE TRIGGER t_ins AFTER INSERT ON a FOR EACH ROW SET @x = 1;",
+        "CREATE  TRIGGER t_ins AFTER INSERT ON a FOR EACH ROW SET @x = 1;",
+        "create trigger t_ins after insert on a for each row set @x = 1;",
+        "DROP TRIGGER IF EXISTS t_ins;",
+        "DROP   TRIGGER t_ins;",
+        "CREATE EVENT e_purge ON SCHEDULE EVERY 1 DAY DO DELETE FROM logs;",
+        "CREATE  EVENT e_purge ON SCHEDULE EVERY 1 DAY DO DELETE FROM logs;",
+        "ALTER EVENT e_purge DISABLE;",
+        "ALTER  EVENT e_purge DISABLE;",
+        "DROP EVENT IF EXISTS e_purge;",
+        "DROP  EVENT e_purge;",
+        "CREATE OR REPLACE TRIGGER t_ins AFTER INSERT ON a FOR EACH ROW SET @x = 1;",
+        "CREATE OR  REPLACE EVENT e_purge ON SCHEDULE EVERY 1 DAY DO DELETE FROM logs;",
+        "CREATE DEFINER=`root`@`localhost` TRIGGER t_ins AFTER INSERT ON a FOR EACH ROW SET @x = 1;",
+        "CREATE  DEFINER=`root`@`localhost`   TRIGGER t_ins AFTER INSERT ON a FOR EACH ROW SET @x = 1;",
+        "CREATE DEFINER = 'root' @ 'localhost' TRIGGER t_ins AFTER INSERT ON a FOR EACH ROW SET @x = 1;",
+        "CREATE OR REPLACE DEFINER=`root`@`localhost` TRIGGER t_ins AFTER INSERT ON a FOR EACH ROW SET @x = 1;",
+        "CREATE DEFINER=`root`@`localhost` EVENT e_purge ON SCHEDULE EVERY 1 DAY DO DELETE FROM logs;",
+        "CREATE DEFINER = 'root' @ 'localhost' EVENT e_purge ON SCHEDULE EVERY 1 DAY DO DELETE FROM logs;",
+        "CREATE OR  REPLACE DEFINER = 'root' @ 'localhost' EVENT e_purge ON SCHEDULE EVERY 1 DAY DO DELETE FROM logs;",
+        "ALTER DEFINER=`root`@`localhost` EVENT e_purge DISABLE;",
+        "ALTER  DEFINER = 'root' @ 'localhost' EVENT e_purge DISABLE;",
+        // The inner `;` is what kept these off the single-statement text path.
+        "CREATE TRIGGER t_ins AFTER INSERT ON a\nFOR EACH ROW\nBEGIN\n    INSERT INTO log(id) VALUES (NEW.id);\n    SET @x = 1;\nEND",
+        "CREATE DEFINER=`root`@`localhost` EVENT e_purge\nON SCHEDULE EVERY 1 DAY\nDO\nBEGIN\n    DELETE FROM logs;\n    SET @x = 1;\nEND",
+        "-- audit inserts\nCREATE TRIGGER t_ins AFTER INSERT ON a\nFOR EACH ROW\nBEGIN\n    INSERT INTO log(id) VALUES (NEW.id);\nEND",
+    ] {
+        assert!(
+            is_text_protocol_stmt(sql),
+            "expected text protocol routing for {sql}"
+        );
+    }
+}
+
+#[test]
+fn keeps_trigger_and_event_lookalikes_out_of_text_protocol_classifier() {
+    for sql in [
+        "SELECT * FROM triggers_log",
+        "INSERT INTO event_log(name) VALUES ('CREATE TRIGGER')",
+        "SHOW TRIGGERS",
+        "SHOW EVENTS",
+        "DROP TABLE IF EXISTS event",
+        "CREATE DEFINER=`root`@`localhost` VIEW v AS SELECT 'call TRIGGER foo' AS col",
+        "CREATE OR REPLACE DEFINER = 'root' @ 'localhost' VIEW v AS SELECT event AS EVENT FROM logs",
+        "CREATE DEFINER=`root`@`localhost` VIEW v AS SELECT 1 AS TRIGGER ",
+        "ALTER DEFINER=`root`@`localhost` VIEW v AS SELECT 1 AS EVENT ",
+    ] {
+        assert!(
+            !is_text_protocol_stmt(sql),
+            "did not expect text protocol routing for {sql}"
+        );
+    }
+}
+
 mod column_default_sql_tests {
     use super::super::helpers::{
-        mysql_default_sql, mysql_on_update, mysql_server_flags, sql_mode_has_no_backslash_escapes,
+        mysql_default_sql, mysql_is_invisible, mysql_on_update, mysql_reports_hex_binary_defaults,
+        mysql_server_flags, sql_mode_has_no_backslash_escapes,
     };
 
     fn mysql(raw: Option<&str>, extra: &str, data_type: &str) -> Option<String> {
-        mysql_default_sql(raw, extra, data_type, false, false)
+        mysql_default_sql(raw, extra, data_type, false, false, false)
     }
 
     #[test]
@@ -302,7 +360,7 @@ mod column_default_sql_tests {
             Some("'it\\'s \\\\ x'")
         );
         assert_eq!(
-            mysql_default_sql(Some("it's \\ x"), "", "varchar", false, true).as_deref(),
+            mysql_default_sql(Some("it's \\ x"), "", "varchar", false, true, false).as_deref(),
             Some("'it''s \\ x'")
         );
     }
@@ -375,8 +433,9 @@ mod column_default_sql_tests {
 
     #[test]
     fn expression_literals_follow_no_backslash_escapes() {
-        let nbe =
-            |raw: &str| mysql_default_sql(Some(raw), "DEFAULT_GENERATED", "json", false, true);
+        let nbe = |raw: &str| {
+            mysql_default_sql(Some(raw), "DEFAULT_GENERATED", "json", false, true, false)
+        };
         assert_eq!(
             nbe(r"concat(_latin1\'a\',_latin1\'b\')").as_deref(),
             Some("(concat(_latin1'a',_latin1'b'))")
@@ -420,7 +479,7 @@ mod column_default_sql_tests {
 
     #[test]
     fn mariadb_defaults_are_already_sql() {
-        let maria = |raw| mysql_default_sql(Some(raw), "", "varchar", true, false);
+        let maria = |raw| mysql_default_sql(Some(raw), "", "varchar", true, false, false);
         assert_eq!(maria("'new'").as_deref(), Some("'new'"));
         assert_eq!(
             maria("current_timestamp()").as_deref(),
@@ -442,6 +501,46 @@ mod column_default_sql_tests {
         );
         assert_eq!(mysql_on_update("auto_increment"), None);
         assert_eq!(mysql_on_update(""), None);
+    }
+
+    #[test]
+    fn reads_invisible_from_extra() {
+        assert!(mysql_is_invisible("INVISIBLE"));
+        assert!(mysql_is_invisible("DEFAULT_GENERATED INVISIBLE"));
+        assert!(mysql_is_invisible("invisible"));
+        assert!(!mysql_is_invisible("auto_increment"));
+        assert!(!mysql_is_invisible(""));
+    }
+
+    #[test]
+    fn keeps_mysql_8_binary_hex_defaults_as_hex_literals() {
+        let hex = |raw, data_type| mysql_default_sql(Some(raw), "", data_type, false, false, true);
+        assert_eq!(hex("0x6162", "varbinary").as_deref(), Some("0x6162"));
+        assert_eq!(hex("0x6162", "BINARY").as_deref(), Some("0x6162"));
+        // An empty binary default is reported as a bare `0x`, which is no SQL.
+        assert_eq!(hex("0x", "varbinary").as_deref(), Some("''"));
+        assert_eq!(hex("", "varbinary").as_deref(), Some("''"));
+        assert_eq!(hex("0x6162", "varchar").as_deref(), Some("'0x6162'"));
+    }
+
+    #[test]
+    fn mysql_5_7_binary_defaults_are_raw_bytes() {
+        // 5.7 reports `DEFAULT '0x61'` as `0x61`: it is a string, not hex.
+        let raw = |raw| mysql_default_sql(Some(raw), "", "varbinary", false, false, false);
+        assert_eq!(raw("0x61").as_deref(), Some("'0x61'"));
+        assert_eq!(raw("ab").as_deref(), Some("'ab'"));
+    }
+
+    #[test]
+    fn reads_which_servers_report_hex_binary_defaults() {
+        assert!(mysql_reports_hex_binary_defaults("8.0.46-0ubuntu0.24.04.6"));
+        assert!(mysql_reports_hex_binary_defaults("8.4.6"));
+        assert!(mysql_reports_hex_binary_defaults("9.1.0"));
+        assert!(!mysql_reports_hex_binary_defaults("5.7.44"));
+        assert!(!mysql_reports_hex_binary_defaults(
+            "10.11.8-MariaDB-ubu2204"
+        ));
+        assert!(!mysql_reports_hex_binary_defaults(""));
     }
 
     #[test]
@@ -658,11 +757,12 @@ mod build_mysql_pk_where_tests {
 }
 
 mod push_pk_condition_tests {
+    use super::super::row_identity::{parse_decimal_precision, DecimalPrecision};
     use super::super::{push_pk_condition, TextProto};
 
     fn render(val: serde_json::Value) -> String {
         let mut qb = sqlx::QueryBuilder::<sqlx::MySql>::new("");
-        push_pk_condition(&mut qb, "col", &val, TextProto::PREPARED).unwrap();
+        push_pk_condition(&mut qb, "col", &val, TextProto::PREPARED, None).unwrap();
         qb.sql().to_string()
     }
 
@@ -694,6 +794,7 @@ mod push_pk_condition_tests {
             "col",
             &serde_json::json!(wire_value),
             TextProto::protocol_only(true),
+            None,
         )
         .unwrap();
         assert_eq!(qb.sql(), "`col` = x'007fff'");
@@ -719,6 +820,7 @@ mod push_pk_condition_tests {
             "col",
             &serde_json::json!(true),
             TextProto::protocol_only(true),
+            None,
         )
         .unwrap();
         assert_eq!(qb.sql(), "`col` = TRUE");
@@ -731,7 +833,8 @@ mod push_pk_condition_tests {
             &mut qb,
             "col",
             &serde_json::json!([1, 2]),
-            TextProto::PREPARED
+            TextProto::PREPARED,
+            None
         )
         .is_err());
     }
@@ -744,9 +847,117 @@ mod push_pk_condition_tests {
             "a`b",
             &serde_json::Value::Null,
             TextProto::PREPARED,
+            None,
         )
         .unwrap();
         assert_eq!(qb.sql(), "`a``b` IS NULL");
+    }
+
+    #[test]
+    fn decimal_expected_value_preserves_precision_and_scale_in_text_protocol() {
+        let mut qb = sqlx::QueryBuilder::<sqlx::MySql>::new("");
+        push_pk_condition(
+            &mut qb,
+            "amount",
+            &serde_json::json!("9007199254740992.01"),
+            TextProto::protocol_only(true),
+            Some(DecimalPrecision {
+                precision: 20,
+                scale: 2,
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            qb.sql(),
+            "`amount` = CAST('9007199254740992.01' AS DECIMAL(20,2))"
+        );
+    }
+
+    #[test]
+    fn decimal_expected_value_preserves_60_0_in_prepared_mode() {
+        let mut qb = sqlx::QueryBuilder::<sqlx::MySql>::new("");
+        push_pk_condition(
+            &mut qb,
+            "big_amount",
+            &serde_json::json!("1234567890123456789012345678901234567890"),
+            TextProto::PREPARED,
+            Some(DecimalPrecision {
+                precision: 60,
+                scale: 0,
+            }),
+        )
+        .unwrap();
+        assert_eq!(qb.sql(), "`big_amount` = CAST(? AS DECIMAL(60,0))");
+    }
+
+    #[test]
+    fn parse_decimal_precision_keeps_declared_or_falls_back_to_max() {
+        assert_eq!(
+            parse_decimal_precision(Some("60"), Some("0")),
+            DecimalPrecision {
+                precision: 60,
+                scale: 0
+            }
+        );
+        assert_eq!(
+            parse_decimal_precision(Some("20"), Some("2")),
+            DecimalPrecision {
+                precision: 20,
+                scale: 2
+            }
+        );
+        assert_eq!(parse_decimal_precision(None, None), DecimalPrecision::MAX);
+    }
+
+    #[test]
+    fn decimal_null_still_renders_is_null() {
+        let mut qb = sqlx::QueryBuilder::<sqlx::MySql>::new("");
+        push_pk_condition(
+            &mut qb,
+            "amount",
+            &serde_json::Value::Null,
+            TextProto::protocol_only(true),
+            Some(DecimalPrecision::MAX),
+        )
+        .unwrap();
+        assert_eq!(qb.sql(), "`amount` IS NULL");
+    }
+
+    #[test]
+    fn text_expected_condition_converts_column_to_utf8mb4_before_binary_cast() {
+        use super::super::push_expected_condition;
+        use super::super::row_identity::WhereColumnTypes;
+
+        let mut col_types = WhereColumnTypes::default();
+        col_types.text_columns.insert("note".to_string());
+
+        let mut prepared_qb = sqlx::QueryBuilder::<sqlx::MySql>::new("");
+        push_expected_condition(
+            &mut prepared_qb,
+            "note",
+            &serde_json::json!("café"),
+            TextProto::PREPARED,
+            &col_types,
+        )
+        .unwrap();
+        assert_eq!(
+            prepared_qb.sql(),
+            "CAST(CONVERT(`note` USING utf8mb4) AS BINARY) = CAST(? AS BINARY)"
+        );
+
+        let mut text_qb = sqlx::QueryBuilder::<sqlx::MySql>::new("");
+        push_expected_condition(
+            &mut text_qb,
+            "note",
+            &serde_json::json!("café"),
+            TextProto::protocol_only(true),
+            &col_types,
+        )
+        .unwrap();
+        assert_eq!(
+            text_qb.sql(),
+            "CAST(CONVERT(`note` USING utf8mb4) AS BINARY) = CAST('café' AS BINARY)"
+        );
     }
 }
 

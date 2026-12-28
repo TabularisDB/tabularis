@@ -129,6 +129,7 @@ export const GenerateSQLModal = ({isOpen, onClose, target, openEditor}: Generate
                     indexes,
                     dialect,
                     tables.find((table) => table.name === tableName)?.comment,
+                    schema,
                 );
                 if (cancelled) return;
                 setColumns(fetchedColumns);

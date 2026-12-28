@@ -41,6 +41,7 @@ interface ShortcutListProps {
     overrides: UserOverrides;
     isMac: boolean;
     query: string;
+    emptyMessage?: string;
     /** Extra controls shown before the key combination of a row (edit, reset). */
     renderActions?: (shortcut: ResolvedShortcut, hasOverride: boolean) => ReactNode;
 }
@@ -54,6 +55,7 @@ export function ShortcutList({
     overrides,
     isMac,
     query,
+    emptyMessage,
     renderActions,
 }: ShortcutListProps) {
     const {t} = useTranslation();
@@ -64,7 +66,7 @@ export function ShortcutList({
         <>
             {visibleShortcuts.length === 0 && (
                 <p role="status" className="px-1 py-6 text-center text-sm text-muted">
-                    {t('settings.shortcuts.noMatches')}
+                    {emptyMessage ?? t('settings.shortcuts.noMatches')}
                 </p>
             )}
             {SHORTCUT_CATEGORIES.map((cat) => {
@@ -90,6 +92,7 @@ export function ShortcutList({
                                 return (
                                     <div
                                         key={s.id}
+                                        data-setting={s.id}
                                         className="flex items-center px-5 py-3.5 gap-4 hover:bg-surface-secondary/20 transition-colors"
                                     >
                                         <div className="shrink-0">

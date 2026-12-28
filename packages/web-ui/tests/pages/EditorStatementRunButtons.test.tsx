@@ -13,6 +13,7 @@ import {invoke} from '@tauri-apps/api/core';
 import {Editor} from '@/pages/Editor';
 import {EditorContext, type EditorContextType} from '@/contexts/EditorContext';
 import {createAutoRefreshSchedule, type AutoRefreshSchedule} from '@/utils/autoRefresh';
+import {resetTabTransactions} from '@/hooks/useTabTransactions';
 import type {Tab, QueryResult} from '@/types/editor';
 import type {DataGrid as DataGridType, DataGridCommandTarget} from '@/components/ui/DataGrid';
 import type {ComponentProps} from 'react';
@@ -57,6 +58,7 @@ const mocks = vi.hoisted(() => ({
     connectionId: 'connection-1',
     guard: vi.fn().mockResolvedValue(true),
     noop: vi.fn(),
+    showAlert: vi.fn(),
     addHistory: vi.fn(),
     batchEvents: [] as Array<(payload: unknown) => void>,
     location: {state: null, pathname: '/editor', key: 'test'},
@@ -68,7 +70,9 @@ const mocks = vi.hoisted(() => ({
     driver: 'postgres',
     drivers: [{id: 'postgres', is_builtin: true}] as {id: string; is_builtin?: boolean}[],
     t: (key: string, options?: Record<string, unknown>) =>
-        key === 'toolbar.autoRefresh.failed' ? String(options?.error) : key,
+        key === 'toolbar.autoRefresh.failed' || key === 'editor.rowCountFailed'
+            ? String(options?.error)
+            : key,
     notify: vi.fn().mockResolvedValue(undefined),
     sqlOnChange: new Map<string, (value: string) => void>(),
 }));
@@ -112,7 +116,7 @@ vi.mock('@/hooks/useQueryHistory', () => ({
 vi.mock('@/hooks/useKeybindings', () => ({
     useKeybindings: () => ({matchesShortcut: mocks.noop, isMac: false}),
 }));
-vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: mocks.noop})}));
+vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: mocks.showAlert})}));
 vi.mock('@/hooks/useToast', () => ({useToast: () => ({showToast: mocks.noop})}));
 vi.mock('@/hooks/useProductionGuard', () => ({useProductionGuard: () => mocks.guard}));
 vi.mock('@/hooks/useQueryGuards', () => ({
@@ -358,7 +362,14 @@ function Harness({initialTabs}: {initialTabs: Tab[]}) {
     } as EditorContextType;
     return (
         <SettingsContext.Provider
-            value={{settings: DEFAULT_SETTINGS, updateSetting: mocks.noop, isLoading: false}}
+            value={{
+                settings: DEFAULT_SETTINGS,
+                updateSetting: mocks.noop,
+                updateSettings: mocks.noop,
+                isLoading: false,
+                isLanguageReady: true,
+                isLanguageSettled: true,
+            }}
         >
             <EditorContext.Provider value={value}>
                 <Editor />
@@ -575,6 +586,50 @@ describe('statement run buttons in the editor', () => {
         });
     });
 
+    it('asks the backend for the transaction state after a failed Manual commit batch', async () => {
+        mocks.capabilities.manual_commit = true;
+        const pending = deferQueries();
+        const answerQuery = vi.mocked(invoke).getMockImplementation()!;
+        vi.mocked(invoke).mockImplementation((command, args) =>
+            command === 'get_open_transactions'
+                ? Promise.resolve([
+                      {
+                          session_id: 'console-1',
+                          connection_id: 'connection-1',
+                          in_transaction: true,
+                          pending_statements: 1,
+                      },
+                  ])
+                : answerQuery(command, args),
+        );
+        render(<Harness initialTabs={[{...consoleTab(), transactionMode: 'manual'}]} />);
+        const commit = () => screen.getByRole('button', {name: 'editor.transaction.commit'});
+        const rollback = () => screen.getByRole('button', {name: 'editor.transaction.rollback'});
+        expect(commit()).toHaveProperty('disabled', true);
+        editorState.text = SCRIPT;
+        await act(async () => {
+            capturedRunAll?.();
+        });
+
+        // A web request past its deadline: a statement may have opened the transaction.
+        const [batch] = pending.splice(
+            pending.findIndex((call) => call.query === 'BATCH'),
+            1,
+        );
+        await act(async () => {
+            batch.reject?.(new Error('Request timed out'));
+        });
+
+        expect(calls('get_open_transactions')).toEqual([
+            ['get_open_transactions', {connectionId: 'connection-1'}],
+        ]);
+        // The transaction the batch opened can be ended.
+        expect(commit()).toHaveProperty('disabled', false);
+        expect(rollback()).toHaveProperty('disabled', false);
+        resetTabTransactions();
+        delete mocks.capabilities.manual_commit;
+    });
+
     it('drops a row count that finishes after another statement is shown', async () => {
         const pending = deferQueries({deferCounts: true});
         render(<Harness initialTabs={[consoleTab()]} />);
@@ -597,6 +652,30 @@ describe('statement run buttons in the editor', () => {
         });
         await answer(pending, 'COUNT SELECT 2 AS b', 7 as unknown as QueryResult);
         expect(latestTabs[0].result?.pagination?.total_rows).toBe(7);
+    });
+
+    it('shows the error when the row count fails', async () => {
+        const pending = deferQueries();
+        const answerQuery = vi.mocked(invoke).getMockImplementation()!;
+        vi.mocked(invoke).mockImplementation((command, args) =>
+            command === 'count_query'
+                ? Promise.reject('You have an error in your SQL syntax')
+                : answerQuery(command, args),
+        );
+        mocks.showAlert.mockClear();
+        render(<Harness initialTabs={[consoleTab()]} />);
+        await runStatement('SELECT 1 AS a -- note');
+        await answer(pending, 'SELECT 1 AS a -- note', pageResult('a'));
+
+        await act(async () => {
+            screen.getByTitle('editor.loadRowCount').click();
+        });
+
+        expect(mocks.showAlert).toHaveBeenCalledWith('You have an error in your SQL syntax', {
+            kind: 'error',
+        });
+        expect(latestTabs[0].result?.pagination?.total_rows).toBeNull();
+        expect(screen.getByTitle('editor.loadRowCount')).toBeEnabled();
     });
 
     it('counts and exports the statement that produced the result, not the whole script', async () => {

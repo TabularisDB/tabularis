@@ -42,6 +42,7 @@ mod tests {
             tag_ids: None,
             environment: None,
             managed: false,
+            managed_by: None,
         }
     }
 

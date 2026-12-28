@@ -109,6 +109,7 @@ async fn run(runtime: &RuntimeContext, tab: &str, sql: &str) -> Result<QueryResu
         None,
         None,
         Some(tab.to_string()),
+        false,
         None,
     )
     .await
@@ -130,6 +131,7 @@ async fn script(runtime: &RuntimeContext, tab: &str, statements: &[&str]) {
         None,
         None,
         Some(tab.to_string()),
+        false,
         None,
         None,
     )
@@ -181,6 +183,7 @@ async fn schema_changed_follows_transactions_through_the_postgres_plugin() {
         &runtime.paths.connections_file(),
         &ConnectionsFile {
             connections: vec![SavedConnection {
+                managed_by: None,
                 id: "pg".to_string(),
                 name: "pg".to_string(),
                 params: pg_params(),

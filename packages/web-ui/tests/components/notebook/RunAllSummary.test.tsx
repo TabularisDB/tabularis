@@ -5,8 +5,12 @@ import {createRunAllResult} from '@/utils/notebookRunAll';
 
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
-        t: (key: string, opts?: {number: number}) =>
-            key === 'editor.notebook.execution.cell' ? `Cell #${opts?.number}` : key,
+        t: (key: string, opts?: Record<string, unknown>) =>
+            key === 'editor.notebook.execution.cell'
+                ? `Cell #${opts?.number}`
+                : key.startsWith('editor.notebook.rowCountCheck.') && opts
+                  ? `${key} ${JSON.stringify(opts)}`
+                  : key,
     }),
 }));
 vi.mock('lucide-react', () => vi.importActual('lucide-react'));
@@ -65,5 +69,59 @@ describe('RunAllSummary', () => {
         );
         expect(screen.getByRole('status')).toHaveTextContent('2 editor.notebook.skipped');
         expect(screen.getByRole('status')).not.toHaveTextContent('editor.notebook.failed');
+    });
+
+    it('counts row count checks apart from SQL failures and links the cells that did not pass', () => {
+        const result = {
+            ...createRunAllResult('all', 3, 3),
+            succeeded: 3,
+            skipped: 0,
+            checks: [
+                {
+                    cellId: 'orphans',
+                    cellIndex: 0,
+                    check: {kind: 'zero'} as const,
+                    verdict: {status: 'failed', observed: 2} as const,
+                },
+                {
+                    cellId: 'some',
+                    cellIndex: 1,
+                    check: {kind: 'atLeastOne'} as const,
+                    verdict: {status: 'passed', observed: 4} as const,
+                },
+                {
+                    cellId: 'page',
+                    cellIndex: 2,
+                    check: {kind: 'exactly', count: 100} as const,
+                    verdict: {status: 'inconclusive', reason: 'partial', observed: 100} as const,
+                },
+            ],
+        };
+        const onScrollToCell = vi.fn();
+        render(
+            <RunAllSummary
+                result={result}
+                cells={[{id: 'orphans'}, {id: 'some'}, {id: 'page'}]}
+                onDismiss={vi.fn()}
+                onScrollToCell={onScrollToCell}
+            />,
+        );
+        const status = screen.getByRole('status');
+        expect(status).toHaveTextContent('3 editor.notebook.succeeded');
+        expect(status).not.toHaveTextContent('editor.notebook.failed');
+        expect(status).toHaveTextContent(
+            '"counts":"1 editor.notebook.rowCountCheck.summaryPassed, 1 editor.notebook.rowCountCheck.summaryFailed, 1 editor.notebook.rowCountCheck.summaryInconclusive"',
+        );
+        expect(
+            screen.getByText('editor.notebook.rowCountCheck.failed {"observed":2,"expected":"0"}'),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByText(
+                'editor.notebook.rowCountCheck.partial {"observed":100,"expected":"100"}',
+            ),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/rowCountCheck\.passed /)).toBeNull();
+        fireEvent.click(screen.getByRole('button', {name: 'Cell #1'}));
+        expect(onScrollToCell).toHaveBeenCalledWith('orphans');
     });
 });

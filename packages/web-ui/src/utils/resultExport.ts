@@ -1,6 +1,7 @@
 import type {QueryResult} from '@/types/editor';
 import {
     csvField,
+    csvRecord,
     jsonExportKeys,
     rowToResultObject,
     rowsToHtmlTable,
@@ -64,6 +65,18 @@ export function resolveExportScope(
 }
 
 /**
+ * The scope the export menu starts on, before the user picks one. A result
+ * the driver cut without paging it (`truncated`, no `pagination`) starts on
+ * the loaded rows: streaming it runs the statement again, and such a statement
+ * is not always a read (`UPDATE ... RETURNING`, a CTE that writes). Every
+ * other result starts on all rows; a paged one comes from a query the grid
+ * already runs again for each page.
+ */
+export function defaultExportScope(result: QueryResult): ExportScope {
+    return result.truncated && !result.pagination ? 'loaded' : 'all';
+}
+
+/**
  * Describes a loaded-rows export that may not contain the whole query result.
  * `totalRows` is null when the backend did not report a count, in which case
  * the result is treated as partial if more pages exist or the loaded page is
@@ -118,8 +131,9 @@ function csvValue(value: unknown, delimiter: string): string {
 }
 
 function rowsToCsvExport(rows: unknown[][], columns: string[], delimiter: string): string {
-    const header = columns.map((column) => csvValue(column, delimiter)).join(delimiter);
-    const body = rows.map((row) => row.map((value) => csvValue(value, delimiter)).join(delimiter));
+    const encode = (value: unknown) => csvValue(value, delimiter);
+    const header = csvRecord(columns, delimiter, encode);
+    const body = rows.map((row) => csvRecord(row, delimiter, encode));
     return toLineFile([header, ...body]);
 }
 

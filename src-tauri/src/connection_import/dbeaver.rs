@@ -266,6 +266,7 @@ fn parse_connection(
         ssl: config.and_then(parse_ssl),
         group_name,
         warnings: Vec::new(),
+        unix_socket_path: None,
     }
 }
 

@@ -13,8 +13,13 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
+
+use pipe::OutputPipe;
+
+mod pipe;
 
 pub(crate) type SharedChild = Arc<Mutex<Child>>;
 
@@ -146,6 +151,54 @@ impl Drop for Starting<'_> {
     fn drop(&mut self) {
         if let Some(child) = self.child.take() {
             self.registry.untrack(&child);
+        }
+    }
+}
+
+/// [`Command::output`] with a deadline: past `limit` the child is killed and
+/// reaped, and the error is [`io::ErrorKind::TimedOut`]. For helper CLIs
+/// (`docker`, `ssh`, `kubectl`) whose hang would otherwise hold a request,
+/// its tunnels or shutdown forever.
+pub(crate) fn output_within(command: &mut Command, limit: Duration) -> io::Result<Output> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    // Short while output keeps coming, since a pipe only holds some 64 KiB.
+    const MIN_PAUSE: Duration = Duration::from_millis(1);
+    const MAX_PAUSE: Duration = Duration::from_millis(20);
+    let mut stdout = OutputPipe::new(child.stdout.take());
+    let mut stderr = OutputPipe::new(child.stderr.take());
+    let deadline = Instant::now() + limit;
+    let mut pause = MIN_PAUSE;
+    loop {
+        // Asked before reading: once it has exited, what it printed is
+        // already in the pipes.
+        let exited = child.try_wait()?;
+        let read = stdout.read_waiting() | stderr.read_waiting();
+        // A background process the command left behind can hold its pipes open
+        // past its exit; the deadline covers reading them too.
+        if let Some(status) = exited.filter(|_| stdout.ended() && stderr.ended()) {
+            return Ok(Output {
+                status,
+                stdout: stdout.into_output(),
+                stderr: stderr.into_output(),
+            });
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("no answer within {}s", limit.as_secs()),
+            ));
+        }
+        if read {
+            pause = MIN_PAUSE;
+        } else {
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(MAX_PAUSE);
         }
     }
 }

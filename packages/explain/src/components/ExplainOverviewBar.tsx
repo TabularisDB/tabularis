@@ -99,7 +99,7 @@ export function ExplainOverviewBar({plan, metrics, onSelectNode}: ExplainOvervie
                     onClick={() => setOverviewExpanded((prev) => !prev)}
                     className="w-full flex items-center gap-3 px-3 py-2.5 hover:bg-surface-secondary/35 transition-colors"
                 >
-                    <div className="p-1.5 rounded-md bg-blue-900/25 text-blue-300">
+                    <div className="p-1.5 rounded-md bg-accent-info/10 text-accent-info">
                         <LayoutDashboard size={13} />
                     </div>
                     <div className="min-w-0 text-left">
@@ -143,19 +143,25 @@ export function ExplainOverviewBar({plan, metrics, onSelectNode}: ExplainOvervie
                                             key={finding.key}
                                             onClick={() => onSelectNode(finding.nodeId)}
                                             className={clsx(
-                                                'min-w-[170px] flex items-start gap-2 rounded-xl border px-3 py-2 text-left transition-colors',
-                                                getToneClass(finding.tone),
+                                                'min-w-[170px] flex items-start gap-2 rounded-xl border px-3 py-2 text-left text-primary transition-colors',
+                                                getToneClass(finding.tone).card,
                                             )}
                                         >
-                                            <Icon size={14} className="mt-0.5 shrink-0" />
+                                            <Icon
+                                                size={14}
+                                                className={clsx(
+                                                    'mt-0.5 shrink-0',
+                                                    getToneClass(finding.tone).icon,
+                                                )}
+                                            />
                                             <div className="min-w-0">
-                                                <div className="text-[10px] uppercase tracking-[0.14em] opacity-80">
+                                                <div className="text-[10px] uppercase tracking-[0.14em] text-secondary">
                                                     {finding.label}
                                                 </div>
                                                 <div className="text-sm font-semibold leading-tight mt-1">
                                                     {finding.value}
                                                 </div>
-                                                <div className="text-[11px] opacity-80 mt-1">
+                                                <div className="text-[11px] text-secondary mt-1">
                                                     {finding.description}
                                                 </div>
                                             </div>
@@ -168,7 +174,7 @@ export function ExplainOverviewBar({plan, metrics, onSelectNode}: ExplainOvervie
                         {legend.length > 0 && (
                             <div className="rounded-xl border border-default bg-base/45 px-3 py-2.5">
                                 <div className="flex items-center gap-2 mb-2">
-                                    <div className="p-1.5 rounded-md bg-cyan-900/30 text-cyan-300">
+                                    <div className="p-1.5 rounded-md bg-accent-info/10 text-accent-info">
                                         <BookOpenText size={13} />
                                     </div>
                                     <span className="text-[11px] uppercase tracking-[0.14em] text-muted font-semibold">
@@ -181,7 +187,7 @@ export function ExplainOverviewBar({plan, metrics, onSelectNode}: ExplainOvervie
                                             key={entry}
                                             className="flex items-start gap-2 text-xs text-secondary leading-relaxed max-w-[720px]"
                                         >
-                                            <span className="mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400/80" />
+                                            <span className="mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent-info/80" />
                                             <span>{t(entry)}</span>
                                         </div>
                                     ))}
@@ -199,15 +205,32 @@ function formatNodeLabel(nodeType: string, relation: string | null): string {
     return relation ? `${nodeType} · ${relation}` : nodeType;
 }
 
-function getToneClass(tone: 'blue' | 'amber' | 'red' | 'purple'): string {
+/**
+ * Card tint and icon color per tone. Text stays neutral (text-primary/secondary): the
+ * contrast audit checks it on the 10% accent tint (`tint:` pairs in themeContrast.ts),
+ * and hover strengthens the border instead of the tint so the text keeps its contrast.
+ */
+function getToneClass(tone: 'blue' | 'amber' | 'red' | 'purple'): {card: string; icon: string} {
     switch (tone) {
         case 'blue':
-            return 'border-blue-500/30 bg-blue-950/20 text-blue-200 hover:bg-blue-950/30';
+            return {
+                card: 'border-accent-info/35 bg-accent-info/10 hover:border-accent-info/70',
+                icon: 'text-accent-info',
+            };
         case 'amber':
-            return 'border-amber-500/30 bg-amber-950/20 text-amber-200 hover:bg-amber-950/30';
+            return {
+                card: 'border-accent-warning/35 bg-accent-warning/10 hover:border-accent-warning/70',
+                icon: 'text-accent-warning',
+            };
         case 'red':
-            return 'border-red-500/30 bg-red-950/20 text-red-200 hover:bg-red-950/30';
+            return {
+                card: 'border-accent-error/35 bg-accent-error/10 hover:border-accent-error/70',
+                icon: 'text-accent-error',
+            };
         case 'purple':
-            return 'border-fuchsia-500/30 bg-fuchsia-950/20 text-fuchsia-200 hover:bg-fuchsia-950/30';
+            return {
+                card: 'border-accent-secondary/35 bg-accent-secondary/10 hover:border-accent-secondary/70',
+                icon: 'text-accent-secondary',
+            };
     }
 }

@@ -946,3 +946,58 @@ describe('notebookFile result aliases', () => {
         expect(() => deserializeNotebook(fileWith([cell]))).toThrow(message);
     });
 });
+
+describe('notebookFile row count checks', () => {
+    const file = (cell: Record<string, unknown>) =>
+        JSON.stringify({version: 2, title: 'x', createdAt: '2024-01-01', cells: [cell]});
+
+    it('keeps the expectation of an SQL cell through serialize and deserialize', () => {
+        const cells: NotebookCell[] = [
+            {id: 'a', type: 'sql', content: 'SELECT 1', rowCountCheck: {kind: 'exactly', count: 0}},
+            {id: 'b', type: 'sql', content: 'SELECT 2', rowCountCheck: {kind: 'atLeastOne'}},
+            {id: 'c', type: 'sql', content: 'SELECT 3'},
+        ];
+        const saved = serializeNotebook('Checks', cells);
+        expect(saved.cells[2]).not.toHaveProperty('rowCountCheck');
+        const restored = deserializeNotebook(JSON.stringify(saved));
+        expect(restored.cells.map((cell) => cell.rowCountCheck)).toEqual([
+            {kind: 'exactly', count: 0},
+            {kind: 'atLeastOne'},
+            undefined,
+        ]);
+    });
+
+    it('loads a notebook written before checks existed without a check', () => {
+        const restored = deserializeNotebook(file({type: 'sql', content: 'SELECT 1'}));
+        expect(restored.cells[0].rowCountCheck).toBeUndefined();
+        expect(restored.cells[0].result).toBeNull();
+    });
+
+    it.each([
+        [{kind: 'exactly', count: -1}],
+        [{kind: 'exactly', count: 1.5}],
+        [{kind: 'exactly', count: '2'}],
+        [{kind: 'exactly'}],
+        [{kind: 'atMost'}],
+        ['zero'],
+        [null],
+    ])('drops a malformed check %j from an untrusted file', (rowCountCheck) => {
+        const restored = deserializeNotebook(
+            file({type: 'sql', content: 'SELECT 1', rowCountCheck}),
+        );
+        expect(restored.cells[0].rowCountCheck).toBeUndefined();
+    });
+
+    it('never gives a Markdown cell a check', () => {
+        const check = {kind: 'zero'} as const;
+        expect(
+            serializeNotebook('x', [
+                {id: 'a', type: 'markdown', content: '# x', rowCountCheck: check},
+            ]).cells[0],
+        ).not.toHaveProperty('rowCountCheck');
+        const restored = deserializeNotebook(
+            file({type: 'markdown', content: '# x', rowCountCheck: check}),
+        );
+        expect(restored.cells[0].rowCountCheck).toBeUndefined();
+    });
+});

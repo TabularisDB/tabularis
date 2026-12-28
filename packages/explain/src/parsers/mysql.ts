@@ -9,6 +9,7 @@
  */
 
 import type {ExplainNode, ExplainPlan} from '../types';
+import {EXPLAIN_TIMING_VERSION} from '../timing';
 import {
     NodeIdAllocator,
     asArray,
@@ -57,6 +58,7 @@ export function parseMysqlJson(raw: string): ExplainPlan {
         execution_time_ms: null,
         original_query: '',
         driver: 'mysql',
+        timing_version: EXPLAIN_TIMING_VERSION,
         has_analyze_data: hasAnalyzeDataRecursive(root),
         raw_output: raw,
     };
@@ -82,6 +84,7 @@ export function parseMysqlText(raw: string): ExplainPlan {
         execution_time_ms: null,
         original_query: '',
         driver: 'mysql',
+        timing_version: EXPLAIN_TIMING_VERSION,
         has_analyze_data: hasAnalyzeDataRecursive(root),
         raw_output: raw,
     };
@@ -136,7 +139,10 @@ function parseMariadbFilesort(value: unknown, ids: NodeIdAllocator): ExplainNode
     return createExplainNode(id, {
         node_type: 'Filesort',
         actual_rows: asNumber(filesort['r_output_rows']),
-        actual_time_ms: asNumber(filesort['r_total_time_ms']),
+        actual_time_ms: mariadbPerLoopTimeMs(
+            asNumber(filesort['r_total_time_ms']),
+            asLoopCount(filesort['r_loops']),
+        ),
         actual_loops: asLoopCount(filesort['r_loops']),
         extra,
         children,
@@ -165,6 +171,17 @@ function parseMariadbTemporaryTable(value: unknown, ids: NodeIdAllocator): Expla
     }
 
     return createExplainNode(id, {node_type: 'Temporary Table', children});
+}
+
+/**
+ * MariaDB's `r_*_time_ms` are totals across all `r_loops`, while `r_rows` is a
+ * per-loop average. Store a per-loop time, as for every other engine:
+ * computeExplainMetrics multiplies it by the loop count. Every MariaDB node
+ * that carries a time goes through here, so a parent and its children stay on
+ * the same scale when self time is derived.
+ */
+function mariadbPerLoopTimeMs(totalMs: number | null, loops: number | null): number | null {
+    return totalMs !== null && loops !== null && loops > 0 ? totalMs / loops : totalMs;
 }
 
 /**
@@ -252,7 +269,10 @@ function parseMariadbWrapper(value: unknown, label: string, ids: NodeIdAllocator
         node_type: label,
         total_cost: asLooseNumber(obj['cost']),
         actual_rows: asNumber(obj['r_rows']) ?? asNumber(obj['r_output_rows']),
-        actual_time_ms: asNumber(obj['r_total_time_ms']),
+        actual_time_ms: mariadbPerLoopTimeMs(
+            asNumber(obj['r_total_time_ms']),
+            asLoopCount(obj['r_loops']),
+        ),
         actual_loops: asLoopCount(obj['r_loops']),
         children,
     });
@@ -468,6 +488,7 @@ export function parseMysqlQueryBlock(value: unknown, ids: NodeIdAllocator): Expl
     }
     const actualRows = asNumber(table?.['r_rows']) ?? asNumber(block['r_rows']);
     const actualLoops = asLoopCount(table?.['r_loops']) ?? asLoopCount(block['r_loops']);
+    actualTimeMs = mariadbPerLoopTimeMs(actualTimeMs, actualLoops);
 
     return createExplainNode(id, {
         node_type: nodeType,
@@ -627,13 +648,11 @@ function parseAnalyzeEstimated(s: string): [number | null, number | null] {
  * Extract actual time, rows, loops from the
  * "(actual time=X..Y rows=Z loops=W)" section.
  *
- * MySQL's tree-format `EXPLAIN ANALYZE` reports `time=first..last` as the
- * *per-loop* (per-iteration) timing, averaged across all `loops`. To obtain
- * the total wall-clock time spent in the node — which is what we display —
- * the per-loop end time must be multiplied by the loop count. This mirrors
- * how PostgreSQL's "Actual Total Time" relates to "Actual Loops". Without
- * this, nodes executed many times (e.g. an index lookup driven by a join)
- * report a tiny per-iteration figure instead of their real cost.
+ * MySQL's tree-format `EXPLAIN ANALYZE` reports `time=first..last` and `rows`
+ * as *per-loop* averages, exactly like PostgreSQL's `actual time`. They are
+ * stored unscaled: `ExplainNode.actual_time_ms` is a per-loop figure for every
+ * engine, and `computeExplainMetrics` multiplies it by `actual_loops` once.
+ * Scaling here as well counted the loops twice.
  */
 export function parseAnalyzeActual(s: string): [number | null, number | null, number | null] {
     const idx = s.indexOf('(actual time=');
@@ -643,7 +662,7 @@ export function parseAnalyzeActual(s: string): [number | null, number | null, nu
     if (end === -1) return [null, null, null];
     const inner = section.slice(1, end); // "actual time=X..Y rows=Z loops=W"
 
-    let perLoopTimeMs: number | null = null;
+    let timeMs: number | null = null;
     let rows: number | null = null;
     let loops: number | null = null;
 
@@ -652,7 +671,7 @@ export function parseAnalyzeActual(s: string): [number | null, number | null, nu
             // "time=first..last" — the end value is the per-loop time to read all rows
             const val = part.slice(5);
             const dotPos = val.indexOf('..');
-            perLoopTimeMs = parseAnalyzeNumber(dotPos === -1 ? val : val.slice(dotPos + 2));
+            timeMs = parseAnalyzeNumber(dotPos === -1 ? val : val.slice(dotPos + 2));
         } else if (part.startsWith('rows=')) {
             rows = parseAnalyzeNumber(part.slice(5));
         } else if (part.startsWith('loops=')) {
@@ -660,8 +679,6 @@ export function parseAnalyzeActual(s: string): [number | null, number | null, nu
         }
     }
 
-    // Scale the per-loop time to the total time across all iterations.
-    const timeMs = perLoopTimeMs !== null && loops !== null ? perLoopTimeMs * loops : perLoopTimeMs;
     return [timeMs, rows, loops];
 }
 
@@ -824,6 +841,7 @@ export function parseMysqlTabularRows(rows: MysqlTabularRow[]): ExplainPlan {
         execution_time_ms: null,
         original_query: '',
         driver: 'mysql',
+        timing_version: EXPLAIN_TIMING_VERSION,
         has_analyze_data: false,
         raw_output: rawLines.join('\n'),
     };

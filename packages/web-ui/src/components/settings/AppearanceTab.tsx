@@ -13,6 +13,7 @@ import {
 } from '@/utils/editorFontSize';
 import {useTheme} from '@/hooks/useTheme';
 import {resolveTabLayout} from '@/utils/tabLayout';
+import {disabledSmellRules, SQL_SMELL_RULES, toggleSmellRule} from '@/utils/sqlSmells/analyze';
 import {DEFAULT_RESULT_FONT_FAMILY, RESULT_FONT_INHERIT, getFontCSS} from '@/utils/settings';
 import {
     SettingSection,
@@ -20,19 +21,20 @@ import {
     SettingToggle,
     SettingButtonGroup,
     SettingSlider,
-    SettingNumberInput,
 } from './SettingControls';
 import {FontPicker} from './FontPicker';
 import {ThemePicker} from './ThemePicker';
 import {ThemeManager} from './ThemeManager';
 import {ResultColorsSection} from './ResultColorsSection';
+import {SqlFormatStyleSection} from './SqlFormatStyleSection';
 
-export function AppearanceTab() {
+export function AppearanceTab({initialTab = 'general'}: {initialTab?: 'general' | 'editor'}) {
     const {t} = useTranslation();
     const {settings, updateSetting} = useSettings();
+    const disabledRules = disabledSmellRules(settings.sqlSmellsDisabledRules);
     const platform = usePlatformCapabilities();
     const {allThemes} = useTheme();
-    const [subTab, setSubTab] = useState<'general' | 'editor'>('general');
+    const [subTab, setSubTab] = useState(initialTab);
     // Font size is applied app-wide on release; while dragging we only preview it,
     // so the layout (and the slider under the cursor) stays put.
     const [fontSizeDraft, setFontSizeDraft] = useState<number | null>(null);
@@ -42,6 +44,7 @@ export function AppearanceTab() {
             {/* Sub-tab switcher */}
             <div className="flex gap-1 p-1 bg-surface-secondary/40 rounded-xl border border-default w-fit mb-6">
                 <button
+                    data-setting={t('settings.appearance_general')}
                     onClick={() => setSubTab('general')}
                     className={clsx(
                         'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors',
@@ -54,6 +57,7 @@ export function AppearanceTab() {
                     {t('settings.appearance_general')}
                 </button>
                 <button
+                    data-setting={t('settings.appearance_sqlEditor')}
                     onClick={() => setSubTab('editor')}
                     className={clsx(
                         'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors',
@@ -117,6 +121,7 @@ export function AppearanceTab() {
 
                     <SettingSection title={t('settings.fontSize')}>
                         <SettingRow
+                            settingId="settings.fontSizeLabel"
                             label={t('settings.fontSizeLabel')}
                             description={t('settings.fontSizeDesc')}
                         >
@@ -185,6 +190,15 @@ export function AppearanceTab() {
                             />
                         </SettingRow>
                         <SettingRow
+                            label={t('settings.dataGrid.scrollToClickedCell')}
+                            description={t('settings.dataGrid.scrollToClickedCellDesc')}
+                        >
+                            <SettingToggle
+                                checked={settings.scrollToClickedCell ?? true}
+                                onChange={(v) => updateSetting('scrollToClickedCell', v)}
+                            />
+                        </SettingRow>
+                        <SettingRow
                             label={t('settings.dataGrid.zebraStripes')}
                             description={t('settings.dataGrid.zebraStripesDesc')}
                         >
@@ -244,7 +258,7 @@ export function AppearanceTab() {
                                 onChange={(v) => updateSetting('rememberTableLayout', v)}
                             />
                         </SettingRow>
-                        <div className="py-3">
+                        <div className="py-3" data-setting={t('settings.dataGrid.fontFamily')}>
                             <p className="text-sm text-primary">
                                 {t('settings.dataGrid.fontFamily')}
                             </p>
@@ -421,6 +435,7 @@ export function AppearanceTab() {
 
                     <SettingSection title={t('settings.autocomplete_title')}>
                         <SettingRow
+                            settingId="settings.autocomplete_keywordCase"
                             label={t('settings.autocomplete_keywordCase')}
                             description={t('settings.autocomplete_keywordCaseDesc')}
                         >
@@ -450,101 +465,32 @@ export function AppearanceTab() {
                                 onChange={(v) => updateSetting('sqlDiagnosticsEnabled', v)}
                             />
                         </SettingRow>
-                    </SettingSection>
-
-                    <SettingSection title={t('settings.formatter_title')}>
                         <SettingRow
-                            label={t('settings.formatter_keywordCase')}
-                            description={t('settings.formatter_keywordCaseDesc')}
-                        >
-                            <SettingButtonGroup
-                                value={settings.formatterKeywordCase ?? 'upper'}
-                                onChange={(v) => updateSetting('formatterKeywordCase', v)}
-                                options={[
-                                    {value: 'upper', label: 'UPPER'},
-                                    {value: 'lower', label: 'lower'},
-                                    {value: 'preserve', label: 'Preserve'},
-                                ]}
-                                mono
-                            />
-                        </SettingRow>
-
-                        <SettingRow
-                            label={t('settings.formatter_functionCase')}
-                            description={t('settings.formatter_functionCaseDesc')}
-                        >
-                            <SettingButtonGroup
-                                value={settings.formatterFunctionCase ?? 'preserve'}
-                                onChange={(v) => updateSetting('formatterFunctionCase', v)}
-                                options={[
-                                    {value: 'upper', label: 'UPPER'},
-                                    {value: 'lower', label: 'lower'},
-                                    {value: 'preserve', label: 'Preserve'},
-                                ]}
-                                mono
-                            />
-                        </SettingRow>
-
-                        <SettingRow
-                            label={t('settings.formatter_indentStyle')}
-                            description={t('settings.formatter_indentStyleDesc')}
-                        >
-                            <SettingButtonGroup
-                                value={settings.formatterIndentStyle ?? 'standard'}
-                                onChange={(v) => updateSetting('formatterIndentStyle', v)}
-                                options={[
-                                    {value: 'standard', label: 'Standard'},
-                                    {value: 'tabularLeft', label: 'Tabular Left'},
-                                    {value: 'tabularRight', label: 'Tabular Right'},
-                                ]}
-                            />
-                        </SettingRow>
-
-                        <SettingRow label={t('settings.formatter_tabWidth')}>
-                            <SettingButtonGroup
-                                value={settings.formatterTabWidth ?? 2}
-                                onChange={(v) => updateSetting('formatterTabWidth', v)}
-                                options={[
-                                    {value: 2, label: '2'},
-                                    {value: 4, label: '4'},
-                                ]}
-                                mono
-                            />
-                        </SettingRow>
-
-                        <SettingRow
-                            label={t('settings.formatter_useTabs')}
-                            description={t('settings.formatter_useTabsDesc')}
+                            label={t('settings.smells_enabled')}
+                            description={t('settings.smells_enabledDesc')}
                         >
                             <SettingToggle
-                                checked={settings.formatterUseTabs ?? false}
-                                onChange={(v) => updateSetting('formatterUseTabs', v)}
+                                checked={settings.sqlSmellsEnabled ?? false}
+                                onChange={(v) => updateSetting('sqlSmellsEnabled', v)}
                             />
                         </SettingRow>
-
-                        <SettingRow
-                            label={t('settings.formatter_linesBetweenQueries')}
-                            description={t('settings.formatter_linesBetweenQueriesDesc')}
-                        >
-                            <SettingNumberInput
-                                value={settings.formatterLinesBetweenQueries ?? 1}
-                                onChange={(v) => updateSetting('formatterLinesBetweenQueries', v)}
-                                min={0}
-                                max={5}
-                                step={1}
-                            />
-                        </SettingRow>
-
-                        <SettingRow
-                            label={t('settings.formatter_denseOperators')}
-                            description={t('settings.formatter_denseOperatorsDesc')}
-                        >
-                            <SettingToggle
-                                checked={settings.formatterDenseOperators ?? false}
-                                onChange={(v) => updateSetting('formatterDenseOperators', v)}
-                            />
-                        </SettingRow>
+                        {settings.sqlSmellsEnabled &&
+                            SQL_SMELL_RULES.map((rule) => (
+                                <SettingRow key={rule} label={t(`settings.smells_rule_${rule}`)}>
+                                    <SettingToggle
+                                        checked={!disabledRules.includes(rule)}
+                                        onChange={(on) =>
+                                            updateSetting(
+                                                'sqlSmellsDisabledRules',
+                                                toggleSmellRule(disabledRules, rule, on),
+                                            )
+                                        }
+                                    />
+                                </SettingRow>
+                            ))}
                     </SettingSection>
+
+                    <SqlFormatStyleSection />
                 </>
             )}
         </div>

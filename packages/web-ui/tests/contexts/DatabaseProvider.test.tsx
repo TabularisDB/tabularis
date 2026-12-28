@@ -696,6 +696,40 @@ describe('DatabaseProvider', () => {
         expect(result.current.tables.map((t) => t.name)).toContain('new_table');
     });
 
+    // A refresh is how the user says the schema changed: the columns and
+    // foreign keys cached for completion must be read again.
+    it.each([
+        ['refreshTables', (db: ReturnType<typeof useDatabase>) => db.refreshTables()],
+        ['refreshSchemaData', (db: ReturnType<typeof useDatabase>) => db.refreshSchemaData('main')],
+        [
+            'refreshDatabaseData',
+            (db: ReturnType<typeof useDatabase>) => db.refreshDatabaseData('main'),
+        ],
+        [
+            'refreshNestedSchemaData',
+            (db: ReturnType<typeof useDatabase>) => db.refreshNestedSchemaData('main', 'public'),
+        ],
+    ] as const)('should empty the completion caches on %s', async (_name, refresh) => {
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(DatabaseProvider, null, children);
+
+        const {result} = renderHook(() => useDatabase(), {wrapper});
+
+        await act(async () => {
+            await result.current.connect('conn-123');
+        });
+        await waitFor(() => expect(result.current.tables).toHaveLength(3));
+        vi.mocked(clearAutocompleteCache).mockClear();
+
+        await act(async () => {
+            // The metadata calls of a scope this connection does not have may fail;
+            // the caches are emptied before any of them is made.
+            await Promise.resolve(refresh(result.current)).catch(() => {});
+        });
+
+        expect(clearAutocompleteCache).toHaveBeenCalledWith('conn-123');
+    });
+
     it('should not refresh tables when disconnected', async () => {
         const wrapper = ({children}: {children: React.ReactNode}) =>
             React.createElement(DatabaseProvider, null, children);

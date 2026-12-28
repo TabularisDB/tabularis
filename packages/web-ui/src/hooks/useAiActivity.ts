@@ -6,6 +6,7 @@ import type {
     AiEventFilter,
     AiNotebookExport,
     AiSessionSummary,
+    AiUndoOutcome,
     ApprovalDecisionPayload,
     PendingApproval,
 } from '@/types/ai';
@@ -227,6 +228,10 @@ export function usePendingApprovals(): UsePendingApprovalsResult {
 
 export async function clearAiActivity(client: TabularisClient): Promise<void> {
     await client.call('clear_ai_activity', undefined);
+}
+
+export function undoAiWrite(client: TabularisClient, eventId: string): Promise<AiUndoOutcome> {
+    return client.call('undo_ai_write', {eventId});
 }
 
 export function exportAiActivityJson(client: TabularisClient): Promise<string> {

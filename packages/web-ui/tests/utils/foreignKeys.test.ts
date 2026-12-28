@@ -9,6 +9,8 @@ import {
     buildForeignKeyFilterClause,
     getForeignKeyForPreview,
     getReferencedSchema,
+    isCrossSchemaForeignKey,
+    formatForeignKeyReference,
 } from '@/utils/foreignKeys';
 
 const fk = (
@@ -93,6 +95,22 @@ describe('foreignKeys', () => {
         it('returns undefined when neither schema is known', () => {
             expect(getReferencedSchema(fk('fk', 'a', 'b', 'c'), null)).toBeUndefined();
             expect(getReferencedSchema(fk('fk', 'a', 'b', 'c'), '')).toBeUndefined();
+        });
+    });
+
+    describe('isCrossSchemaForeignKey', () => {
+        const plain = fk('fk_org', 'org_id', 'organizations', 'id');
+
+        it('is true when the referenced schema differs from the source schema', () => {
+            expect(isCrossSchemaForeignKey({...plain, ref_schema: 'core'}, 'billing')).toBe(true);
+            expect(isCrossSchemaForeignKey({...plain, ref_schema: 'core'})).toBe(true);
+        });
+
+        it('is false within one schema or when the driver reports none', () => {
+            expect(isCrossSchemaForeignKey({...plain, ref_schema: 'core'}, 'core')).toBe(false);
+            expect(isCrossSchemaForeignKey(plain, 'billing')).toBe(false);
+            expect(isCrossSchemaForeignKey({...plain, ref_schema: null}, 'billing')).toBe(false);
+            expect(isCrossSchemaForeignKey({...plain, ref_schema: ''})).toBe(false);
         });
     });
 
@@ -346,5 +364,41 @@ describe('foreignKeys', () => {
             ]);
             expect(getForeignKeyForPreview('tenant_id', 1, compositeMap)).toBeNull();
         });
+    });
+});
+
+describe('formatForeignKeyReference', () => {
+    it('names the referenced column and the constraint', () => {
+        expect(formatForeignKeyReference(fk('fk_user', 'user_id', 'users', 'id'))).toBe(
+            'users.id (fk_user)',
+        );
+    });
+
+    it('includes the schema when the driver reports one', () => {
+        expect(
+            formatForeignKeyReference({
+                ...fk('fk_user', 'user_id', 'users', 'id'),
+                ref_schema: 'auth',
+            }),
+        ).toBe('auth.users.id (fk_user)');
+    });
+
+    it('omits generated SQLite constraint names', () => {
+        expect(
+            formatForeignKeyReference(fk('fk_0_users', 'user_id', 'users', 'id'), 'sqlite'),
+        ).toBe('users.id');
+    });
+
+    it('keeps names of the same shape on other drivers', () => {
+        expect(
+            formatForeignKeyReference(fk('fk_0_users', 'user_id', 'users', 'id'), 'postgres'),
+        ).toBe('users.id (fk_0_users)');
+        expect(formatForeignKeyReference(fk('fk_0_users', 'user_id', 'users', 'id'))).toBe(
+            'users.id (fk_0_users)',
+        );
+    });
+
+    it('omits the constraint name when it is empty', () => {
+        expect(formatForeignKeyReference(fk('', 'user_id', 'users', 'id'))).toBe('users.id');
     });
 });

@@ -22,7 +22,7 @@ export interface FilterValuePickerProps {
     /** Values already in the filter, ticked when they appear in the list. */
     selected: string[];
     /** Called with the ticked values, in list order. Never called on cancel. */
-    onApply: (values: string[]) => void;
+    onApply: (values: DistinctValue[]) => void;
 }
 
 /**
@@ -126,7 +126,7 @@ export const FilterValuePicker = ({load, selected, onApply}: FilterValuePickerPr
 
     const apply = () => {
         if (ticked.size === 0) return;
-        onApply(values.filter((v) => ticked.has(v.value)).map((v) => v.value));
+        onApply(values.filter((v) => ticked.has(v.value)));
         close(true);
     };
 

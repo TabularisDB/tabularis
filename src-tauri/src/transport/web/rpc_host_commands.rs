@@ -110,6 +110,34 @@ impl HostSettingsRpcCommand {
     }
 }
 
+/// The team share works on this host's files and keychain with a master
+/// password: local administrators only, and never in tenant mode.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum TeamShareRpcCommand {
+    GetStatus,
+    Setup,
+    Unlock,
+    Lock,
+    Sync,
+    Disable,
+    SetConnectionsShared,
+}
+
+impl TeamShareRpcCommand {
+    pub(super) fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "get_team_share_status" => Self::GetStatus,
+            "setup_team_share" => Self::Setup,
+            "unlock_team_share" => Self::Unlock,
+            "lock_team_share" => Self::Lock,
+            "sync_team_share" => Self::Sync,
+            "disable_team_share" => Self::Disable,
+            "set_connections_shared" => Self::SetConnectionsShared,
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum UiStateRpcCommand {
     Get,
@@ -518,6 +546,96 @@ pub(super) fn decode_host_settings_command(
             HostSettingsCommand::GetAppDataDir
         }
     })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SetupTeamShareRequest {
+    path: String,
+    master_password: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UnlockTeamShareRequest {
+    master_password: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DisableTeamShareRequest {
+    keep_connections: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SetConnectionsSharedRequest {
+    connection_ids: Vec<String>,
+    shared: bool,
+}
+
+pub(super) fn decode_team_share_command(
+    command: TeamShareRpcCommand,
+    body: &[u8],
+    roots: &[PathBuf],
+) -> Result<crate::team_share::TeamShareCommand, String> {
+    use crate::team_share::TeamShareCommand;
+    Ok(match command {
+        TeamShareRpcCommand::GetStatus => {
+            decode_empty_payload(body)?;
+            TeamShareCommand::GetStatus
+        }
+        TeamShareRpcCommand::Setup => {
+            let request: SetupTeamShareRequest = decode_payload(body)?;
+            TeamShareCommand::Setup {
+                path: vault_target(roots, &request.path)?,
+                master_password: zeroize::Zeroizing::new(request.master_password),
+            }
+        }
+        TeamShareRpcCommand::Unlock => {
+            let request: UnlockTeamShareRequest = decode_payload(body)?;
+            TeamShareCommand::Unlock {
+                master_password: zeroize::Zeroizing::new(request.master_password),
+            }
+        }
+        TeamShareRpcCommand::Lock => {
+            decode_empty_payload(body)?;
+            TeamShareCommand::Lock
+        }
+        TeamShareRpcCommand::Sync => {
+            decode_empty_payload(body)?;
+            TeamShareCommand::Sync
+        }
+        TeamShareRpcCommand::Disable => {
+            let request: DisableTeamShareRequest = decode_payload(body)?;
+            TeamShareCommand::Disable {
+                keep_connections: request.keep_connections,
+            }
+        }
+        TeamShareRpcCommand::SetConnectionsShared => {
+            let request: SetConnectionsSharedRequest = decode_payload(body)?;
+            TeamShareCommand::SetConnectionsShared {
+                connection_ids: request.connection_ids,
+                shared: request.shared,
+            }
+        }
+    })
+}
+
+/// A vault picked in the browser is a server path: the folder (or the folder
+/// of the vault file) must be inside the server file-browser roots.
+fn vault_target(roots: &[PathBuf], picked: &str) -> Result<PathBuf, String> {
+    let path = std::path::Path::new(picked);
+    if path.is_dir() {
+        return server_files::validate_directory_target(roots, picked);
+    }
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err("Choose a valid server directory".to_string());
+    };
+    let parent = parent
+        .to_str()
+        .ok_or_else(|| "The vault path is not valid UTF-8".to_string())?;
+    Ok(server_files::validate_directory_target(roots, parent)?.join(name))
 }
 
 pub(super) fn decode_ui_state_command(

@@ -1,3 +1,4 @@
+pub mod access_control;
 pub mod ai;
 pub mod api;
 pub mod connection_files;
@@ -11,6 +12,7 @@ pub mod dml_preview;
 pub mod file_transfers;
 pub mod generic_exports;
 pub mod host_settings;
+pub mod import_row_modes;
 pub mod linked_folder_git;
 pub mod linked_folder_search;
 pub mod linked_folders;
@@ -29,9 +31,11 @@ pub mod productivity;
 #[cfg(test)]
 mod productivity_tests;
 pub mod queries;
+pub mod query_jobs;
 pub mod query_sessions;
 pub mod read_only;
 pub mod records;
+pub mod result_snapshots;
 pub mod routine_debug;
 mod schema_changes;
 pub mod schema_notes;
@@ -41,8 +45,14 @@ pub mod table_transfers;
 pub mod themes;
 pub mod tunnels;
 pub mod ui_state;
+pub mod write_undo;
 pub mod xlsx_import;
 
+pub use access_control::{
+    AccessGrant, AccessGrantKey, AccessGrantStore, AccessScope, AuthenticatedPrincipal,
+    ConnectionAccessTarget, DatabaseCheck, GrantCommitOutcome, GrantFilter, GrantMutationKind,
+    TENANT_ACCESS_DENIED,
+};
 pub use api::{
     ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel, RequestLease,
     RuntimeApplicationApi,

@@ -2,6 +2,7 @@ import {describe, expect, it} from 'vitest';
 import type {QueryResult} from '@/types/editor';
 import {rowsToHtmlTable} from '@/utils/clipboard';
 import {
+    defaultExportScope,
     formatResultForExport,
     formatRowsForExport,
     getExportFileType,
@@ -22,6 +23,13 @@ const result: QueryResult = {
 describe('resultExport', () => {
     it('formats loaded result rows as CSV with headers', () => {
         expect(formatResultForExport(result, 'csv')).toBe('id,name\n1,John\n2,NULL\n');
+    });
+
+    it.each([',', ';', '\t'])('preserves single empty fields with delimiter %j', (delimiter) => {
+        const rows = [[''], ['A'], [''], [''], [null], ['NULL'], [0], [false], ['']];
+        expect(formatRowsForExport(rows, ['v'], 'csv', delimiter)).toBe(
+            'v\n""\nA\n""\n""\nNULL\nNULL\n0\nfalse\n""\n',
+        );
     });
 
     it('writes NULL the same way the streaming exporter does', () => {
@@ -184,6 +192,12 @@ describe('resultExport', () => {
         };
 
         expect(formatResultForExport(emptyResult, 'ndjson')).toBe('');
+    });
+
+    it.each(['\r', '\n', '\r\n'])('keeps %j inside a single Markdown row', (ending) => {
+        expect(formatRowsForExport([[`a${ending}b`, 42]], ['v', 'n'], 'markdown')).toBe(
+            '| v | n |\n| --- | --- |\n| a<br>b | 42 |',
+        );
     });
 
     it('formats loaded result rows as Markdown', () => {
@@ -377,6 +391,29 @@ describe('resultExport', () => {
             expect(resolveExportScope(result, 'all', false)).toBe('loaded');
         });
     });
+
+    describe('defaultExportScope', () => {
+        const paged = {page: 1, page_size: 2, total_rows: null, has_more: true};
+
+        it('starts a result cut without paging on the loaded rows', () => {
+            expect(defaultExportScope({...result, truncated: true})).toBe('loaded');
+        });
+
+        it('reads the null pagination the backend sends as no pagination', () => {
+            const fromBackend = {...result, truncated: true, pagination: null};
+            expect(defaultExportScope(fromBackend as unknown as QueryResult)).toBe('loaded');
+        });
+
+        it('starts a paged result on all rows, also when the page is marked truncated', () => {
+            expect(defaultExportScope({...result, pagination: paged})).toBe('all');
+            expect(defaultExportScope({...result, truncated: true, pagination: paged})).toBe('all');
+        });
+
+        it('starts a complete result on all rows', () => {
+            expect(defaultExportScope(result)).toBe('all');
+            expect(defaultExportScope({...result, truncated: false})).toBe('all');
+        });
+    });
 });
 
 describe('formatRowsForExport', () => {
@@ -418,6 +455,12 @@ describe('formatRowsForExport', () => {
             {id: 2, name: null},
             {id: 3, name: 'comma, quote " and newline\ninside'},
         ]);
+    });
+
+    it('writes MySQL text with a backslash as a hex literal in the SQL export', () => {
+        expect(formatRowsForExport([['a\\b']], ['v'], 'sql-insert', ',', 't', 'mysql')).toBe(
+            "INSERT INTO `t` (`v`) VALUES (_utf8mb4 X'615c62');",
+        );
     });
 
     it('produces an empty file when the selected-row export has no rows', () => {

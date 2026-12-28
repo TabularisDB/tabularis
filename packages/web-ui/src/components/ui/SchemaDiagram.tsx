@@ -43,7 +43,9 @@ import {
 } from '@/utils/schemaExport';
 import type {TableSchema} from '@/types/editor';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
+import {applyEdgeHighlight, isSameRelationship} from '@/utils/schemaDiagramHighlight';
 import {formatColumnType} from '@/utils/columnType';
+import {isCrossSchemaForeignKey} from '@/utils/foreignKeys';
 import {useAlert} from '@/hooks/useAlert';
 import {toErrorMessage} from '@/utils/errors';
 import {useTranslation} from 'react-i18next';
@@ -179,6 +181,8 @@ const SchemaDiagramContent = ({
     const layoutDirection = layoutDirectionOverride ?? layoutDirectionFromSettings;
 
     const [selectedTable, setSelectedTable] = useState<string | null>(null);
+    const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+    const [exportingImage, setExportingImage] = useState(false);
     const [nodesLocked, setNodesLocked] = useState(true);
     const [allNodes, setAllNodes] = useState<Node[]>([]);
     const [allEdges, setAllEdges] = useState<Edge[]>([]);
@@ -208,15 +212,37 @@ const SchemaDiagramContent = ({
         if (exportMenu) setExportMenu(null);
     }
     const imageExportInFlight = useRef(false);
+    // Bumped whenever a schema load starts, so a stale export restore can be skipped.
+    const graphGenerationRef = useRef(0);
 
     // Callback per gestire il click su una tabella
     const handleTableClick = useCallback((tableId: string) => {
         setSelectedTable((prev) => (prev === tableId ? null : tableId));
     }, []);
 
+    const toggleEdge = useCallback(
+        (edgeId: string) => {
+            setSelectedEdgeId((prev) => {
+                const all = edges;
+                const next = all.find((e) => e.id === edgeId);
+                const cur = prev ? all.find((e) => e.id === prev) : undefined;
+                return prev === edgeId || (next && cur && isSameRelationship(next, cur))
+                    ? null
+                    : edgeId;
+            });
+        },
+        [edges],
+    );
+    const onEdgeClick = useCallback(
+        (_event: React.MouseEvent, edge: Edge) => toggleEdge(edge.id),
+        [toggleEdge],
+    );
+    const onPaneClick = useCallback(() => setSelectedEdgeId(null), []);
+
     // Gestione click sui nodi tramite React Flow
     const onNodeClick = useCallback(
         (_event: React.MouseEvent, node: Node) => {
+            setSelectedEdgeId(null);
             handleTableClick(node.id);
         },
         [handleTableClick],
@@ -319,8 +345,11 @@ const SchemaDiagramContent = ({
             if (!flowElement) return;
 
             imageExportInFlight.current = true;
+            // The relationship highlight is transient: keep it out of the image.
+            setExportingImage(true);
             const renderedNodes = nodes;
             const renderedEdges = edges;
+            const exportGeneration = graphGenerationRef.current;
             try {
                 // Render every node for the capture: while a table is focused,
                 // `nodes` holds only the filtered subgraph.
@@ -351,8 +380,12 @@ const SchemaDiagramContent = ({
             } catch (err) {
                 showAlert(String(err), {kind: 'error'});
             } finally {
-                setNodes(renderedNodes);
-                setEdges(renderedEdges);
+                // Skip the restore if a schema load started meanwhile.
+                if (graphGenerationRef.current === exportGeneration) {
+                    setNodes(renderedNodes);
+                    setEdges(renderedEdges);
+                }
+                setExportingImage(false);
                 imageExportInFlight.current = false;
             }
         },
@@ -421,6 +454,7 @@ const SchemaDiagramContent = ({
 
         const loadSchema = async () => {
             if (!connectionId) return;
+            graphGenerationRef.current += 1;
             setLoading(true);
 
             try {
@@ -452,7 +486,8 @@ const SchemaDiagramContent = ({
                     });
 
                     table.foreign_keys.forEach((fk) => {
-                        if (tableSet.has(fk.ref_table)) {
+                        // A same-named table here is not the target of a cross-schema key.
+                        if (tableSet.has(fk.ref_table) && !isCrossSchemaForeignKey(fk, schema)) {
                             initialEdges.push({
                                 id: `e-${table.name}-${fk.column_name}-${fk.ref_table}-${fk.ref_column}`,
                                 source: table.name,
@@ -462,6 +497,7 @@ const SchemaDiagramContent = ({
                                 animated: initialEdges.length < ANIMATION_THRESHOLD, // Conditional animation
                                 style: {stroke: 'var(--accent-primary)', strokeWidth: 1.5},
                                 type: 'smoothstep',
+                                data: {fkName: fk.name},
                             });
                         }
                     });
@@ -477,6 +513,8 @@ const SchemaDiagramContent = ({
                 if (isMounted) {
                     // A table focused in the previous schema may not exist here.
                     setSelectedTable((prev) => (prev && tableSet.has(prev) ? prev : null));
+                    // An edge selected in the previous schema must not carry over.
+                    setSelectedEdgeId(null);
                     setAllTables(fetchedSchema);
                     setAllNodes(layoutedNodes);
                     setAllEdges(layoutedEdges);
@@ -500,6 +538,7 @@ const SchemaDiagramContent = ({
                 if (isMounted) {
                     // Drop the previously loaded schema, so the canvas and every
                     // export never show it under the newly selected scope.
+                    setSelectedEdgeId(null);
                     setAllTables([]);
                     setAllNodes([]);
                     setAllEdges([]);
@@ -578,6 +617,11 @@ const SchemaDiagramContent = ({
 
         setTimeout(() => fitView({padding: 0.2}), 100);
     }, [selectedTable, allNodes, allEdges, setNodes, setEdges, fitView, layoutDirection]);
+
+    const highlighted = useMemo(
+        () => applyEdgeHighlight(nodes, edges, exportingImage ? null : selectedEdgeId, toggleEdge),
+        [nodes, edges, selectedEdgeId, exportingImage, toggleEdge],
+    );
 
     // Conditionally show MiniMap only for medium-sized schemas
     const shouldShowMiniMap = useMemo(() => {
@@ -722,14 +766,37 @@ const SchemaDiagramContent = ({
             )}
 
             <ReactFlow
-                className="[&>.react-flow\_\_renderer]:touch-none"
+                className="[&>.react-flow\_\_renderer]:touch-none [&_.react-flow\_\_edge:focus-visible]:outline [&_.react-flow\_\_edge:focus-visible]:outline-2 [&_.react-flow\_\_edge:focus-visible]:outline-focus"
                 ariaLabelConfig={ariaLabelConfig}
                 deleteKeyCode={null}
-                onKeyDown={onCanvasKeyDown}
-                nodes={nodes}
-                edges={edges}
+                onKeyDown={(event) => {
+                    onCanvasKeyDown(event);
+                    // Runs after React Flow's own edge handler (selection, Escape).
+                    if (
+                        event.key === 'Escape' &&
+                        event.target instanceof Element &&
+                        event.target.matches('.react-flow__edge')
+                    ) {
+                        setSelectedEdgeId(null);
+                    }
+                    if (
+                        (event.key === 'Enter' || event.key === ' ') &&
+                        event.target instanceof Element &&
+                        event.target.matches('.react-flow__edge')
+                    ) {
+                        const id = event.target.getAttribute('data-id');
+                        if (id) {
+                            event.preventDefault();
+                            toggleEdge(id);
+                        }
+                    }
+                }}
+                nodes={highlighted.nodes}
+                edges={highlighted.edges}
                 onNodesChange={onNodesChange}
                 onEdgesChange={onEdgesChange}
+                onEdgeClick={onEdgeClick}
+                onPaneClick={onPaneClick}
                 onNodeClick={onNodeClick}
                 onNodeContextMenu={onNodeContextMenu}
                 nodeTypes={nodeTypes}

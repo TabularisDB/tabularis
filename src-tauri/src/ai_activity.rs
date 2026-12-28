@@ -1,12 +1,15 @@
 //! AI Activity audit log.
 //!
-//! Records every MCP tool call to a JSON Lines file. The MCP subprocess is
-//! the only writer; the main Tauri app is the reader. No IPC required —
-//! both processes touch the same files.
+//! Records every MCP tool call to a JSON Lines file. The MCP subprocess
+//! writes the calls and the main app reads them; the app adds an entry when
+//! the user undoes a write (see `ai_undo`). No IPC required — both processes
+//! touch the same files, and a lock file keeps their writes apart.
 //!
 //! Storage layout under the application config directory:
 //!   - `ai_activity.jsonl` — active log (append-only, one event per line)
 //!   - `ai_activity.{1..5}.jsonl` — rotated archives (1 = most recent)
+//!   - `ai_activity.lock` — held while the log is appended to or rotated
+//!   - `ai_undo/` — rows saved to undo a write, removed with their events
 //!   - `.mcp_session_state.json` — current session id + last activity timestamp
 
 use serde::{Deserialize, Serialize};
@@ -14,6 +17,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use std::borrow::Cow;
 
@@ -22,6 +26,7 @@ use crate::drivers::sql_syntax::SqlSyntax;
 use crate::paths::get_app_config_dir;
 
 const ACTIVITY_FILENAME: &str = "ai_activity.jsonl";
+const LOCK_FILENAME: &str = "ai_activity.lock";
 const SESSION_STATE_FILENAME: &str = ".mcp_session_state.json";
 const MAX_ROTATED_FILES: usize = 5;
 
@@ -46,6 +51,19 @@ pub struct AiActivityEvent {
     pub error: Option<String>,
     pub client_hint: Option<String>,
     pub approval_id: Option<String>,
+    /// The `SELECT` of the last row preview the reviewer saw before deciding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_sql: Option<String>,
+    /// That preview was for a different text than `query`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_stale: Option<bool>,
+    /// Whether a write can be undone, or why not. Absent for entries that are
+    /// not a write that ran, and in logs from older builds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<crate::ai_undo::UndoInfo>,
+    /// For an undo: the id of the entry whose write it reverted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_of: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -103,6 +121,18 @@ fn ensure_dir(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Keeps other processes out of the log while it is appended to, rotated or
+/// cleared. Best effort: a file system without locks must not stop the log.
+fn lock_log_in(dir: &Path) -> Option<fs::File> {
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(LOCK_FILENAME))
+        .ok()?;
+    fs2::FileExt::lock_exclusive(&file).ok()?;
+    Some(file)
+}
+
 // ---------------------------------------------------------------------------
 // Append + rotation (testable; take a directory)
 // ---------------------------------------------------------------------------
@@ -110,13 +140,15 @@ fn ensure_dir(dir: &Path) -> Result<(), String> {
 pub fn append_event_in(dir: &Path, event: &AiActivityEvent) -> Result<(), String> {
     ensure_dir(dir)?;
     let path = activity_path_in(dir);
-    let line = serde_json::to_string(event).map_err(|e| e.to_string())?;
+    let mut line = serde_json::to_string(event).map_err(|e| e.to_string())?;
+    line.push('\n');
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
         .open(&path)
         .map_err(|e| e.to_string())?;
-    writeln!(file, "{}", line).map_err(|e| e.to_string())
+    // One write, so an entry of another process cannot land inside the line.
+    file.write_all(line.as_bytes()).map_err(|e| e.to_string())
 }
 
 fn count_lines(path: &Path) -> Result<usize, String> {
@@ -141,7 +173,13 @@ pub fn rotate_if_needed_in(dir: &Path, max_entries: usize) -> Result<bool, Strin
         let src = rotated_path_in(dir, i);
         if i == MAX_ROTATED_FILES {
             if src.exists() {
+                // An archive that cannot be read must not stop the rotation. Its
+                // files are cleaned up as orphans.
+                let dropped = read_events_file(&src).unwrap_or_default();
                 fs::remove_file(&src).map_err(|e| e.to_string())?;
+                for event in dropped.iter().filter(|event| event.undo.is_some()) {
+                    crate::ai_undo::remove_in(dir, &event.id);
+                }
             }
         } else if src.exists() {
             let dst = rotated_path_in(dir, i + 1);
@@ -152,6 +190,11 @@ pub fn rotate_if_needed_in(dir: &Path, max_entries: usize) -> Result<bool, Strin
         let dst = rotated_path_in(dir, 1);
         fs::rename(&active, &dst).map_err(|e| e.to_string())?;
     }
+    // Without the whole log nobody knows which files are left over.
+    if let Ok(events) = read_all_events_in(dir) {
+        let known = events.into_iter().map(|e| e.id).collect();
+        crate::ai_undo::remove_orphans_in(dir, &known);
+    }
     Ok(true)
 }
 
@@ -160,9 +203,15 @@ pub fn append_and_rotate_in(
     event: &AiActivityEvent,
     max_entries: usize,
 ) -> Result<(), String> {
+    ensure_dir(dir)?;
+    let _lock = lock_log_in(dir);
     append_event_in(dir, event)?;
+    // The entry is logged by now, so a failed rotation is not the caller's
+    // error: it would drop what belongs to the entry.
     if max_entries > 0 {
-        rotate_if_needed_in(dir, max_entries)?;
+        if let Err(error) = rotate_if_needed_in(dir, max_entries) {
+            log::warn!("Could not rotate the activity log: {error}");
+        }
     }
     Ok(())
 }
@@ -188,22 +237,27 @@ fn read_all_events_in(dir: &Path) -> Result<Vec<AiActivityEvent>, String> {
 
     let mut events: Vec<AiActivityEvent> = Vec::new();
     for p in paths {
-        let file = fs::File::open(&p).map_err(|e| e.to_string())?;
-        let reader = BufReader::new(file);
-        for line in reader.lines() {
-            let line = match line {
-                Ok(l) => l,
-                Err(_) => continue,
-            };
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            match serde_json::from_str::<AiActivityEvent>(trimmed) {
-                Ok(ev) => events.push(ev),
-                Err(_) => {
-                    log::warn!("Skipping unparsable ai_activity entry");
-                }
+        events.extend(read_events_file(&p)?);
+    }
+    Ok(events)
+}
+
+fn read_events_file(path: &Path) -> Result<Vec<AiActivityEvent>, String> {
+    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut events = Vec::new();
+    for line in BufReader::new(file).lines() {
+        let line = match line {
+            Ok(l) => l,
+            Err(_) => continue,
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<AiActivityEvent>(trimmed) {
+            Ok(ev) => events.push(ev),
+            Err(_) => {
+                log::warn!("Skipping unparsable ai_activity entry");
             }
         }
     }
@@ -243,6 +297,9 @@ pub fn read_sessions_in(dir: &Path) -> Result<Vec<SessionSummary>, String> {
 }
 
 pub fn clear_in(dir: &Path) -> Result<(), String> {
+    let _lock = lock_log_in(dir);
+    // The saved rows go first: they are the sensitive part.
+    crate::ai_undo::clear_in(dir)?;
     let active = activity_path_in(dir);
     if active.exists() {
         fs::remove_file(&active).map_err(|e| e.to_string())?;
@@ -308,7 +365,10 @@ fn build_summary(session_id: &str, events: &[AiActivityEvent]) -> SessionSummary
         .map(|e| e.timestamp.clone())
         .max()
         .unwrap_or_default();
-    let run_query_count = events.iter().filter(|e| e.tool == "run_query").count();
+    let run_query_count = events
+        .iter()
+        .filter(|e| matches!(e.tool.as_str(), "run_query" | "start_query"))
+        .count();
     let mut names = HashSet::new();
     for e in events {
         if let Some(n) = &e.connection_name {
@@ -333,7 +393,10 @@ fn build_summary(session_id: &str, events: &[AiActivityEvent]) -> SessionSummary
 // Public default-dir wrappers (used at runtime)
 // ---------------------------------------------------------------------------
 
+/// Background queries are logged from tasks of their own, so writers take turns.
 pub fn append_and_rotate(event: &AiActivityEvent, max_entries: usize) -> Result<(), String> {
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     append_and_rotate_in(&get_app_config_dir(), event, max_entries)
 }
 
@@ -418,6 +481,18 @@ fn classify_with_profiles(sql: &str, profiles: &[LexProfile]) -> &'static str {
 /// `;` that only one dialect sees as a separator still counts.
 pub(crate) fn has_multiple_statements(sql: &str, dialect: Option<SqlDialect>) -> bool {
     lex_profiles_for(dialect)
+        .iter()
+        .any(|profile| has_trailing_statements(&strip_with_profile(sql, profile, false)))
+}
+
+/// [`has_multiple_statements`] for a driver that declares `caps`: lexed under
+/// the profiles [`classify_query_kind_for_capabilities`] uses, so the two
+/// agree on where a statement ends. `None` lexes under every profile.
+pub(crate) fn has_multiple_statements_for_capabilities(
+    sql: &str,
+    caps: Option<&DriverCapabilities>,
+) -> bool {
+    lex_profiles_for_capabilities(caps)
         .iter()
         .any(|profile| has_trailing_statements(&strip_with_profile(sql, profile, false)))
 }
@@ -769,8 +844,13 @@ fn keyword_index(haystack: &str, needle: &str) -> Option<usize> {
 /// read. But `EXPLAIN ANALYZE …` (legacy syntax) and `EXPLAIN (ANALYZE …) …`
 /// (parenthesized options) *run* the wrapped statement to gather actual timing
 /// — so an `ANALYZE` option makes the whole thing as dangerous as the wrapped
-/// statement itself. We therefore detect an `ANALYZE` option and, when present,
-/// classify the wrapped statement (`write`/`ddl`/`unknown`) instead of `select`.
+/// statement itself. PostgreSQL accepts the British spelling `ANALYSE` as the
+/// same option. When either is present, the wrapped statement is classified
+/// (`write`/`ddl`/`unknown`) instead of `select`.
+///
+/// Every other option must be one we know to be plan-only
+/// ([`EXPLAIN_PLAN_ONLY_WORDS`]); anything else is `"unknown"`, so a spelling
+/// or option we have not seen fails closed instead of passing as a read.
 ///
 /// `explain_upper` must be the stripped, upper-cased SQL whose first keyword is
 /// `EXPLAIN`.
@@ -778,12 +858,64 @@ fn classify_explain(explain_upper: &str) -> &'static str {
     let after = explain_upper["EXPLAIN".len()..].trim_start();
     let (options, wrapped) = split_explain_options(after);
 
-    // Only ANALYZE causes execution; every other option (VERBOSE, BUFFERS,
-    // FORMAT …, SQLite's QUERY PLAN, MySQL's FORMAT=JSON) is plan-only.
-    if !contains_keyword(options, "ANALYZE") {
-        return "select";
+    if contains_keyword(options, "ANALYZE") || contains_keyword(options, "ANALYSE") {
+        return classify_wrapped_statement(wrapped);
     }
-    classify_wrapped_statement(wrapped)
+    if !explain_options_are_plan_only(options) {
+        return "unknown";
+    }
+    "select"
+}
+
+/// Words that may appear in the option list of an `EXPLAIN` that only plans:
+/// PostgreSQL options and their values, SQLite's `QUERY PLAN`, MySQL's
+/// `FORMAT=…`, `EXTENDED`, `PARTITIONS` and `FOR CONNECTION n`. `ANALYZE` and
+/// `ANALYSE` are handled before this list is consulted.
+const EXPLAIN_PLAN_ONLY_WORDS: &[&str] = &[
+    // PostgreSQL options
+    "VERBOSE",
+    "COSTS",
+    "SETTINGS",
+    "GENERIC_PLAN",
+    "BUFFERS",
+    "SERIALIZE",
+    "WAL",
+    "TIMING",
+    "SUMMARY",
+    "MEMORY",
+    "FORMAT",
+    // Option values
+    "TRUE",
+    "FALSE",
+    "ON",
+    "OFF",
+    "NONE",
+    "TEXT",
+    "BINARY",
+    "XML",
+    "JSON",
+    "YAML",
+    // SQLite
+    "QUERY",
+    "PLAN",
+    // MySQL / MariaDB
+    "TREE",
+    "TRADITIONAL",
+    "EXTENDED",
+    "PARTITIONS",
+    "FOR",
+    "CONNECTION",
+];
+
+/// Whether every word of an `EXPLAIN` option list is a known plan-only
+/// option, value or number. Punctuation (`(`, `)`, `,`, `=`) separates words.
+fn explain_options_are_plan_only(options_upper: &str) -> bool {
+    options_upper
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|word| !word.is_empty())
+        .all(|word| {
+            word.bytes().all(|b| b.is_ascii_digit()) || EXPLAIN_PLAN_ONLY_WORDS.contains(&word)
+        })
 }
 
 /// Split the text following `EXPLAIN` into `(options, wrapped_statement)`.

@@ -13,6 +13,7 @@ import {useDrivers} from '@/hooks/useDrivers';
 import {useEditor} from '@/hooks/useEditor';
 import {useSettings} from '@/hooks/useSettings';
 import {useDatabaseObjectNavigation} from '@/hooks/useDatabaseObjectNavigation';
+import {clearAutocompleteCache} from '@/utils/autocomplete';
 import {openEditor} from '@/utils/editorNavigation';
 import {FOLDERS_FILE_UNREADABLE} from '@/utils/savedQueryFolders';
 import {UI_STATE_KEYS, uiStateStore} from '@/utils/uiStateStore';
@@ -81,25 +82,51 @@ vi.mock('@/components/modals/RunRoutineModal', () => ({
     ),
 }));
 
-// Stand-in for the import dialog: it shows the schema it targets, one button reports a
-// finished import and the other closes the dialog.
-vi.mock('@/components/modals/ClipboardImportModal', () => ({
-    ClipboardImportModal: ({
-        schema,
-        onSuccess,
-        onClose,
-    }: {
-        schema?: string;
-        onSuccess: () => void;
-        onClose: () => void;
-    }) => (
-        <>
-            <span>{`clipboard-import-schema:${schema ?? 'active'}`}</span>
-            <button onClick={onSuccess}>clipboard-import-success</button>
-            <button onClick={onClose}>clipboard-import-close</button>
-        </>
+// Stand-in for the import dialog: shows its target and databases, reports an import into
+// that schema (the active one when none was given) and closes.
+vi.mock('@/components/modals/ClipboardImportModal', async () => {
+    const {useDatabase} = await import('@/hooks/useDatabase');
+    return {
+        ClipboardImportModal: ({
+            schema,
+            databases,
+            onSuccess,
+            onClose,
+        }: {
+            schema?: string;
+            databases?: string[];
+            onSuccess: (schema: string | null) => void;
+            onClose: () => void;
+        }) => {
+            const {activeSchema} = useDatabase();
+            return (
+                <>
+                    <span>{`clipboard-import-schema:${schema ?? 'active'}`}</span>
+                    <span>{`clipboard-import-databases:${databases?.join(',') ?? 'none'}`}</span>
+                    <button onClick={() => onSuccess(schema ?? activeSchema ?? null)}>
+                        clipboard-import-success
+                    </button>
+                    <button onClick={() => onSuccess('analytics')}>
+                        clipboard-import-success-analytics
+                    </button>
+                    <button onClick={onClose}>clipboard-import-close</button>
+                </>
+            );
+        },
+    };
+});
+
+// Stand-in for the foreign-key dialog: one button reports a created key.
+vi.mock('@/components/modals/CreateForeignKeyModal', () => ({
+    CreateForeignKeyModal: ({onSuccess}: {onSuccess: () => void}) => (
+        <button onClick={onSuccess}>create-foreign-key-success</button>
     ),
 }));
+
+vi.mock('@/utils/autocomplete', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/utils/autocomplete')>();
+    return {...actual, clearAutocompleteCache: vi.fn()};
+});
 
 // ExplorerSidebar pulls in many lucide icons; use the real module so every icon resolves
 // (the global setup mock only stubs a fixed subset).
@@ -756,6 +783,50 @@ describe('ExplorerSidebar — database object navigation', () => {
         });
     });
 
+    it('empties the completion caches when a foreign key is created, not when it mounts', async () => {
+        renderSidebar();
+        expect(clearAutocompleteCache).not.toHaveBeenCalled();
+
+        const {onAddForeignKey} = sidebarItemMocks.sidebarTableItemProps.at(-1) as {
+            onAddForeignKey: (tableName: string) => void;
+        };
+        act(() => onAddForeignKey('orders'));
+        fireEvent.click(await screen.findByText('create-foreign-key-success'));
+
+        // Completion cached the table's keys before this one existed.
+        await waitFor(() => expect(clearAutocompleteCache).toHaveBeenCalledTimes(1));
+        expect(clearAutocompleteCache).toHaveBeenCalledWith('c1');
+    });
+
+    it('does not empty them again when the explorer moves to another connection', async () => {
+        const {rerender} = renderSidebar();
+        const {onAddForeignKey} = sidebarItemMocks.sidebarTableItemProps.at(-1) as {
+            onAddForeignKey: (tableName: string) => void;
+        };
+        act(() => onAddForeignKey('orders'));
+        fireEvent.click(await screen.findByText('create-foreign-key-success'));
+        await waitFor(() => expect(clearAutocompleteCache).toHaveBeenCalledTimes(1));
+
+        // One explorer serves every connection: switching is not a schema change.
+        vi.mocked(useDatabase).mockReturnValue({
+            ...databaseState,
+            activeConnectionId: 'c2',
+            connectionDataMap: {c2: {}},
+        } as unknown as ReturnType<typeof useDatabase>);
+        rerender(
+            <ExplorerSidebar
+                sidebarWidth={280}
+                startResize={vi.fn()}
+                onCollapse={vi.fn()}
+                sidebarTab="structure"
+                onSidebarTabChange={vi.fn()}
+            />,
+        );
+
+        expect(clearAutocompleteCache).toHaveBeenCalledTimes(1);
+        expect(clearAutocompleteCache).not.toHaveBeenCalledWith('c2');
+    });
+
     describe('Import from Clipboard', () => {
         const refreshTables = vi.fn();
         const refreshSchemaData = vi.fn();
@@ -837,6 +908,42 @@ describe('ExplorerSidebar — database object navigation', () => {
 
             await waitFor(() => expect(refreshDatabaseData).toHaveBeenCalledWith('tabularis_demo'));
             expect(refreshTables).not.toHaveBeenCalled();
+        });
+
+        it('offers the databases when no database is open in the multi-database layout', () => {
+            importFromClipboard({
+                activeDriver: 'mysql',
+                activeCapabilities: {schemas: false, file_based: false},
+                activeSchema: null,
+                selectedDatabases: ['tabularis_demo', 'analytics'],
+                loadDatabaseData: vi.fn(),
+            });
+
+            expect(
+                screen.getByText('clipboard-import-databases:tabularis_demo,analytics'),
+            ).toBeInTheDocument();
+        });
+
+        it('refreshes the database chosen in the dialog', async () => {
+            importFromClipboard({
+                activeDriver: 'mysql',
+                activeCapabilities: {schemas: false, file_based: false},
+                activeSchema: null,
+                selectedDatabases: ['tabularis_demo', 'analytics'],
+                loadDatabaseData: vi.fn(),
+            });
+            for (const refresh of [refreshTables, refreshSchemaData, refreshDatabaseData])
+                refresh.mockClear();
+            fireEvent.click(screen.getByText('clipboard-import-success-analytics'));
+
+            await waitFor(() => expect(refreshDatabaseData).toHaveBeenCalledWith('analytics'));
+            expect(refreshTables).not.toHaveBeenCalled();
+        });
+
+        it('offers no databases in the flat layout', () => {
+            importFromClipboard({});
+
+            expect(screen.getByText('clipboard-import-databases:none')).toBeInTheDocument();
         });
 
         it('refreshes the table list in the flat layout', async () => {

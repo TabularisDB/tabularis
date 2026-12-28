@@ -40,11 +40,11 @@ export interface ExplainPlanSummary {
  * plan and hide the actual bottleneck.
  */
 export function getNodeCostStyle(cost: number, maxCost: number): NodeCostStyle {
-    if (maxCost <= 0) return {border: 'border-l-green-500', headerBg: 'bg-green-950/30'};
+    if (maxCost <= 0) return {border: 'border-l-accent-success', headerBg: 'bg-accent-success/10'};
     const ratio = cost / maxCost;
-    if (ratio < 0.2) return {border: 'border-l-green-500', headerBg: 'bg-green-950/30'};
-    if (ratio < 0.6) return {border: 'border-l-yellow-500', headerBg: 'bg-yellow-950/30'};
-    return {border: 'border-l-red-500', headerBg: 'bg-red-950/30'};
+    if (ratio < 0.2) return {border: 'border-l-accent-success', headerBg: 'bg-accent-success/10'};
+    if (ratio < 0.6) return {border: 'border-l-accent-warning', headerBg: 'bg-accent-warning/10'};
+    return {border: 'border-l-accent-error', headerBg: 'bg-accent-error/10'};
 }
 
 /**
@@ -52,11 +52,11 @@ export function getNodeCostStyle(cost: number, maxCost: number): NodeCostStyle {
  * graph nodes. Callers pass exclusive values, as for {@link getNodeCostStyle}.
  */
 export function getHeatBarClass(value: number, max: number): string {
-    if (max <= 0) return 'bg-green-500/70';
+    if (max <= 0) return 'bg-accent-success/70';
     const ratio = value / max;
-    if (ratio < 0.2) return 'bg-green-500/70';
-    if (ratio < 0.6) return 'bg-yellow-500/70';
-    return 'bg-red-500/70';
+    if (ratio < 0.2) return 'bg-accent-success/70';
+    if (ratio < 0.6) return 'bg-accent-warning/70';
+    return 'bg-accent-error/70';
 }
 
 // ---------------------------------------------------------------------------

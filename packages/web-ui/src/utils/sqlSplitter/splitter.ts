@@ -62,7 +62,10 @@ function collectSegments(sql: string, options: DialectOptions, batchOnly: boolea
     const state: TokenizerState = {delimiter: ';', lineLeading: true};
     const blocks = options.scriptBlocks ? createScriptBlockState() : null;
     const psql = options.psqlBlocks ? createPsqlState() : null;
-    const bodies = options.triggerBodies || options.atomicBodies ? createCompoundBodyState() : null;
+    const bodies =
+        options.triggerBodies || options.atomicBodies || options.routineBodies
+            ? createCompoundBodyState()
+            : null;
     const segments: RawSegment[] = [];
     let segStart = 0;
     let hasMeaningful = false;
@@ -89,9 +92,12 @@ function collectSegments(sql: string, options: DialectOptions, batchOnly: boolea
                     (batchOnly ||
                         psql?.inUnit ||
                         (blocks !== null && isInsideBlock(blocks)) ||
-                        (bodies !== null && isInsideBody(bodies)))
+                        // A DELIMITER set by the script still ends the statement.
+                        (bodies !== null && isInsideBody(bodies) && state.delimiter === ';'))
                 ) {
                     if (blocks !== null) onStatementDelimiter(blocks);
+                    // A MySQL body starts its next statement after the `;`.
+                    if (bodies !== null) onBodyCharacter(sql, position, options, bodies);
                     position += token.length;
                     state.lineLeading = false;
                     break;

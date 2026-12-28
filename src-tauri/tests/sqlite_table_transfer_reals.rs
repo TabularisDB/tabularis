@@ -61,6 +61,7 @@ fn runtime(dir: &Path) -> RuntimeContext {
     let connections = ["source", "target"]
         .into_iter()
         .map(|id| SavedConnection {
+            managed_by: None,
             id: id.to_string(),
             name: id.to_string(),
             params: params(&dir.join(format!("{id}.sqlite"))),

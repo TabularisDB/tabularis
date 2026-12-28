@@ -1,4 +1,6 @@
-use crate::application::{AuthorizationLevel, ConnectionCapabilities, ManagedConnectionPolicy};
+use crate::application::{
+    AuthenticatedPrincipal, AuthorizationLevel, ConnectionCapabilities, ManagedConnectionPolicy,
+};
 use serde::{Deserialize, Serialize};
 
 pub const WEB_API_VERSION: &str = "v1";
@@ -15,6 +17,8 @@ pub struct SessionNegotiation {
     pub capabilities: WebTransportCapabilities,
     pub connections: ConnectionCapabilities,
     pub query_response_policy: WebQueryResponsePolicy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub principal: Option<AuthenticatedPrincipal>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -99,6 +103,11 @@ impl SessionNegotiation {
         self
     }
 
+    pub fn with_principal(mut self, principal: Option<AuthenticatedPrincipal>) -> Self {
+        self.principal = principal;
+        self
+    }
+
     fn new(
         authenticated: bool,
         csrf_token: String,
@@ -144,6 +153,7 @@ impl SessionNegotiation {
                 max_response_bytes: crate::application::queries::WEB_MAX_RESPONSE_BYTES,
                 streaming: false,
             },
+            principal: None,
         }
     }
 }

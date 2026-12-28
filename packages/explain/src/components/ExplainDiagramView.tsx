@@ -114,7 +114,7 @@ export function ExplainDiagramView({
                                     className={clsx(
                                         'rounded px-2 py-1 text-xs transition-colors',
                                         metricKind === kind
-                                            ? 'bg-blue-900/40 text-blue-300'
+                                            ? 'bg-elevated text-accent'
                                             : 'text-muted hover:text-primary',
                                     )}
                                 >
@@ -146,11 +146,16 @@ export function ExplainDiagramView({
                                             className={clsx(
                                                 'cursor-pointer border-b border-default/30 transition-colors',
                                                 isSelected
-                                                    ? 'bg-blue-900/30'
-                                                    : 'hover:bg-surface-hover',
+                                                    ? 'bg-accent-info/10'
+                                                    : 'hover:bg-surface-hover/40',
                                             )}
                                         >
-                                            <td className="w-10 px-3 py-1.5 align-top font-mono text-[10px] text-muted">
+                                            <td
+                                                className={clsx(
+                                                    'w-10 px-3 py-1.5 align-top font-mono text-[10px]',
+                                                    isSelected ? 'text-secondary' : 'text-muted',
+                                                )}
+                                            >
                                                 #{nodeMetrics.index}
                                             </td>
                                             <td className="px-1 py-1.5 align-top">
@@ -164,7 +169,14 @@ export function ExplainDiagramView({
                                                         {node.node_type}
                                                     </div>
                                                     {node.relation && (
-                                                        <div className="truncate text-[11px] text-muted">
+                                                        <div
+                                                            className={clsx(
+                                                                'truncate text-[11px]',
+                                                                isSelected
+                                                                    ? 'text-secondary'
+                                                                    : 'text-muted',
+                                                            )}
+                                                        >
                                                             {node.relation}
                                                         </div>
                                                     )}

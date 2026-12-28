@@ -1,5 +1,9 @@
 import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
-import {clearAutocompleteCache, registerSqlAutocomplete} from '@/utils/autocomplete';
+import {
+    clearAutocompleteCache,
+    FOREIGN_KEY_WAIT_MS,
+    registerSqlAutocomplete,
+} from '@/utils/autocomplete';
 import {analyzeSqlContext} from '@/utils/sqlContext';
 import {parseTablesFromQuery} from '@/utils/sqlAnalysis';
 import type {TableInfo} from '@/contexts/DatabaseContext';
@@ -240,7 +244,22 @@ interface HarnessOptions {
     schema?: string | null;
     /** Make every `get_foreign_keys` call fail, as a plugin without the method does. */
     failForeignKeys?: boolean;
+    /**
+     * Answer `get_foreign_keys` only after this many milliseconds, as a slow
+     * driver does: one delay for every table, or a delay per table name.
+     */
+    foreignKeyDelayMs?: number | Record<string, number>;
+    /** Answer `get_columns` for these tables only after this many milliseconds. */
+    columnDelayMs?: Record<string, number>;
+    /**
+     * With the default `match` the provider flags every list opened at an empty
+     * word as incomplete; `upper` leaves the flag to the rules under test.
+     */
+    keywordCase?: 'match' | 'upper' | 'lower';
+    connectionId?: string;
 }
+
+type CompletionResult = {suggestions: Suggestion[]; incomplete?: boolean};
 
 /** One provider registration on a recording client. */
 const createHarness = (options: HarnessOptions = {}) => {
@@ -250,8 +269,17 @@ const createHarness = (options: HarnessOptions = {}) => {
         call: async (command: string, request: {tableName?: string; schema?: string}) => {
             const tableName = request?.tableName ?? '';
             calls.push({command, tableName, schema: request?.schema});
-            if (command === 'get_columns') return COLUMNS[tableName] ?? [];
+            if (command === 'get_columns') {
+                const delay = options.columnDelayMs?.[tableName];
+                if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+                return COLUMNS[tableName] ?? [];
+            }
             if (command === 'get_foreign_keys') {
+                const delay =
+                    typeof options.foreignKeyDelayMs === 'object'
+                        ? options.foreignKeyDelayMs[tableName]
+                        : options.foreignKeyDelayMs;
+                if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
                 if (options.failForeignKeys) throw new Error('Method not found: get_foreign_keys');
                 return (
                     foreignKeys[`${request?.schema ?? ''}.${tableName}`] ??
@@ -266,11 +294,12 @@ const createHarness = (options: HarnessOptions = {}) => {
     const monaco = createMonaco();
     registerSqlAutocomplete(
         monaco as unknown as Parameters<typeof registerSqlAutocomplete>[0],
-        'conn1',
+        options.connectionId ?? 'conn1',
         options.tables ?? TABLES,
         options.schema ?? null,
         options.driver === undefined ? 'sqlite' : options.driver,
         client,
+        options.keywordCase,
     );
     const provider = (
         monaco.languages.registerCompletionItemProvider.mock.calls as unknown as Array<
@@ -280,7 +309,7 @@ const createHarness = (options: HarnessOptions = {}) => {
                     provideCompletionItems: (
                         model: unknown,
                         position: {lineNumber: number; column: number},
-                    ) => Promise<{suggestions: Suggestion[]}>;
+                    ) => Promise<CompletionResult>;
                 },
             ]
         >
@@ -290,6 +319,12 @@ const createHarness = (options: HarnessOptions = {}) => {
         calls,
         foreignKeyCalls: () =>
             calls.filter((c) => c.command === 'get_foreign_keys').map((c) => c.tableName),
+        columnCalls: () => calls.filter((c) => c.command === 'get_columns').map((c) => c.tableName),
+        /** The provider's whole answer, with the flag that makes Monaco ask again. */
+        request: (sql: string): Promise<CompletionResult> => {
+            const model = createModel(sql);
+            return provider.provideCompletionItems(model, model.end);
+        },
         complete: async (sql: string): Promise<Suggestion[]> => {
             const model = createModel(sql);
             const result = await provider.provideCompletionItems(model, model.end);
@@ -769,6 +804,257 @@ describe('join conditions from foreign keys', () => {
         it('skips a composite key that names no referenced columns', async () => {
             const suggestions = await complete('SELECT * FROM order_items i JOIN returns r ON ');
             expect(conditions(suggestions)).toEqual([]);
+        });
+
+        describe('a slow lookup', () => {
+            const sql = 'SELECT * FROM orders o JOIN customers c ON ';
+            /** Starts a request and reports its answer once it is there. */
+            const start = (harness: ReturnType<typeof createHarness>, statement = sql) => {
+                const state: {result?: CompletionResult} = {};
+                void harness.request(statement).then((result) => {
+                    state.result = result;
+                });
+                return state;
+            };
+
+            beforeEach(() => {
+                vi.useFakeTimers();
+            });
+
+            it('does not hold the list back', async () => {
+                const harness = createHarness({foreignKeyDelayMs: 10_000, keywordCase: 'upper'});
+                const first = start(harness);
+
+                // The columns and keywords come without waiting for the driver, and
+                // the flag makes Monaco ask again on the next keystroke.
+                await vi.advanceTimersByTimeAsync(1_000);
+                expect(first.result).toBeDefined();
+                expect(conditions(first.result!.suggestions)).toEqual([]);
+                expect(first.result!.suggestions.some((s) => s.kind === KIND.Field)).toBe(true);
+                expect(first.result!.suggestions.some((s) => s.kind === KIND.Keyword)).toBe(true);
+                expect(first.result!.incomplete).toBe(true);
+
+                // Once the driver has answered, the next request has the condition.
+                await vi.advanceTimersByTimeAsync(10_000);
+                const later = await harness.request(sql);
+                expect(conditions(later.suggestions)).toEqual(['c.id = o.customer_id']);
+                expect(later.incomplete).toBeUndefined();
+            });
+
+            it('waits for the driver up to the limit and no longer', async () => {
+                const harness = createHarness({foreignKeyDelayMs: 10_000});
+                const first = start(harness);
+                await vi.advanceTimersByTimeAsync(FOREIGN_KEY_WAIT_MS - 1);
+                expect(first.result).toBeUndefined();
+                await vi.advanceTimersByTimeAsync(1);
+                expect(first.result).toBeDefined();
+            });
+
+            it('returns at once when the driver answers within the limit', async () => {
+                const harness = createHarness({foreignKeyDelayMs: FOREIGN_KEY_WAIT_MS - 50});
+                const first = start(harness);
+                await vi.advanceTimersByTimeAsync(FOREIGN_KEY_WAIT_MS - 50);
+                expect(conditions(first.result!.suggestions)).toEqual(['c.id = o.customer_id']);
+            });
+
+            it('does not hold the list back for a plugin driver either', async () => {
+                const harness = createHarness({
+                    foreignKeyDelayMs: 10_000,
+                    driver: pluginCapabilities({identifier_quote: '`', sql_dialect: 'mysql'}),
+                });
+                const first = start(harness);
+                await vi.advanceTimersByTimeAsync(1_000);
+                expect(first.result).toBeDefined();
+                expect(conditions(first.result!.suggestions)).toEqual([]);
+            });
+
+            it('starts no second lookup and waits no second time while one is running', async () => {
+                const harness = createHarness({foreignKeyDelayMs: 10_000});
+                const first = start(harness);
+                await vi.advanceTimersByTimeAsync(1_000);
+                expect(first.result).toBeDefined();
+
+                // The lookups are a second old: this request joins them and has
+                // nothing left to wait for.
+                const second = start(harness);
+                await vi.advanceTimersByTimeAsync(0);
+                expect(second.result).toBeDefined();
+                expect(harness.foreignKeyCalls()).toHaveLength(2);
+            });
+
+            it('uses the keys that have arrived and leaves the rest for the next request', async () => {
+                const statement =
+                    'SELECT * FROM customers c ' +
+                    'JOIN order_items i ON i.order_id = c.id ' +
+                    'JOIN orders o ON ';
+                const harness = createHarness({
+                    foreignKeyDelayMs: {order_items: 10_000},
+                    keywordCase: 'upper',
+                });
+                const first = start(harness, statement);
+                await vi.advanceTimersByTimeAsync(1_000);
+
+                // `orders` has answered and declares the key to `customers`; the key
+                // to `orders` is declared by `order_items`, which has not.
+                expect(first.result).toBeDefined();
+                expect(conditions(first.result!.suggestions)).toEqual(['o.customer_id = c.id']);
+                expect(first.result!.incomplete).toBe(true);
+
+                await vi.advanceTimersByTimeAsync(10_000);
+                const later = await harness.request(statement);
+                expect(conditions(later.suggestions)).toEqual([
+                    'o.customer_id = c.id',
+                    'o.id = i.order_id',
+                ]);
+                expect(later.incomplete).toBeUndefined();
+            });
+
+            it('does not flag the list for a lookup that failed', async () => {
+                const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+                const harness = createHarness({failForeignKeys: true, keywordCase: 'upper'});
+                const result = await harness.request(sql);
+                expect(conditions(result.suggestions)).toEqual([]);
+                expect(result.incomplete).toBeUndefined();
+                expect(warn).toHaveBeenCalled();
+            });
+
+            it('does not keep the answer of a lookup that a cache clear overtook', async () => {
+                const harness = createHarness({foreignKeyDelayMs: 10_000});
+                const first = start(harness);
+                await vi.advanceTimersByTimeAsync(1_000);
+                expect(first.result).toBeDefined();
+
+                // The schema changes while the driver is still answering.
+                clearAutocompleteCache('conn1');
+                await vi.advanceTimersByTimeAsync(10_000);
+                expect(harness.foreignKeyCalls()).toHaveLength(2);
+
+                // What came back describes the schema before the clear: ask again.
+                const second = start(harness);
+                await vi.advanceTimersByTimeAsync(1_000);
+                expect(second.result).toBeDefined();
+                expect(harness.foreignKeyCalls()).toHaveLength(4);
+            });
+
+            it("keeps the answer when another connection's cache is cleared", async () => {
+                const harness = createHarness({foreignKeyDelayMs: 10_000});
+                start(harness);
+                await vi.advanceTimersByTimeAsync(1_000);
+
+                clearAutocompleteCache('conn2');
+                await vi.advanceTimersByTimeAsync(10_000);
+
+                expect(conditions(await harness.complete(sql))).toEqual(['c.id = o.customer_id']);
+                expect(harness.foreignKeyCalls()).toHaveLength(2);
+            });
+        });
+
+        describe('columns read for the join', () => {
+            it('reads none of its own when the keys name their columns', async () => {
+                const harness = createHarness();
+                const suggestions = await harness.complete(
+                    'SELECT * FROM customers c JOIN orders o ON o.customer_id = c.id ' +
+                        'JOIN order_items i ON i.order_id = o.id ' +
+                        'JOIN shipments s ON s.order_id = i.order_id ' +
+                        'JOIN employees e ON e.id = c.id ' +
+                        'JOIN accounts a ON a.id = c.id ' +
+                        'JOIN transfers t ON ',
+                );
+                expect(conditions(suggestions)).toEqual([
+                    't.to_account = a.id',
+                    't.from_account = a.id',
+                ]);
+                // The column list reads the joined table and the first four of the
+                // statement; the join adds nothing to that.
+                expect(harness.columnCalls().sort()).toEqual([
+                    'customers',
+                    'order_items',
+                    'orders',
+                    'shipments',
+                    'transfers',
+                ]);
+                expect(harness.foreignKeyCalls()).toHaveLength(5);
+            });
+
+            // `reviews` declares its key as `REFERENCES customers`, without a column.
+            const longJoin =
+                'SELECT * FROM orders o JOIN order_items i ON i.order_id = o.id ' +
+                'JOIN shipments s ON s.order_id = i.order_id ' +
+                'JOIN accounts a ON a.id = o.id ' +
+                'JOIN transfers t ON t.to_account = a.id ' +
+                'JOIN employees e ON e.id = o.id ' +
+                'JOIN customers c ON c.id = o.customer_id ' +
+                'JOIN reviews r ON ';
+
+            it('reads the primary key of a table the column list did not read', async () => {
+                const harness = createHarness({keywordCase: 'upper'});
+                const result = await harness.request(longJoin);
+                expect(conditions(result.suggestions)).toEqual(['r.customer_id = c.id']);
+                expect(result.incomplete).toBeUndefined();
+                // The column list's five tables, and `customers` for its primary key.
+                expect(harness.columnCalls().sort()).toEqual([
+                    'accounts',
+                    'customers',
+                    'order_items',
+                    'orders',
+                    'reviews',
+                    'shipments',
+                ]);
+            });
+
+            it('reads none for a table whose name only matches the key by case', async () => {
+                // The connection lists `customers` and `Customers`, and the key of
+                // `reviews` names `Customers`: `customers` gets no condition, so
+                // its primary key is not read either.
+                const harness = createHarness({
+                    tables: [...TABLES, {name: 'Customers'}],
+                    foreignKeys: {
+                        ...FOREIGN_KEYS,
+                        reviews: [{...FOREIGN_KEYS.reviews[0], ref_table: 'Customers'}],
+                    },
+                });
+                const suggestions = await harness.complete(longJoin);
+                expect(conditions(suggestions)).toEqual([]);
+                expect(harness.columnCalls().sort()).toEqual([
+                    'accounts',
+                    'order_items',
+                    'orders',
+                    'reviews',
+                    'shipments',
+                ]);
+            });
+
+            it('reads it in a later UNION branch too', async () => {
+                const harness = createHarness();
+                const suggestions = await harness.complete(
+                    'SELECT 1 FROM orders o JOIN order_items i ON i.order_id = o.id ' +
+                        'UNION ALL SELECT 1 FROM customers c JOIN reviews r ON ',
+                );
+                expect(conditions(suggestions)).toEqual(['r.customer_id = c.id']);
+                // The column list reads the first branch; the join needs `customers`.
+                expect(harness.columnCalls().sort()).toEqual([
+                    'customers',
+                    'order_items',
+                    'orders',
+                ]);
+            });
+
+            it('leaves out a condition whose primary key is late', async () => {
+                vi.useFakeTimers();
+                const harness = createHarness({
+                    columnDelayMs: {customers: 10_000},
+                    keywordCase: 'upper',
+                });
+                const state: {result?: CompletionResult} = {};
+                void harness.request(longJoin).then((result) => {
+                    state.result = result;
+                });
+                await vi.advanceTimersByTimeAsync(1_000);
+
+                expect(state.result).toBeDefined();
+                expect(conditions(state.result!.suggestions)).toEqual([]);
+                expect(state.result!.incomplete).toBe(true);
+            });
         });
 
         describe('across schemas', () => {

@@ -61,11 +61,69 @@ fn fixture() -> (tempfile::TempDir, RuntimeContext, Arc<TestSecrets>) {
             tag_ids: None,
             environment: None,
             managed: false,
+            managed_by: None,
         }],
         ..Default::default()
     };
     crate::persistence::save_connections_file(&runtime.paths.connections_file(), &file).unwrap();
     (temp, runtime, secrets)
+}
+
+#[tokio::test]
+async fn unreadable_ssh_profiles_warn_without_blocking_direct_imports() {
+    let (temp, runtime, _secrets) = fixture();
+    let mut payload = export_payload(&runtime, false, None).await.unwrap();
+    payload.connections[0].id = "direct".into();
+    let mut saved = load_file(&runtime).unwrap();
+    saved.connections[0].params.ssh_enabled = Some(true);
+    saved.connections[0].params.ssh_connection_id = Some("unresolved".into());
+    crate::persistence::save_connections_file(&runtime.paths.connections_file(), &saved).unwrap();
+    let path = ssh_path(&runtime);
+    fs::write(&path, "malformed").unwrap();
+    let servers = temp.path().join("servers.json");
+    fs::write(
+        &servers,
+        r#"{"Servers":{"1":{"Name":"Direct","Host":"db","Username":"demo","Port":5432}}}"#,
+    )
+    .unwrap();
+    let envelope = importer_by_id("pgadmin4")
+        .unwrap()
+        .import(false, Some(&servers))
+        .await
+        .unwrap();
+    for preview in [
+        preview_tabularis_payload(&runtime, &payload).await.unwrap(),
+        analyze_import(&runtime, &envelope).await.unwrap(),
+    ] {
+        let analyzer::ImportItemStatus::Warnings { warnings } = &preview.items[0].status else {
+            panic!("an unresolved tunnel must not match a direct connection");
+        };
+        assert!(warnings.iter().any(|w| w.contains("SSH profiles")));
+    }
+    let apply = |payload| async {
+        apply_export_payload(
+            &runtime,
+            &crate::connection_cache::ConnectionCache::default(),
+            &crate::credential_cache::CredentialCache::default(),
+            payload,
+            true,
+        )
+        .await
+    };
+    apply(payload.clone()).await.unwrap();
+    assert!(load_file(&runtime)
+        .unwrap()
+        .connections
+        .iter()
+        .any(|c| c.id == "direct"));
+    payload.ssh_connections.push(
+        serde_json::from_value(serde_json::json!({
+            "id":"jump", "name":"New", "host":"example.org", "port":22, "user":"demo"
+        }))
+        .unwrap(),
+    );
+    assert!(apply(payload).await.is_err());
+    assert_eq!(fs::read_to_string(path).unwrap(), "malformed");
 }
 
 #[tokio::test]
@@ -308,6 +366,7 @@ fn postgres_profile_connection(id: &str, profile_id: &str) -> crate::models::Sav
         tag_ids: None,
         environment: None,
         managed: false,
+        managed_by: None,
     }
 }
 
@@ -1361,6 +1420,7 @@ async fn import_rejects_connection_profile_link_with_colliding_imported_ids() {
         tag_ids: None,
         environment: None,
         managed: false,
+        managed_by: None,
     }];
     payload.credential_profiles = vec![CredentialProfile {
         id: "abc".to_string(),
@@ -1484,6 +1544,7 @@ async fn rejected_ssh_jump_chain_import_does_not_overwrite_existing_db_secret() 
     // 6-hop chain exceeds MAX_SSH_JUMP_HOPS (5).
     payload.ssh_connections = (0..=6)
         .map(|idx| SshConnection {
+            managed_by: None,
             id: format!("hop-{idx}"),
             name: format!("Hop {idx}"),
             host: format!("hop-{idx}.internal"),
@@ -1524,6 +1585,7 @@ async fn rejected_ssh_jump_chain_import_does_not_overwrite_existing_db_secret() 
 async fn plain_db_import_ignores_unrelated_preexisting_broken_ssh_profile() {
     let (_temp, runtime, _secrets) = fixture();
     let broken_ssh = vec![SshConnection {
+        managed_by: None,
         id: "broken-local".to_string(),
         name: "Broken Local".to_string(),
         host: "broken.internal".to_string(),
@@ -1537,7 +1599,7 @@ async fn plain_db_import_ignores_unrelated_preexisting_broken_ssh_profile() {
         save_in_keychain: Some(false),
         jump_host_id: Some("missing-bastion".to_string()),
     }];
-    save_json(&ssh_path(&runtime), &broken_ssh).unwrap();
+    crate::persistence::write_ssh_connections_file(&ssh_path(&runtime), &broken_ssh).unwrap();
 
     let mut payload = export_payload(&runtime, false, None).await.unwrap();
     payload.ssh_connections.clear();
@@ -1633,6 +1695,7 @@ async fn selected_export_includes_jump_host_chain_transitively_and_round_trips_i
         tag_ids: None,
         environment: None,
         managed: false,
+        managed_by: None,
     });
     crate::persistence::save_connections_file(&src_runtime.paths.connections_file(), &file)
         .unwrap();
@@ -1785,6 +1848,7 @@ async fn selected_export_skips_retained_ssh_profile_when_ssh_is_disabled() {
         tag_ids: None,
         environment: None,
         managed: false,
+        managed_by: None,
     });
     crate::persistence::save_connections_file(&src_runtime.paths.connections_file(), &file)
         .unwrap();

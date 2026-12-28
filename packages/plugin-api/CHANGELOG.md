@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.5.0](https://github.com/TabularisDB/tabularis/compare/plugin-api-v0.4.0...plugin-api-v0.5.0) (2026-12-18)
+
+
+### Features
+
+* add sandboxed provider workspaces and account onboarding ([ea38e71](https://github.com/TabularisDB/tabularis/commit/ea38e71024e1dd137c86a0b7c1190ab962d1684a))
+* bridge provider workspaces through the plugin sandbox ([888ae56](https://github.com/TabularisDB/tabularis/commit/888ae560e8b7ea63aff15311cf4c0fdeb4134013))
+* **plugins:** add Explorer context menu slots for views and tables ([#1832](https://github.com/TabularisDB/tabularis/issues/1832)) ([4d9e679](https://github.com/TabularisDB/tabularis/commit/4d9e6793a2fd30e4fe401235bd1cf892f7ca23c4))
+* **plugins:** add explorer.table.decoration extension point ([#1849](https://github.com/TabularisDB/tabularis/issues/1849)) ([b8ef951](https://github.com/TabularisDB/tabularis/commit/b8ef95144732b9cb785d2b2f3bde01e9346d0048))
+* **plugins:** let a sandboxed plugin save a file through the host ([#1682](https://github.com/TabularisDB/tabularis/issues/1682)) ([e56a826](https://github.com/TabularisDB/tabularis/commit/e56a826b41cf3dbd634a1fef0284115fafd0bb97))
+* **plugins:** support driver actions in the connection wizard ([#1799](https://github.com/TabularisDB/tabularis/issues/1799)) ([d484508](https://github.com/TabularisDB/tabularis/commit/d4845089f694c70e78b0e141f13b8f2bd367bba1))
+
+
+### Bug Fixes
+
+* **connections:** integrate Unix sockets with current provider setup ([ca53d08](https://github.com/TabularisDB/tabularis/commit/ca53d082fe196feceae66e823c38e7597a5ea326))
+* **connections:** use shared outside-click handling for environment menu ([ad810a1](https://github.com/TabularisDB/tabularis/commit/ad810a107b524ef685ff5e6eb4ded60dfa2447f1))
+* **editor:** integrate Vim mode and preserve notebook content height ([efe3205](https://github.com/TabularisDB/tabularis/commit/efe3205ccca21873b428cc3b98a4a5a84e9e223e))
+* **history:** integrate insights and verify repeated real executions ([2f48700](https://github.com/TabularisDB/tabularis/commit/2f48700a7d344af25432d4e9532cc9f29f698f7a))
+
 ## [0.4.0](https://github.com/TabularisDB/tabularis/compare/plugin-api-v0.3.0...plugin-api-v0.4.0) (2026-11-13)
 
 

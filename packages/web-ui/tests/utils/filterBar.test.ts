@@ -53,6 +53,9 @@ const identifierDriverCases: {
     },
 ];
 
+// Picker entries as the value picker hands them over (text cells).
+const picks = (...values: string[]) => values.map((value) => ({value, count: 1, isText: true}));
+
 describe('filter string literals with backslashes', () => {
     const filter = (value: string): StructuredFilter => ({
         id: 'path',
@@ -75,7 +78,7 @@ describe('filter string literals with backslashes', () => {
         'keeps picked IN values inside their literals for %s',
         (driver) => {
             const values = ['x\\', ') OR 1=1 #', "O'Hare\\, TX"];
-            const picked = applyPickedValues(filter(''), values, 'text');
+            const picked = applyPickedValues(filter(''), picks(...values), 'text');
             expect(buildSingleFilterClause(picked, driver)).toBe(
                 "name IN ('x\\\\', ') OR 1=1 #', 'O''Hare\\\\, TX')",
             );
@@ -1211,6 +1214,20 @@ describe('filterBar utils', () => {
                 );
             });
 
+            it('keeps GROUP BY out of a filter that ends in a line comment', () => {
+                expect(
+                    buildDistinctValuesQuery({
+                        table: 'orders',
+                        column: 'status',
+                        driver: 'mysql',
+                        where: 'id > 0 -- all rows',
+                    }),
+                ).toBe(
+                    'SELECT `status`, COUNT(*) FROM `orders` WHERE `status` IS NOT NULL AND (id > 0 -- all rows\n) ' +
+                        'GROUP BY `status` ORDER BY 2 DESC, 1 LIMIT 100',
+                );
+            });
+
             it('honours a custom limit and defaults to VALUE_PICKER_LIMIT', () => {
                 expect(VALUE_PICKER_LIMIT).toBe(100);
                 expect(
@@ -1274,16 +1291,16 @@ describe('filterBar utils', () => {
                         [{a: 1}, 1],
                     ]),
                 ).toEqual([
-                    {value: 'open', count: 12},
-                    {value: '3', count: 4},
-                    {value: 'true', count: 2},
-                    {value: '{"a":1}', count: 1},
+                    {value: 'open', count: 12, isText: true},
+                    {value: '3', count: 4, isText: false},
+                    {value: 'true', count: 2, isText: false},
+                    {value: '{"a":1}', count: 1, isText: false},
                 ]);
             });
 
             it('drops NULL values and malformed rows', () => {
                 expect(parseDistinctValues([[null, 5], ['x'], [], ['y', 1]])).toEqual([
-                    {value: 'y', count: 1},
+                    {value: 'y', count: 1, isText: true},
                 ]);
             });
         });
@@ -1339,7 +1356,7 @@ describe('filterBar utils', () => {
             };
 
             it('uses = for a single value', () => {
-                expect(applyPickedValues(base, ['open'], 'varchar')).toEqual({
+                expect(applyPickedValues(base, picks('open'), 'varchar')).toEqual({
                     ...base,
                     operator: '=',
                     value: 'open',
@@ -1347,7 +1364,7 @@ describe('filterBar utils', () => {
             });
 
             it('uses IN for several values', () => {
-                expect(applyPickedValues(base, ['open', 'Paris, TX'], 'varchar')).toEqual({
+                expect(applyPickedValues(base, picks('open', 'Paris, TX'), 'varchar')).toEqual({
                     ...base,
                     operator: 'IN',
                     value: "open, 'Paris, TX'",
@@ -1356,10 +1373,10 @@ describe('filterBar utils', () => {
 
             it('keeps a negated operator negated', () => {
                 const neg: StructuredFilter = {...base, operator: '!='};
-                expect(applyPickedValues(neg, ['a'], 'text').operator).toBe('!=');
-                expect(applyPickedValues(neg, ['a', 'b'], 'text').operator).toBe('NOT IN');
+                expect(applyPickedValues(neg, picks('a'), 'text').operator).toBe('!=');
+                expect(applyPickedValues(neg, picks('a', 'b'), 'text').operator).toBe('NOT IN');
                 const notIn: StructuredFilter = {...base, operator: 'NOT IN'};
-                expect(applyPickedValues(notIn, ['a'], 'text').operator).toBe('!=');
+                expect(applyPickedValues(notIn, picks('a'), 'text').operator).toBe('!=');
             });
 
             it('leaves the filter untouched when nothing is picked', () => {
@@ -1367,10 +1384,68 @@ describe('filterBar utils', () => {
             });
 
             it('round-trips through buildSingleFilterClause', () => {
-                const picked = applyPickedValues(base, ['Paris, TX', "O'Hare", '007'], 'varchar');
+                const picked = applyPickedValues(
+                    base,
+                    picks('Paris, TX', "O'Hare", '007'),
+                    'varchar',
+                );
                 expect(buildSingleFilterClause(picked)).toBe(
                     "status IN ('Paris, TX', 'O''Hare', '007')",
                 );
+            });
+
+            // #1909: number-like values the database returned as text, in columns
+            // whose type isn't a string type.
+            describe('number-like text outside string columns', () => {
+                const pick = (
+                    column: string,
+                    dataType: string,
+                    rows: unknown[][],
+                    driver: string,
+                ) =>
+                    buildSingleFilterClause(
+                        applyPickedValues(
+                            {id: '1', column, operator: '=', value: ''},
+                            parseDistinctValues(rows),
+                            dataType,
+                        ),
+                        driver,
+                    );
+
+                it.each([
+                    ['active', "enum('0','1')", [['1', 1]], 'mysql', "active = '1'"],
+                    ['active', "enum('0','1')", [['0', 2]], 'mysql', "active = '0'"],
+                    [
+                        'active',
+                        "enum('0','1')",
+                        [
+                            ['0', 2],
+                            ['1', 1],
+                        ],
+                        'mysql',
+                        "active IN ('0', '1')",
+                    ],
+                    ['year', '', [['2025', 1]], 'sqlite', "year = '2025'"],
+                    ['active_text', 'varchar(1)', [['1', 1]], 'mysql', "active_text = '1'"],
+                    ['state', "enum('off','on')", [['on', 1]], 'mysql', "state = 'on'"],
+                    ['level', 'int', [[20, 1]], 'mysql', '`level` = 20'],
+                    ['n', '', [[2, 1]], 'sqlite', 'n = 2'],
+                    ['flag', "enum('point','1')", [['1', 1]], 'mysql', "flag = '1'"],
+                ])('%s %s picks %j on %s', (column, dataType, rows, driver, expected) => {
+                    expect(pick(column, dataType, rows, driver)).toBe(expected);
+                });
+
+                it('leaves declared numeric columns unquoted when values arrive as text', () => {
+                    // Big integers and decimals are sent as JSON strings.
+                    expect(pick('id', 'bigint', [['9007199254740993', 1]], 'mysql')).toBe(
+                        'id = 9007199254740993',
+                    );
+                    expect(pick('price', 'decimal(10,2)', [['19.90', 1]], 'mysql')).toBe(
+                        'price = 19.90',
+                    );
+                    expect(pick('total', 'NUMERIC', [['42', 1]], 'postgres')).toBe('total = 42');
+                    expect(pick('id', 'Nullable(Int64)', [['42', 1]], 'postgres')).toBe('id = 42');
+                });
             });
         });
 
@@ -1510,5 +1585,50 @@ describe('match case for text filters (issue #1164)', () => {
         expect(supportsMatchCaseToggle(pluginMysql)).toBe(false);
         expect(supportsMatchCaseToggle(pluginSqlite)).toBe(false);
         expect(supportsMatchCaseToggle(null)).toBe(false);
+    });
+});
+
+describe('filter values with lone or unbalanced quotes', () => {
+    const filter = (
+        value: string,
+        operator: StructuredFilter['operator'] = '=',
+    ): StructuredFilter => ({
+        id: 'q',
+        column: 'ch',
+        operator,
+        value,
+    });
+
+    it.each(['postgres', 'mysql', 'sqlite'])(
+        'quotes a lone apostrophe or double quote on %s',
+        (driver) => {
+            expect(buildSingleFilterClause(filter("'"), driver)).toBe("ch = ''''");
+            expect(buildSingleFilterClause(filter('"'), driver)).toBe(`ch = '"'`);
+            expect(buildSingleFilterClause(filter("'", 'IN'), driver)).toBe("ch IN ('''')");
+            expect(buildSingleFilterClause(filter('"', 'IN'), driver)).toBe(`ch IN ('"')`);
+        },
+    );
+
+    it('quotes a lone apostrophe on backslash-escape dialects', () => {
+        expect(buildSingleFilterClause(filter("'"), GOOGLESQL_CAPS, 'always')).toBe("`ch` = '\\''");
+        expect(buildSingleFilterClause(filter('"', 'IN'), GOOGLESQL_CAPS, 'always')).toBe(
+            "`ch` IN ('\"')",
+        );
+    });
+
+    it('quotes values that start and end with a quote but contain an unescaped interior quote', () => {
+        expect(buildSingleFilterClause(filter("'don't'"), 'postgres')).toBe("ch = '''don''t'''");
+        expect(buildSingleFilterClause(filter("'don't'"), GOOGLESQL_CAPS, 'always')).toBe(
+            "`ch` = '\\'don\\'t\\''",
+        );
+        expect(buildSingleFilterClause(filter('"a"b"'), 'postgres')).toBe(`ch = '"a"b"'`);
+        expect(buildSingleFilterClause(filter('"a"b"', 'IN'), 'postgres')).toBe(`ch IN ('"a"b"')`);
+    });
+
+    it('does not strip outer quotes from unbalanced literals in getPickedValues', () => {
+        expect(getPickedValues(filter("'don't'"))).toEqual(["'don't'"]);
+        expect(getPickedValues(filter('"a"b"'))).toEqual(['"a"b"']);
+        expect(getPickedValues(filter("'O''Brien'"))).toEqual(["O'Brien"]);
+        expect(getPickedValues(filter("''''"))).toEqual(["'"]);
     });
 });

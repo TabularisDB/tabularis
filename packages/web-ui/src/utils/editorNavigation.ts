@@ -23,6 +23,8 @@ function parseEditorNavigationRequest(value: unknown): EditorNavigationRequest |
         preventAutoRun,
         queryName,
         readOnly,
+        readOnlyRun,
+        requestId,
         schema,
         tableName,
         targetConnectionId,
@@ -52,6 +54,8 @@ function parseEditorNavigationRequest(value: unknown): EditorNavigationRequest |
                 kind: 'console',
                 ...(typeof queryName === 'string' && {queryName}),
                 ...(preventAutoRun === true && {preventAutoRun: true}),
+                ...(typeof requestId === 'string' && {requestId}),
+                ...(readOnlyRun === true && {readOnlyRun: true}),
                 ...base,
             };
         case 'definition':
@@ -105,6 +109,7 @@ export function createEditorNavigationIntent(
             return {
                 targetConnectionId: request.targetConnectionId,
                 key: navigationKey(request),
+                ...(request.requestId && {requestId: request.requestId}),
                 addTabInput: {
                     type: 'console',
                     title: request.queryName ?? defaultConsoleTitle,
@@ -115,6 +120,7 @@ export function createEditorNavigationIntent(
                 },
                 execution: {
                     autoRun: !request.preventAutoRun,
+                    ...(request.readOnlyRun && {readOnlyRun: true}),
                     patchReadOnlyOnDuplicate: false,
                 },
             };
