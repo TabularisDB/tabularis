@@ -1,5 +1,6 @@
 use futures::future::join_all;
 
+use crate::drivers::common::quote_identifier;
 use crate::drivers::driver_trait::DatabaseDriver;
 use crate::models::{AiSchemaContext, ConnectionParams, ForeignKey, TableSchema};
 
@@ -59,7 +60,7 @@ pub fn format_for_prompt(
     let mut lines = Vec::new();
 
     for table in &context.tables {
-        lines.push(format!("Table: {quote}{}{quote}", table.name));
+        lines.push(format!("Table: {}", quote_identifier(&table.name, quote)));
         for column in &table.columns {
             let mut description = format!("  - {} {}", column.name, column.data_type);
             if column.is_pk {
