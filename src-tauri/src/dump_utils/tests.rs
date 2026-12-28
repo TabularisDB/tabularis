@@ -424,6 +424,18 @@ fn empty_identifier_quote_falls_back_to_double_quotes() {
 }
 
 #[test]
+fn a_bracket_quote_closes_with_its_own_character() {
+    let caps = DriverCapabilities {
+        schemas: true,
+        identifier_quote: "[".into(),
+        ..Default::default()
+    };
+    let dialect = DumpDialect::from_capabilities("sqlserver", &caps);
+    assert_eq!(dialect.table_ref(Some("dbo"), "users"), "[dbo].[users]");
+    assert_eq!(dialect.quote_identifier("a[b]c"), "[a[b]]c]");
+}
+
+#[test]
 fn boolean_literals_follow_the_dialect() {
     let with = |dialect: Option<SqlDialect>| {
         let caps = DriverCapabilities {

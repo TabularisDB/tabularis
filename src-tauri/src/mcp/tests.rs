@@ -452,6 +452,7 @@ async fn database_scope_is_enforced_before_driver_access() {
             let args = json!({
                 "connection_id": "saved-all",
                 "database": "production",
+                "kind": "table",
                 "table_name": "visible",
                 "query": "SELECT value FROM visible",
             });

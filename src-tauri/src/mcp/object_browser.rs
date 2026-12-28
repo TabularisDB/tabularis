@@ -5,6 +5,7 @@
 //! keeps nothing between two pages. It grants no access: every call resolves
 //! the connection again.
 
+use super::database_scope::{accepts_database, allows_every_database};
 use super::output::ToolOutputFormat;
 use super::protocol::{JsonRpcError, Tool};
 use super::{
@@ -14,7 +15,7 @@ use crate::application::object_catalog::{
     self, CatalogError, CatalogPage, ObjectKey, ObjectKind, Position,
 };
 use crate::config::AppConfig;
-use crate::drivers::driver_trait::DatabaseDriver;
+use crate::drivers::driver_trait::{DatabaseDriver, DriverCapabilities};
 use crate::models::{ConnectionParams, DatabaseSelection, SavedConnection};
 use crate::plugins::driver::fallback_database;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -160,13 +161,13 @@ pub(super) async fn tool_list_schemas(
         kind: None,
     };
     paging.check_scope(&scope)?;
+    let capabilities = &driver.manifest().capabilities;
     let keys = object_catalog::list_schemas(driver.as_ref(), &params)
         .await
-        .map_err(catalog_error)?;
+        .map_err(|error| catalog_error(error, &params, capabilities))?;
     let (page, next_cursor) = paging.cut(scope, keys);
     audit.rows = Some(page.items.len());
 
-    let capabilities = &driver.manifest().capabilities;
     let schemas: Vec<String> = page.items.into_iter().map(|key| key.name).collect();
     tool_result(
         &json!({
@@ -215,8 +216,8 @@ pub(super) async fn tool_list_objects(
     audit.connection_name = Some(conn.name.clone());
 
     let capabilities = &driver.manifest().capabilities;
-    let schema =
-        object_catalog::resolve_schema(capabilities, requested_schema).map_err(catalog_error)?;
+    let schema = object_catalog::resolve_schema(capabilities, requested_schema)
+        .map_err(|error| catalog_error(error, &params, capabilities))?;
     let scope = Scope {
         connection: conn.id,
         database: browsed_database(driver.as_ref(), &params),
@@ -226,14 +227,7 @@ pub(super) async fn tool_list_objects(
     paging.check_scope(&scope)?;
     let keys = object_catalog::list_objects(driver.as_ref(), &params, schema.as_deref(), kind)
         .await
-        .map_err(|error| match error {
-            CatalogError::UnsupportedKind(kind) => invalid_params(format!(
-                "This connection does not support objects of kind '{}'. Supported kinds: {}",
-                kind.as_str(),
-                kind_names(&ObjectKind::supported(capabilities))
-            )),
-            other => catalog_error(other),
-        })?;
+        .map_err(|error| catalog_error(error, &params, capabilities))?;
     let (page, next_cursor) = paging.cut(scope, keys);
     audit.rows = Some(page.items.len());
 
@@ -341,15 +335,25 @@ fn kind_names(kinds: &[ObjectKind]) -> String {
     names.join(", ")
 }
 
-fn catalog_error(error: CatalogError) -> JsonRpcError {
+/// The error for the client. It suggests `database` only where the connection
+/// accepts it.
+fn catalog_error(
+    error: CatalogError,
+    params: &ConnectionParams,
+    capabilities: &DriverCapabilities,
+) -> JsonRpcError {
     match error {
         CatalogError::UnsupportedKind(kind) => invalid_params(format!(
-            "This connection does not support objects of kind '{}'",
-            kind.as_str()
+            "This connection does not support objects of kind '{}'. Supported kinds: {}",
+            kind.as_str(),
+            kind_names(&ObjectKind::supported(capabilities))
         )),
-        CatalogError::SchemasNotSupported => invalid_params(
-            "This connection has no named schemas. Leave out 'schema', and use 'database' to pick one of the selected databases.",
+        CatalogError::SchemasNotSupported if accepts_database(capabilities) => invalid_params(
+            "This connection has no named schemas. Leave out 'schema', and use 'database' to pick a database.",
         ),
+        CatalogError::SchemasNotSupported => {
+            invalid_params("This connection has no named schemas. Leave out 'schema'.")
+        }
         CatalogError::SchemaRequired => {
             invalid_params("Missing schema. Call list_schemas for the available schemas.")
         }
@@ -358,7 +362,12 @@ fn catalog_error(error: CatalogError) -> JsonRpcError {
         )),
         CatalogError::NoDatabaseSelected => JsonRpcError {
             code: -32000,
-            message: "This connection has no database selected. Select one in Tabularis.".to_string(),
+            message: if allows_every_database(params, capabilities) {
+                "This connection has no database selected. Pass 'database', or select one in Tabularis."
+            } else {
+                "This connection has no database selected. Select one in Tabularis."
+            }
+            .to_string(),
             data: None,
         },
         CatalogError::Driver(message) => JsonRpcError {

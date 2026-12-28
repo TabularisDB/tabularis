@@ -363,7 +363,7 @@ async fn what_cannot_be_listed_is_an_error() {
         // connection does not select.
         (
             json!({ "connection_id": "mysql", "kind": "table", "schema": "payroll" }),
-            "no named schemas",
+            "use 'database' to pick a database",
         ),
         (
             json!({ "connection_id": "warehouse", "kind": "view", "page_size": 0 }),
@@ -394,6 +394,59 @@ async fn what_cannot_be_listed_is_an_error() {
         "not in the configured database selection",
     )
     .await;
+}
+
+#[tokio::test]
+async fn an_error_suggests_a_database_only_where_one_is_accepted() {
+    if !isolated("an_error_suggests_a_database_only_where_one_is_accepted").await {
+        return;
+    }
+    let (_, message) = call(
+        OBJECTS_TOOL,
+        json!({ "connection_id": "shop", "kind": "table", "schema": "main" }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        message,
+        "This connection has no named schemas. Leave out 'schema'."
+    );
+
+    let connection = |id: &str, uri: Option<&str>| {
+        json!({
+            "id": id,
+            "name": id,
+            "params": ConnectionParams {
+                driver: "mysql".to_string(),
+                host: Some("127.0.0.1".into()),
+                port: Some(9),
+                connection_uri: uri.map(str::to_string),
+                ..Default::default()
+            }
+        })
+    };
+    write(
+        "connections.json",
+        &json!([
+            connection("all", None),
+            connection("uri", Some("mysql://127.0.0.1:9"))
+        ]),
+    );
+    for (id, suggested) in [("all", true), ("uri", false)] {
+        let (code, message) = call(
+            OBJECTS_TOOL,
+            json!({ "connection_id": id, "kind": "table" }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(code, -32000, "{id}: {message}");
+        assert!(message.contains("no database selected"), "{id}: {message}");
+        assert_eq!(
+            message.contains("Pass 'database'"),
+            suggested,
+            "{id}: {message}"
+        );
+    }
 }
 
 #[tokio::test]
