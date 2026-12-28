@@ -2924,6 +2924,7 @@ impl MysqlDriver {
                     explain: true,
                     readonly: false,
                     read_only_queries: true,
+                    readonly_session_properties: false,
                     manual_commit: true,
                     write_undo: false,
                     table_copy: false,
