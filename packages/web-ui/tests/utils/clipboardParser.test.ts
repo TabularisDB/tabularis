@@ -335,6 +335,36 @@ describe('Type inference', () => {
         expect(result.inferredColumns[0].sqlType).toBe('DATE');
     });
 
+    it('keeps text that only starts with a date and time as TEXT', () => {
+        const result = parseClipboardText(
+            'entry\n2024-01-01 10:00 Server started\n2024-01-01 10:05:12 Server stopped',
+        );
+        expect(result.headers).toEqual(['entry']);
+        expect(result.inferredColumns[0].sqlType).toBe('TEXT');
+    });
+
+    it('does not take the first line of a pasted log for a header', () => {
+        const result = parseClipboardText(
+            '2024-01-01 10:00 Server started\n2024-01-01 10:05 Server stopped',
+        );
+        expect(result.hasHeaderRow).toBe(false);
+        expect(result.rowCount).toBe(2);
+        expect(result.inferredColumns[0].sqlType).toBe('TEXT');
+    });
+
+    it.each([
+        '2024-01-01 10:00',
+        '2024-01-01 10:00:00.123456',
+        '2024-01-01T10:00:00Z',
+        '2024-01-01 10:00:00+00',
+        '2024-01-01T10:00:00.5-05:30',
+        '2024-01-01 10:00:00 UTC',
+        '2024-01-01 10:00:00 PM',
+    ])('infers DATETIME for %s', (value) => {
+        const result = parseClipboardText(`created_at\n${value}\n${value}`);
+        expect(result.inferredColumns[0].sqlType).toBe('DATETIME');
+    });
+
     it('infers DATETIME for datetime columns', () => {
         const result = parseClipboardText('created_at\n2024-01-01T10:00:00\n2024-06-15 12:30:00');
         expect(result.inferredColumns[0].sqlType).toBe('DATETIME');
@@ -357,6 +387,27 @@ describe('Type inference', () => {
         const result = parseClipboardText('name\toptional\nAlice\t\nBob\t\nCarol\t');
         const optCol = result.inferredColumns.find((c) => c.name === 'optional');
         expect(optCol?.nullable).toBe(true);
+    });
+
+    it('marks a column as nullable when a single cell is empty', () => {
+        const text = 'name\tcity\nAda\tRome\nBob\tOslo\nCy\t\nDee\tLima\nEve\tBonn\nFay\tKyiv';
+        const parsed = parseClipboardText(text);
+        const nullable = (columns: typeof parsed.inferredColumns) =>
+            columns.map((c) => [c.name, c.nullable]);
+        const expected = [
+            ['name', false],
+            ['city', true],
+        ];
+        expect(nullable(parsed.inferredColumns)).toEqual(expected);
+        expect(nullable(reParseWithHeaderOption(text, true, parsed).inferredColumns)).toEqual(
+            expected,
+        );
+    });
+
+    it('marks a column as nullable when its first empty cell is after the sampled rows', () => {
+        const rows = Array.from({length: 60}, (_, i) => `${i}\t${i === 59 ? '' : 'x'}`);
+        const result = parseClipboardText(['id\tnote', ...rows].join('\n'));
+        expect(result.inferredColumns.map((c) => c.nullable)).toEqual([false, true]);
     });
 });
 

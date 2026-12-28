@@ -3,8 +3,7 @@
  */
 
 // SQL date/datetime type names that should use the DateInput component
-const DATE_TYPES = new Set([
-    'date',
+const DATETIME_TYPES = new Set([
     'datetime',
     'timestamp',
     'timestamptz',
@@ -13,21 +12,20 @@ const DATE_TYPES = new Set([
     'timestamp with local time zone',
 ]);
 
-const TIME_TYPES = new Set(['time', 'timetz', 'time with time zone']);
+const TIME_TYPES = new Set(['time', 'timetz', 'time with time zone', 'time without time zone']);
 
 export type DateInputMode = 'date' | 'datetime' | 'time';
 
 /**
  * Returns the DateInput mode for a given SQL data type, or null if not a date/time type.
+ * Accepts optional fractional-seconds precision (e.g. `datetime(3)`, `timestamp(6) with time zone`).
  */
 export function getDateInputMode(dataType: string): DateInputMode | null {
     const lower = dataType.toLowerCase().trim();
-    if (DATE_TYPES.has(lower)) {
-        // datetime / timestamp include time component
-        if (lower !== 'date') return 'datetime';
-        return 'date';
-    }
-    if (TIME_TYPES.has(lower)) return 'time';
+    if (lower === 'date') return 'date';
+    const normalized = lower.replace(/^([a-z]+)\s*\(\s*\d+\s*\)/, '$1').replace(/\s+/g, ' ');
+    if (DATETIME_TYPES.has(normalized)) return 'datetime';
+    if (TIME_TYPES.has(normalized)) return 'time';
     return null;
 }
 
