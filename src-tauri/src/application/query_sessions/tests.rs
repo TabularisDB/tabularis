@@ -930,8 +930,8 @@ fn manual_commit_sticks_while_a_run_may_open_the_transaction() {
     forget(owner);
 }
 
-#[test]
-fn session_property_drivers_refuse_overlapping_runs_only_on_the_same_tab() {
+#[tokio::test]
+async fn session_property_drivers_refuse_overlapping_runs_only_on_the_same_tab() {
     let mut manifest = crate::plugins::driver::test_manifest();
     manifest.capabilities.readonly = true;
     manifest.capabilities.readonly_session_properties = true;
