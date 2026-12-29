@@ -33,8 +33,10 @@ project files or switch to a direct database client.
 1. Call `list_connections`. Match the user's exact connection name or ID and
    pass its ID as `connection_id`. If the target is missing or ambiguous, stop
    and ask. Never infer a production target.
-2. For a multi-database connection, use `list_databases`. Resolve the intended
-   database with the user if unclear. Pass the same explicit `database` to
+2. For a multi-database connection, check the `database` selection returned by
+   `list_connections`. `list_databases` can also list databases outside that
+   selection. Only offer or use selected databases. Ask if the target is
+   unclear and stop if it is unavailable. Pass the same explicit `database` to
    `list_tables`, `describe_table` and `run_query`. Omit this argument for
    file-based and single-database drivers.
 3. Use `list_tables` and `describe_table` with `table_name` to check the
@@ -51,7 +53,9 @@ target dialect and never splice returned values into SQL as executable text.
   columns, aggregate in SQL and use a small `limit` (default 100 rows).
 - For larger reads, set `limit` for the total and `page_size` for each page.
   If a handle is returned, use `fetch_result_page` for additional pages and
-  release it with `close_result` when done. Flag truncated or skipped results.
+  release it with `close_result` when done. Stop paging when `has_more` is
+  false. Flag any `truncated` result or `skipped_rows` and explain the
+  `truncated_by` reason when available, even on the last page.
 - Report the target, SQL and findings. Redact sensitive literals and avoid
   dumping personal records. Schema and results may reach the agent's AI
   provider, and Tabularis logs MCP activity locally.
@@ -75,6 +79,7 @@ with side effects as writes. Never execute them as previews.
    the app. If approval is pending, wait without resubmitting. A read-only
    block, denial or timeout ends the attempt. Never rewrite, split or reroute
    a blocked operation to get it through.
-4. Report the actual outcome separately from the preview. If execution is
-   uncertain, say so and verify with a narrow read before considering any
-   further action. Never retry a write automatically.
+4. Report the returned `affected_rows` separately from the preview. The
+   approver can edit the SQL in Tabularis. If the count differs or the
+   outcome is uncertain, say so and verify with a narrow read where possible.
+   Never assume the submitted SQL ran unchanged or retry a write automatically.
