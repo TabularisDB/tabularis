@@ -79,13 +79,13 @@ Optional cell fields:
   inside quotes (`'${start_date}'` fails at run time — write `>= @start_date`).
 - **Referencing cell results:** in SQL, use `{{alias}}` (preferred because it
   survives cell reordering) or 1-based `{{cell_N}}`. In Markdown, use
-  `{{value:<cell name>.column}}` (matching the SQL cell's exact unique `name`,
-  e.g. `{{value:Revenue.total}}` — quote names containing `.` and escape
-  backslashes and quotes inside quoted names, e.g.
-  `{{value:"Revenue.2026".total}}`; Markdown scalar references resolve `name`,
-  not `alias`) or 1-based `{{value:cell_N.column}}`. Do not rely on a cell
-  named `cell_N` as a name target: `cell_N` always resolves positionally even
-  when quoted.
+  `{{value:<cell name>.column}}` for a unique SQL cell name (matching `name`,
+  not `alias`, e.g. `{{value:Revenue.total}}`; quote names containing `.`, such
+  as `{{value:"Revenue.2026".total}}`) or 1-based `{{value:cell_N.column}}`.
+  Use a positional `{{value:cell_N.column}}` reference for names containing
+  backslashes or quotes (Markdown preview strips an escape layer before
+  resolving the reference) and for names matching `cell_N` (which always
+  resolve positionally even when quoted).
 
 ## Minimal importable example
 
