@@ -2122,6 +2122,7 @@
     "selectColumn": "Выбрать столбец",
     "deselectColumn": "Снять выбор столбца",
     "freezeThroughColumn": "Закрепить до этого столбца включительно",
+    "showAsDateTime": "Показывать как дату/время",
     "unfreezeColumns": "Открепить столбцы",
     "freezeThroughRow": "Закрепить до этой строки включительно",
     "unfreezeRows": "Открепить строки",
@@ -3118,6 +3119,7 @@
       "includedInReport": "Включено в отчёт",
       "excludedFromReport": "Исключено из отчёта",
       "reportOutdated": "Устарело",
+      "refreshOutdatedResult": "Запустите эту ячейку снова, чтобы использовать текущие входные данные.",
       "reportNoOutput": "Пока нет результатов. Запустите блокнот для загрузки данных.",
       "reportEmpty": "В этот отчёт не включено ни одной ячейки.",
       "scalarRef": {

@@ -2142,6 +2142,7 @@
     "selectColumn": "Pilih Kolom",
     "deselectColumn": "Batalkan Pilihan Kolom",
     "freezeThroughColumn": "Bekukan sampai kolom ini",
+    "showAsDateTime": "Tampilkan sebagai tanggal/waktu",
     "unfreezeColumns": "Lepas pembekuan kolom",
     "freezeThroughRow": "Bekukan sampai baris ini",
     "unfreezeRows": "Lepas pembekuan baris",
@@ -3125,6 +3126,7 @@
       "includedInReport": "Disertakan di Laporan",
       "excludedFromReport": "Dikeluarkan dari Laporan",
       "reportOutdated": "Kedaluwarsa",
+      "refreshOutdatedResult": "Jalankan sel ini lagi untuk menggunakan input saat ini.",
       "reportNoOutput": "Belum ada output. Jalankan notebook untuk memuat hasil.",
       "reportEmpty": "Tidak ada sel yang disertakan di laporan ini.",
       "scalarRef": {
@@ -3361,6 +3363,7 @@
     "tabCreateTable": "Create Table",
     "tabSelectAll": "Select *",
     "tabSelectFields": "Select [field]",
+    "tabInsert": "Insert",
     "tabUpdate": "Update",
     "tabDelete": "Delete",
     "unknownDialect": "Tidak dapat membuat SQL: dialek database untuk koneksi ini tidak diketahui."

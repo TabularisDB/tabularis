@@ -45,8 +45,8 @@ use helpers::{
     mysql_alter_column_with_unknown_srid, mysql_bytes_literal, mysql_column_attributes_unchanged,
     mysql_column_types, mysql_default_sql, mysql_is_generated, mysql_is_invisible, mysql_on_update,
     mysql_reports_hex_binary_defaults, mysql_row_max_length, mysql_row_str, mysql_row_str_opt,
-    mysql_server_flags, mysql_spatial_column_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup,
-    mysql_string_literal, mysql_supports_srs_lookup, qualified_name,
+    mysql_script_sql_mode, mysql_server_flags, mysql_spatial_column_type, mysql_spatial_srs_ids,
+    mysql_spatial_srs_lookup, mysql_string_literal, mysql_supports_srs_lookup, qualified_name,
     sql_mode_has_no_backslash_escapes, SpatialSrsLookup,
 };
 use row_identity::get_where_column_types;
@@ -169,6 +169,29 @@ async fn conn_no_backslash_escapes(conn: &mut sqlx::MySqlConnection) -> Result<b
         .await
         .map_err(|e| e.to_string())?;
     Ok(sql_mode_has_no_backslash_escapes(&mysql_row_str(&row, 0)))
+}
+
+/// Makes a connection run a SQL file in the server's `sql_mode`, as the
+/// `mysql` client does: routines keep the mode they are created with and views
+/// are parsed under it, so `||` in them must not turn into concatenation.
+pub(crate) async fn use_script_sql_mode(conn: &mut sqlx::MySqlConnection) -> Result<(), String> {
+    use sqlx::Executor;
+    let row = conn
+        .fetch_one(sqlx::raw_sql(
+            "SELECT @@SESSION.sql_mode, @@GLOBAL.sql_mode",
+        ))
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(mode) = mysql_script_sql_mode(&mysql_row_str(&row, 0), &mysql_row_str(&row, 1)) {
+        let sql = format!(
+            "SET SESSION sql_mode = {}",
+            mysql_string_literal(&mode, false)
+        );
+        conn.execute(sqlx::raw_sql(&sql))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// The SRID attribute of the spatial columns of a table.
@@ -2924,6 +2947,7 @@ impl MysqlDriver {
                     explain: true,
                     readonly: false,
                     read_only_queries: true,
+                    readonly_session_properties: false,
                     manual_commit: true,
                     write_undo: false,
                     table_copy: false,

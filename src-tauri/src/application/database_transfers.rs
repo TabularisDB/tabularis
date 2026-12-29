@@ -1234,6 +1234,11 @@ async fn execute_import(
                     .await
                     .map_err(|error| error.to_string())?;
             }
+            // Without the modes the app adds to its connections. A server that
+            // refuses the change, as a proxy may, keeps the import running.
+            if let Err(error) = mysql::use_script_sql_mode(&mut tx).await {
+                log::warn!("Running the SQL file with the connection's sql_mode: {error}");
+            }
             let mut executed = 0;
             while let Some(statement) = stream.next_statement()? {
                 // Sent as text: MySQL refuses to prepare several statements

@@ -19,7 +19,7 @@ import type {TableColumn, ForeignKey, Index} from '@/types/schema';
 import type {ContextMenuData} from '@/types/sidebar';
 import type {DriverCapabilities} from '@/types/plugins';
 import type {DecorationResult} from '@/types/pluginDecorations';
-import {useColumnDecorations} from '@/hooks/useColumnDecorations';
+import {usePluginDecorations} from '@/hooks/usePluginDecorations';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {onActivationKey} from '@/utils/keyboardEvents';
 import {useExplorerExpanded} from '@/hooks/useExplorerExpanded';
@@ -180,7 +180,7 @@ const SidebarTableItemImpl = ({
     };
 
     const groupedIndexes = React.useMemo(() => groupIndexes(indexes), [indexes]);
-    const columnDecorations = useColumnDecorations({
+    const columnDecorations = usePluginDecorations({
         slot: 'explorer.column.decoration',
         connectionId,
         driver,
