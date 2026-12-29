@@ -1404,7 +1404,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         if (!el || !activeTabId) return;
         const idx = tabs.findIndex((t) => t.id === activeTabId);
         if (idx === -1) return;
-        const tabEl = el.children[idx] as HTMLElement | undefined;
+        const tabEl = el.querySelectorAll('[data-tab-id]')[idx];
         tabEl?.scrollIntoView({behavior: 'smooth', block: 'nearest', inline: 'nearest'});
     }, [activeTabId, tabs]);
 
@@ -1425,7 +1425,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             setActiveTabId(targetTab.id);
             const el = tabScrollRef.current;
             if (!el) return;
-            const tabEl = el.children[targetIndex] as HTMLElement | undefined;
+            const tabEl = el.querySelectorAll('[data-tab-id]')[targetIndex];
             tabEl?.scrollIntoView({
                 behavior: 'smooth',
                 block: 'nearest',
