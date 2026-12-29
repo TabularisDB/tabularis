@@ -1,8 +1,9 @@
+mod stderr;
+
 use async_trait::async_trait;
 use russh::client;
 use russh_keys::key;
-use std::collections::{BTreeMap, HashMap};
-use std::io::{BufRead, BufReader};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -13,6 +14,11 @@ use std::sync::{
 };
 use std::thread;
 use std::time::{Duration, Instant};
+use stderr::{
+    collect_ssh_secrets, drain_reader, for_each_lossy_line, format_system_ssh_exit_error,
+    format_system_ssh_timeout_error, parse_forward_error_line, push_captured_line,
+    redact_ssh_secrets, summarize_ssh_stderr, unreachable_target, UPSTREAM_FORWARD_ERROR_WAIT,
+};
 use tokio::io::copy_bidirectional;
 use tokio::runtime::Runtime;
 
@@ -34,14 +40,6 @@ const SSH_KEEPALIVE_INTERVAL_SECS: u64 = 15;
 /// Unanswered keepalives after which the session counts as dropped.
 const SSH_KEEPALIVE_MAX: usize = 3;
 const LOG_BUFFER_INITIAL_CAPACITY: usize = 64;
-const SSH_TUNNEL_TIMEOUT_MESSAGE: &str =
-    "Timed out waiting for SSH tunnel to establish connection.";
-const STDERR_DRAIN_TIMEOUT: Duration = Duration::from_millis(200);
-const UPSTREAM_FORWARD_ERROR_WAIT: Duration = Duration::from_millis(100);
-const MAX_CAPTURED_LOG_LINES: usize = 256;
-const MAX_STDERR_SUMMARY_LINES: usize = 10;
-const MAX_STDERR_DEBUG_FALLBACK_LINES: usize = 5;
-const MAX_STDERR_SUMMARY_BYTES: usize = 1024;
 
 #[derive(Clone)]
 enum TunnelBackend {
@@ -171,33 +169,20 @@ fn register_forward_error_owner(local_port: u16, generation: u64) {
 }
 
 /// Records why the tunnel owned by `generation` on `local_port` could not reach
-/// its target, or clears the error when `error` is `None`. Ignored when a newer
-/// tunnel generation has already claimed `local_port`.
+/// its target, or clears the error when `error` is `None`. Ignored when `local_port`
+/// is not owned by `generation` (e.g. an unregistered attempt or a stopped tunnel).
 fn note_forward_error_for_generation(local_port: u16, generation: u64, error: Option<String>) {
     let mut errors = FORWARD_ERRORS.lock().unwrap_or_else(|e| e.into_inner());
-    match errors.get_mut(&local_port) {
-        Some(slot) if slot.owner_generation != generation => return,
-        Some(slot) => {
-            slot.last_error = error.map(|message| ForwardErrorEntry {
-                seq: NEXT_FORWARD_ERROR_SEQ.fetch_add(1, Ordering::Relaxed),
-                message,
-            });
-        }
-        None => {
-            if let Some(message) = error {
-                errors.insert(
-                    local_port,
-                    ForwardErrorSlot {
-                        owner_generation: generation,
-                        last_error: Some(ForwardErrorEntry {
-                            seq: NEXT_FORWARD_ERROR_SEQ.fetch_add(1, Ordering::Relaxed),
-                            message,
-                        }),
-                    },
-                );
-            }
-        }
+    let Some(slot) = errors.get_mut(&local_port) else {
+        return;
+    };
+    if slot.owner_generation != generation {
+        return;
     }
+    slot.last_error = error.map(|message| ForwardErrorEntry {
+        seq: NEXT_FORWARD_ERROR_SEQ.fetch_add(1, Ordering::Relaxed),
+        message,
+    });
 }
 
 /// Removes the slot for `local_port` only when `generation` still owns it, so
@@ -273,216 +258,6 @@ fn attach_upstream_forward_error(error: String, upstream_forward: Option<(u16, u
     }) {
         Some(reason) => format!("{reason}\n{error}"),
         None => error,
-    }
-}
-
-fn unreachable_target(target: &str, error: impl std::fmt::Display) -> String {
-    format!("The SSH host could not connect to {}: {}", target, error)
-}
-
-fn parse_forward_error_line(line: &str, target_desc: &str) -> Option<String> {
-    let trimmed = line.trim();
-    // OpenSSH: "channel 2: open failed: connect failed: Connection refused".
-    if let Some((_, reason)) = trimmed.split_once("open failed: ") {
-        let reason = reason.trim();
-        if !reason.is_empty() {
-            return Some(unreachable_target(target_desc, reason));
-        }
-    }
-    if let Some(rest) = trimmed.strip_prefix("connect_to ") {
-        if rest.ends_with("failed.") || rest.contains(": failed") {
-            return Some(unreachable_target(target_desc, trimmed));
-        }
-    }
-    None
-}
-
-fn collect_ssh_secrets<'a>(
-    ssh_password: Option<&'a str>,
-    ssh_key_passphrase: Option<&'a str>,
-) -> Vec<&'a str> {
-    [ssh_password, ssh_key_passphrase]
-        .into_iter()
-        .flatten()
-        .filter(|s| !s.trim().is_empty())
-        .collect()
-}
-
-fn redact_ssh_secrets(text: &str, secrets: &[&str]) -> String {
-    let active: Vec<&str> = secrets
-        .iter()
-        .copied()
-        .filter(|s| !s.trim().is_empty())
-        .collect();
-    if active.is_empty() {
-        return text.to_string();
-    }
-    // Collect all occurrences across the original text and merge overlapping
-    // byte spans before replacing so overlapping secrets at different offsets
-    // cannot leak suffixes and `[REDACTED]` is never rescanned.
-    let mut spans: Vec<(usize, usize)> = Vec::new();
-    for &secret in &active {
-        let mut search_from = 0;
-        while search_from < text.len() {
-            let Some(rel) = text[search_from..].find(secret) else {
-                break;
-            };
-            let start = search_from + rel;
-            let end = start + secret.len();
-            spans.push((start, end));
-            let step = text[start..].chars().next().map_or(1, char::len_utf8);
-            search_from = start + step;
-        }
-    }
-    if spans.is_empty() {
-        return text.to_string();
-    }
-    spans.sort_unstable();
-    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(spans.len());
-    for (start, end) in spans {
-        if let Some(last) = merged.last_mut() {
-            if start < last.1 {
-                if end > last.1 {
-                    last.1 = end;
-                }
-                continue;
-            }
-        }
-        merged.push((start, end));
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut cursor = 0;
-    for (start, end) in merged {
-        out.push_str(&text[cursor..start]);
-        out.push_str("[REDACTED]");
-        cursor = end;
-    }
-    out.push_str(&text[cursor..]);
-    out
-}
-
-/// Keeps the tail of `text` within `max_bytes` on a valid UTF-8 boundary so
-/// fatal OpenSSH errors printed at the end of stderr are preserved.
-fn truncate_utf8_tail(text: &str, max_bytes: usize) -> String {
-    if text.len() <= max_bytes {
-        return text.to_string();
-    }
-    let mut start = text.len().saturating_sub(max_bytes);
-    while start < text.len() && !text.is_char_boundary(start) {
-        start += 1;
-    }
-    format!("...{}", &text[start..])
-}
-
-/// Reads lines lossily until EOF or I/O error so a single non-UTF-8 banner or
-/// localized message never terminates stdout/stderr capture for a tunnel.
-fn for_each_lossy_line<R: std::io::Read, F: FnMut(String)>(reader: R, mut on_line: F) {
-    let mut buf_reader = BufReader::new(reader);
-    let mut buf = Vec::new();
-    loop {
-        buf.clear();
-        match buf_reader.read_until(b'\n', &mut buf) {
-            Ok(0) => break,
-            Ok(_) => {
-                if buf.last() == Some(&b'\n') {
-                    buf.pop();
-                    if buf.last() == Some(&b'\r') {
-                        buf.pop();
-                    }
-                }
-                on_line(String::from_utf8_lossy(&buf).into_owned());
-            }
-            Err(_) => break,
-        }
-    }
-}
-
-fn is_ssh_debug_line(line: &str) -> bool {
-    line.starts_with("debug1:") || line.starts_with("debug2:") || line.starts_with("debug3:")
-}
-
-fn is_ssh_banner_line(line: &str) -> bool {
-    line.starts_with("OpenSSH_")
-}
-
-fn summarize_ssh_stderr(lines: &[String], secrets: &[&str]) -> Option<String> {
-    // Redact raw lines before trimming so credentials with leading or trailing
-    // whitespace are still matched and masked before boundary spaces are removed.
-    let redacted_lines: Vec<String> = lines
-        .iter()
-        .map(|l| redact_ssh_secrets(l, secrets))
-        .collect();
-    let cleaned: Vec<&str> = redacted_lines
-        .iter()
-        .map(|l| l.trim())
-        .filter(|l| !l.is_empty())
-        .collect();
-    if cleaned.is_empty() {
-        return None;
-    }
-    let relevant: Vec<&str> = cleaned
-        .iter()
-        .copied()
-        .filter(|l| !is_ssh_debug_line(l) && !is_ssh_banner_line(l))
-        .collect();
-    let selected: &[&str] = if !relevant.is_empty() {
-        let start = relevant.len().saturating_sub(MAX_STDERR_SUMMARY_LINES);
-        &relevant[start..]
-    } else {
-        let start = cleaned
-            .len()
-            .saturating_sub(MAX_STDERR_DEBUG_FALLBACK_LINES);
-        &cleaned[start..]
-    };
-    let joined = selected.join("\n");
-    Some(truncate_utf8_tail(&joined, MAX_STDERR_SUMMARY_BYTES))
-}
-
-fn format_system_ssh_timeout_error(
-    upstream_error: Option<&str>,
-    stderr_summary: Option<&str>,
-) -> String {
-    let mut parts = Vec::with_capacity(3);
-    if let Some(upstream) = upstream_error.map(str::trim).filter(|s| !s.is_empty()) {
-        parts.push(upstream.to_string());
-    }
-    parts.push(SSH_TUNNEL_TIMEOUT_MESSAGE.to_string());
-    if let Some(stderr) = stderr_summary.map(str::trim).filter(|s| !s.is_empty()) {
-        parts.push(format!("SSH stderr: {}", stderr));
-    }
-    parts.join("\n")
-}
-
-fn format_system_ssh_exit_error(
-    status: std::process::ExitStatus,
-    upstream_error: Option<&str>,
-    stderr_summary: Option<&str>,
-    stdout_content: &str,
-) -> String {
-    let base = format!(
-        "SSH process exited prematurely with status: {}.\nStderr: {}\nStdout: {}",
-        status,
-        stderr_summary.unwrap_or_default(),
-        stdout_content
-    );
-    match upstream_error.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(upstream) => format!("{upstream}\n{base}"),
-        None => base,
-    }
-}
-
-fn push_captured_line(log: &Mutex<Vec<String>>, line: String) {
-    if let Ok(mut g) = log.lock() {
-        if g.len() >= MAX_CAPTURED_LOG_LINES {
-            g.remove(0);
-        }
-        g.push(line);
-    }
-}
-
-fn drain_reader(done: Option<mpsc::Receiver<()>>) {
-    if let Some(rx) = done {
-        let _ = rx.recv_timeout(STDERR_DRAIN_TIMEOUT);
     }
 }
 
@@ -593,6 +368,53 @@ fn host_key_alias_arg(ssh_host: &str, ssh_port: u16) -> String {
     }
 }
 
+/// Local ports currently selected by in-flight tunnel opens before their
+/// listener has been bound, preventing concurrent opens for different cache
+/// keys from racing over the same ephemeral port.
+static RESERVED_PORTS: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
+
+struct ReservedLocalPort {
+    port: u16,
+}
+
+impl ReservedLocalPort {
+    fn port(&self) -> u16 {
+        self.port
+    }
+}
+
+impl Drop for ReservedLocalPort {
+    fn drop(&mut self) {
+        let mut reserved = RESERVED_PORTS.lock().unwrap_or_else(|e| e.into_inner());
+        reserved.remove(&self.port);
+    }
+}
+
+fn reserve_local_port() -> Result<ReservedLocalPort, String> {
+    const MAX_ATTEMPTS: usize = 64;
+    let mut held_listeners = Vec::new();
+    for _ in 0..MAX_ATTEMPTS {
+        let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| {
+            let err = format!("Failed to find free local port: {}", e);
+            eprintln!("[SSH Tunnel Error] {}", err);
+            err
+        })?;
+        let port = listener
+            .local_addr()
+            .map(|addr| addr.port())
+            .map_err(|e| format!("Failed to find free local port: {}", e))?;
+        let mut reserved = RESERVED_PORTS.lock().unwrap_or_else(|e| e.into_inner());
+        if reserved.insert(port) {
+            return Ok(ReservedLocalPort { port });
+        }
+        // Keep the listener alive until the loop exits so the OS does not
+        // immediately hand back the same in-flight port on the next attempt.
+        held_listeners.push(listener);
+    }
+    Err("Failed to reserve a distinct free local port".to_string())
+}
+
+#[cfg(test)]
 fn free_local_port() -> Result<u16, String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| {
         let err = format!("Failed to find free local port: {}", e);
@@ -722,12 +544,10 @@ impl SshTunnel {
             ssh_allow_passphrase_prompt
         );
 
-        let local_port = free_local_port()?;
+        let local_port_reservation = reserve_local_port()?;
+        let local_port = local_port_reservation.port();
         let generation = next_generation();
         eprintln!("[SSH Tunnel] Assigned Local Port: {}", local_port);
-        // A port can be reused: claim ownership for this generation and drop
-        // any failure left behind by an earlier tunnel on it.
-        register_forward_error_owner(local_port, generation);
         // When dialing through a local jump-host forward, snapshot the current
         // sequence instead of clearing the slot so concurrent leaf dials
         // sharing the parent hop do not erase each other's pending diagnostics.
@@ -759,7 +579,6 @@ impl SshTunnel {
                         e
                     );
                     let russh_generation = next_generation();
-                    register_forward_error_owner(local_port, russh_generation);
                     Self::new_russh(
                         ssh_host,
                         ssh_port,
@@ -833,12 +652,16 @@ impl SshTunnel {
         let docker_address = docker
             .as_ref()
             .map(|_| Arc::new(crate::ssh_docker::DockerAddress::new()));
-        let ssh_forward_port = match docker {
-            Some(_) => free_local_port()?,
-            None => local_port,
+        let (_ssh_forward_port_reservation, ssh_forward_port) = match docker {
+            Some(_) => {
+                let reservation = reserve_local_port()?;
+                let port = reservation.port();
+                (Some(reservation), port)
+            }
+            None => (None, local_port),
         };
 
-        let mut args = Vec::with_capacity(20);
+        let mut args = Vec::with_capacity(22);
 
         #[cfg(debug_assertions)]
         args.push("-v".to_string());
@@ -847,6 +670,8 @@ impl SshTunnel {
             args.push("-N".to_string());
         }
         args.extend(forward_args(target, ssh_forward_port));
+        args.push("-o".to_string());
+        args.push("ExitOnForwardFailure=yes".to_string());
         args.extend(keepalive_args());
 
         let via_proxy_forward = connect_host != ssh_host || connect_port != ssh_port;
@@ -1030,6 +855,10 @@ impl SshTunnel {
                 eprintln!("[SSH Tunnel Error] {}", e);
                 return Err(e);
             }
+        } else {
+            // Only claim forward-error ownership once ssh has bound `local_port`
+            // and is ready, so a failed open cannot clobber a live tunnel's slot.
+            register_forward_error_owner(local_port, generation);
         }
 
         starting.started();
@@ -1167,9 +996,13 @@ impl SshTunnel {
                 }
 
                 eprintln!("[SSH Tunnel] Tunnel is ready, sending success signal");
+                // `listener` is bound on `local_port`, so claiming ownership here
+                // cannot replace a live bound tunnel's slot.
+                register_forward_error_owner(local_port, generation);
                 if ready_tx_inner.send(Ok(())).is_err() {
                     // The caller timed out and returned: nobody owns this
                     // tunnel, so close the session instead of forwarding.
+                    clear_forward_error_for_generation(local_port, generation);
                     eprintln!("[SSH Tunnel] Caller gave up waiting, closing the tunnel");
                     return Ok(());
                 }
@@ -1363,6 +1196,7 @@ impl SshTunnel {
             Err(_) => {
                 // Stops a watcher that is still starting up.
                 running.store(false, Ordering::Relaxed);
+                clear_forward_error_for_generation(local_port, generation);
                 Err(format!(
                     "Timed out waiting for Russh tunnel to initialize ({}s)",
                     ready_timeout.as_secs()
@@ -1468,6 +1302,9 @@ fn spawn_docker_listener(
         .and_then(|l| l.set_nonblocking(true).map(|_| l))
         .map_err(|e| format!("Failed to bind local port {}: {}", local_port, e))?;
     let runtime = Runtime::new().map_err(|e| format!("Failed to start Tokio runtime: {}", e))?;
+    // `listener` now owns `local_port`, so registering here cannot replace a
+    // live tunnel's diagnostics slot.
+    register_forward_error_owner(local_port, generation);
     thread::spawn(move || {
         runtime.block_on(async move {
             let listener = match tokio::net::TcpListener::from_std(listener) {
@@ -2302,6 +2139,9 @@ pub fn should_use_system_ssh(ssh_password: Option<&str>, ssh_key_file: Option<&s
 mod docker_live_tests;
 
 #[cfg(test)]
+mod stderr_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2642,409 +2482,6 @@ mod tests {
             assert!(args.contains(&"Hostname=127.0.0.1".to_string()));
             assert!(args.contains(&"HostKeyAlias=[db-bastion.internal]:2222".to_string()));
             assert!(args.contains(&"deploy@db-bastion.internal".to_string()));
-        }
-    }
-
-    mod stderr_surfacing_tests {
-        use super::*;
-
-        #[test]
-        fn parse_forward_error_line_extracts_open_failed_and_connect_to_reasons() {
-            assert_eq!(
-                parse_forward_error_line(
-                    "channel 2: open failed: connect failed: Connection refused",
-                    "bastion2:22",
-                ),
-                Some(
-                    "The SSH host could not connect to bastion2:22: connect failed: Connection refused"
-                        .to_string()
-                )
-            );
-            assert_eq!(
-                parse_forward_error_line(
-                    "connect_to bastion2 port 22: failed.\r",
-                    "bastion2:22",
-                ),
-                Some(
-                    "The SSH host could not connect to bastion2:22: connect_to bastion2 port 22: failed."
-                        .to_string()
-                )
-            );
-            assert_eq!(
-                parse_forward_error_line("debug1: Connection established.", "bastion2:22"),
-                None
-            );
-        }
-
-        #[test]
-        fn summarize_ssh_stderr_prefers_non_debug_lines_and_strips_banner() {
-            let lines = vec![
-                "OpenSSH_9.6p1, LibreSSL 3.3.6".to_string(),
-                "debug1: Reading configuration data /etc/ssh/ssh_config".to_string(),
-                "debug2: fd 3 setting O_NONBLOCK".to_string(),
-                "channel 2: open failed: connect failed: Connection refused".to_string(),
-                "debug1: channel 2: free: direct-tcpip".to_string(),
-            ];
-            assert_eq!(
-                summarize_ssh_stderr(&lines, &[]),
-                Some("channel 2: open failed: connect failed: Connection refused".to_string())
-            );
-        }
-
-        #[test]
-        fn summarize_ssh_stderr_falls_back_to_tail_debug_lines_when_no_errors() {
-            let lines: Vec<String> = (1..=8)
-                .map(|i| format!("debug1: handshake step {i}"))
-                .collect();
-            assert_eq!(
-                summarize_ssh_stderr(&lines, &[]),
-                Some(
-                    [
-                        "debug1: handshake step 4",
-                        "debug1: handshake step 5",
-                        "debug1: handshake step 6",
-                        "debug1: handshake step 7",
-                        "debug1: handshake step 8",
-                    ]
-                    .join("\n")
-                )
-            );
-        }
-
-        #[test]
-        fn summarize_ssh_stderr_redacts_secrets_and_passphrases() {
-            let lines = vec![
-                "ssh: failed with pass and passphrase-123 and acct-secret and RED".to_string(),
-            ];
-            let summary =
-                summarize_ssh_stderr(&lines, &["pass", "passphrase-123", "acct-secret", "RED"])
-                    .unwrap();
-            assert!(!summary.contains("passphrase-123"));
-            assert!(!summary.contains("acct-secret"));
-            assert!(!summary.contains("pass"));
-            assert_eq!(
-                summary,
-                "ssh: failed with [REDACTED] and [REDACTED] and [REDACTED] and [REDACTED]"
-            );
-        }
-
-        #[test]
-        fn redact_ssh_secrets_masks_overlapping_spans_at_different_offsets() {
-            assert_eq!(
-                redact_ssh_secrets("err: abcPRIVATE!", &["abc", "cPRIVATE"]),
-                "err: [REDACTED]!"
-            );
-            assert_eq!(redact_ssh_secrets("ababa", &["aba"]), "[REDACTED]");
-        }
-
-        #[test]
-        fn summarize_ssh_stderr_redacts_boundary_whitespace_secrets_before_trim() {
-            let lines_trailing = vec!["notice: key-secret ".to_string()];
-            let summary_trailing = summarize_ssh_stderr(&lines_trailing, &["key-secret "]).unwrap();
-            assert_eq!(summary_trailing, "notice: [REDACTED]");
-            assert!(!summary_trailing.contains("key-secret"));
-
-            let lines_leading = vec![" key-secret: denied".to_string()];
-            let summary_leading = summarize_ssh_stderr(&lines_leading, &[" key-secret"]).unwrap();
-            assert_eq!(summary_leading, "[REDACTED]: denied");
-            assert!(!summary_leading.contains("key-secret"));
-
-            let lines_exact = vec!["notice: key-secret".to_string()];
-            assert_eq!(
-                summarize_ssh_stderr(&lines_exact, &["key-secret"]).unwrap(),
-                "notice: [REDACTED]"
-            );
-        }
-
-        #[test]
-        fn concurrent_dial_start_preserves_pending_parent_hop_error() {
-            let parent_port = free_local_port().unwrap();
-            let parent_gen = next_generation();
-            register_forward_error_owner(parent_port, parent_gen);
-
-            // Dial A starts before any error is recorded.
-            let dial_a_seq = current_forward_error_seq(parent_port);
-
-            // Parent hop records A's forwarding failure.
-            let reason_a = unreachable_target("bastion2:22", "connect failed: Connection refused");
-            note_forward_error_for_generation(parent_port, parent_gen, Some(reason_a.clone()));
-
-            // Dial B starts through the same parent port before A reads its failure.
-            let dial_b_seq = current_forward_error_seq(parent_port);
-
-            // A still receives its recorded reason; B does not treat A's earlier failure as its own.
-            assert_eq!(
-                read_forward_error_since(parent_port, dial_a_seq),
-                Some(reason_a)
-            );
-            assert_eq!(read_forward_error_since(parent_port, dial_b_seq), None);
-
-            clear_forward_error_for_generation(parent_port, parent_gen);
-        }
-
-        #[test]
-        fn stopping_old_tunnel_generation_does_not_clear_reused_port_error() {
-            let shared_port = free_local_port().unwrap();
-            let old_tunnel = SshTunnel::russh_for_test(shared_port, false, None);
-            register_forward_error_owner(shared_port, old_tunnel.generation);
-
-            // A newer tunnel reuses the released local port and records an error.
-            let new_tunnel = SshTunnel::russh_for_test(shared_port, true, None);
-            register_forward_error_owner(shared_port, new_tunnel.generation);
-            let new_reason = unreachable_target("db.internal:5432", "Connection refused");
-            note_forward_error_for_generation(
-                shared_port,
-                new_tunnel.generation,
-                Some(new_reason.clone()),
-            );
-
-            // Stopping the old cached tunnel (or a late write from it) must not affect the new one.
-            old_tunnel.stop();
-            note_forward_error_for_generation(
-                shared_port,
-                old_tunnel.generation,
-                Some("stale error from old tunnel".to_string()),
-            );
-            assert_eq!(read_forward_error_since(shared_port, 0), Some(new_reason));
-
-            // Stopping the owning generation cleans up its slot.
-            new_tunnel.stop();
-            assert_eq!(read_forward_error_since(shared_port, 0), None);
-        }
-
-        #[test]
-        fn summarize_ssh_stderr_returns_none_for_empty_or_whitespace() {
-            let lines = vec!["".to_string(), "   \r\n  ".to_string()];
-            assert_eq!(summarize_ssh_stderr(&lines, &[]), None);
-        }
-
-        #[test]
-        fn summarize_ssh_stderr_truncates_utf8_tail_preserving_fatal_error() {
-            let lines = vec!["é".repeat(MAX_STDERR_SUMMARY_BYTES)];
-            let summary = summarize_ssh_stderr(&lines, &[]).unwrap();
-            assert!(summary.starts_with("..."));
-            assert!(summary.len() <= MAX_STDERR_SUMMARY_BYTES + 3);
-
-            let mut banner_plus_fatal: Vec<String> = (1..=9)
-                .map(|i| format!("Notice {i}: {}", "x".repeat(170)))
-                .collect();
-            banner_plus_fatal.push("Permission denied (publickey).".to_string());
-            let tail_summary = summarize_ssh_stderr(&banner_plus_fatal, &[]).unwrap();
-            assert!(tail_summary.starts_with("..."));
-            assert!(tail_summary.ends_with("Permission denied (publickey)."));
-        }
-
-        #[test]
-        fn lossy_line_reader_continues_past_non_utf8_bytes() {
-            let raw = b"Latin-1 banner: \xe9\xe8\nPermission denied (publickey).\nchannel 2: open failed: connect failed: Connection refused\n";
-            let mut captured = Vec::new();
-            for_each_lossy_line(&raw[..], |line| captured.push(line));
-            assert_eq!(captured.len(), 3);
-            assert!(captured[0].starts_with("Latin-1 banner:"));
-            assert_eq!(captured[1], "Permission denied (publickey).");
-            assert_eq!(
-                parse_forward_error_line(&captured[2], "bastion2:22"),
-                Some(
-                    "The SSH host could not connect to bastion2:22: connect failed: Connection refused"
-                        .to_string()
-                )
-            );
-        }
-
-        #[test]
-        fn format_timeout_error_includes_upstream_and_stderr_when_present() {
-            assert_eq!(
-                format_system_ssh_timeout_error(None, None),
-                SSH_TUNNEL_TIMEOUT_MESSAGE
-            );
-            assert_eq!(
-                format_system_ssh_timeout_error(
-                    Some("The SSH host could not connect to bastion2:22: connect failed: Connection refused"),
-                    Some("kex_exchange_identification: Connection closed by remote host"),
-                ),
-                "The SSH host could not connect to bastion2:22: connect failed: Connection refused\n\
-                 Timed out waiting for SSH tunnel to establish connection.\n\
-                 SSH stderr: kex_exchange_identification: Connection closed by remote host"
-            );
-        }
-
-        #[cfg(unix)]
-        struct CapturedChild {
-            child: Arc<Mutex<Child>>,
-            stdout_log: Arc<Mutex<Vec<String>>>,
-            stderr_log: Arc<Mutex<Vec<String>>>,
-            stdout_done: Option<mpsc::Receiver<()>>,
-            stderr_done: Option<mpsc::Receiver<()>>,
-        }
-
-        #[cfg(unix)]
-        fn spawn_sh_with_readers(script: &str) -> CapturedChild {
-            let mut child = Command::new("sh")
-                .arg("-c")
-                .arg(script)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            let stdout = child.stdout.take();
-            let stderr = child.stderr.take();
-            let stdout_log = Arc::new(Mutex::new(Vec::new()));
-            let stderr_log = Arc::new(Mutex::new(Vec::new()));
-
-            let stdout_done = stdout.map(|out| {
-                let log = stdout_log.clone();
-                let (tx, rx) = mpsc::sync_channel::<()>(1);
-                thread::spawn(move || {
-                    for_each_lossy_line(out, |line| push_captured_line(&log, line));
-                    let _ = tx.send(());
-                });
-                rx
-            });
-            let stderr_done = stderr.map(|err| {
-                let log = stderr_log.clone();
-                let (tx, rx) = mpsc::sync_channel::<()>(1);
-                thread::spawn(move || {
-                    for_each_lossy_line(err, |line| push_captured_line(&log, line));
-                    let _ = tx.send(());
-                });
-                rx
-            });
-
-            CapturedChild {
-                child: Arc::new(Mutex::new(child)),
-                stdout_log,
-                stderr_log,
-                stdout_done,
-                stderr_done,
-            }
-        }
-
-        #[cfg(unix)]
-        #[test]
-        fn timeout_surfaces_captured_stderr_and_redacts_passphrase() {
-            let unused_port = free_local_port().unwrap();
-            let captured = spawn_sh_with_readers(
-                "echo 'debug1: Connecting to bastion2 port 22.' >&2; \
-                 echo 'channel 2: open failed: connect failed: Connection refused (key-passphrase-secret)' >&2; \
-                 sleep 30",
-            );
-
-            let err = wait_for_system_ssh_ready(
-                &captured.child,
-                unused_port,
-                Duration::from_millis(150),
-                None,
-                &captured.stdout_log,
-                &captured.stderr_log,
-                captured.stdout_done,
-                captured.stderr_done,
-                None,
-                &["key-passphrase-secret"],
-            )
-            .unwrap_err();
-
-            assert!(err.contains(SSH_TUNNEL_TIMEOUT_MESSAGE), "err was: {err}");
-            assert!(
-                err.contains("connect failed: Connection refused"),
-                "err was: {err}"
-            );
-            assert!(
-                !err.contains("key-passphrase-secret"),
-                "secret leaked in: {err}"
-            );
-            assert!(err.contains("[REDACTED]"), "err was: {err}");
-            assert!(!err.contains("debug1:"), "debug noise in: {err}");
-        }
-
-        #[cfg(unix)]
-        #[test]
-        fn timeout_surfaces_upstream_bastion_forward_error() {
-            let unused_port = free_local_port().unwrap();
-            let parent_hop_port = free_local_port().unwrap();
-            let parent_gen = next_generation();
-            register_forward_error_owner(parent_hop_port, parent_gen);
-            let start_seq = current_forward_error_seq(parent_hop_port);
-            note_forward_error_for_generation(
-                parent_hop_port,
-                parent_gen,
-                Some(unreachable_target(
-                    "bastion2:22",
-                    "connect failed: Name or service not known",
-                )),
-            );
-            let captured = spawn_sh_with_readers("sleep 30");
-
-            let err = wait_for_system_ssh_ready(
-                &captured.child,
-                unused_port,
-                Duration::from_millis(150),
-                None,
-                &captured.stdout_log,
-                &captured.stderr_log,
-                captured.stdout_done,
-                captured.stderr_done,
-                Some((parent_hop_port, start_seq)),
-                &[],
-            )
-            .unwrap_err();
-            clear_forward_error_for_generation(parent_hop_port, parent_gen);
-
-            assert!(
-                err.contains(
-                    "The SSH host could not connect to bastion2:22: connect failed: Name or service not known"
-                ),
-                "err was: {err}"
-            );
-            assert!(err.contains(SSH_TUNNEL_TIMEOUT_MESSAGE), "err was: {err}");
-        }
-
-        #[cfg(unix)]
-        #[test]
-        fn premature_exit_surfaces_upstream_forward_error_and_drains_stderr() {
-            let unused_port = free_local_port().unwrap();
-            let parent_hop_port = free_local_port().unwrap();
-            let parent_gen = next_generation();
-            register_forward_error_owner(parent_hop_port, parent_gen);
-            let start_seq = current_forward_error_seq(parent_hop_port);
-            note_forward_error_for_generation(
-                parent_hop_port,
-                parent_gen,
-                Some(unreachable_target(
-                    "bastion2:22",
-                    "connect failed: Connection refused",
-                )),
-            );
-            let captured = spawn_sh_with_readers(
-                "echo 'kex_exchange_identification: Connection closed by remote host (my-secret-pw)' >&2; exit 255",
-            );
-
-            let err = wait_for_system_ssh_ready(
-                &captured.child,
-                unused_port,
-                Duration::from_secs(2),
-                None,
-                &captured.stdout_log,
-                &captured.stderr_log,
-                captured.stdout_done,
-                captured.stderr_done,
-                Some((parent_hop_port, start_seq)),
-                &["my-secret-pw"],
-            )
-            .unwrap_err();
-            clear_forward_error_for_generation(parent_hop_port, parent_gen);
-
-            assert!(
-                err.contains(
-                    "The SSH host could not connect to bastion2:22: connect failed: Connection refused"
-                ),
-                "err was: {err}"
-            );
-            assert!(
-                err.contains("kex_exchange_identification: Connection closed by remote host"),
-                "err was: {err}"
-            );
-            assert!(!err.contains("my-secret-pw"), "secret leaked in: {err}");
-            assert!(err.contains("[REDACTED]"), "err was: {err}");
         }
     }
 }
