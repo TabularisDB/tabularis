@@ -123,10 +123,10 @@ fn install_config_blocking(client_id: &str) -> Result<String, String> {
         .as_ref()
         .ok_or("Could not determine config path for this OS")?;
     if cfg!(windows) && client.id == "windsurf" && would_skip_windsurf_import(config_path) {
-        return Err(format!(
-            "{} has not been opened yet. Open it once so it can import your Windsurf settings, then try again.",
-            client.name
-        ));
+        return Err(
+            "Open Devin Desktop once and choose whether to migrate from Windsurf, then try again."
+                .to_string(),
+        );
     }
     write_file_client_config(config_path, &executable)?;
     Ok(client.name.to_string())
