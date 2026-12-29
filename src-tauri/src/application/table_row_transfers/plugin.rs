@@ -152,7 +152,7 @@ fn paging_is_safe(plugin_version: &str) -> bool {
 /// plugin's size budget. On a plugin that miscounts that rewind, continuing
 /// would read a row twice, and the copy would write it twice (or fail on its
 /// key), so the copy stops before writing the page.
-pub(super) fn check_page_complete(
+pub(crate) fn check_page_complete(
     page: &CopyRows,
     requested: u32,
     plugin_version: &str,

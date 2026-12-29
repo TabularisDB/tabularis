@@ -460,6 +460,89 @@ async fn database_dump_retains_fallback_when_plugin_has_no_renderer() {
     assert!(sql.contains("NULL"), "{sql}");
 }
 
+#[tokio::test]
+async fn postgres_plugin_dump_reads_server_text_from_one_released_session() {
+    use crate::drivers::sqlite::SqliteDriver;
+    let directory = tempfile::tempdir().unwrap();
+    let mut manifest = SqliteDriver::new().manifest().clone();
+    manifest.is_builtin = false;
+    manifest.capabilities.sql_dialect = Some(SqlDialect::Postgres);
+    manifest.capabilities.table_copy = true;
+    let calls = Arc::new(StdMutex::new(Vec::<(String, serde_json::Value)>::new()));
+    let fail_second_page = Arc::new(AtomicBool::new(false));
+    let (seen, failing) = (calls.clone(), fail_second_page.clone());
+    let column = |name: &str, data_type: &str| {
+        json!({"name": name, "data_type": data_type, "is_pk": false,
+               "is_nullable": true, "is_auto_increment": false})
+    };
+    let columns = json!([column("tags", "ARRAY"), column("code", "character")]);
+    let drv: Arc<dyn DatabaseDriver> = Arc::new(crate::plugins::driver::test_driver_with_manifest(
+        manifest,
+        move |request| {
+            seen.lock()
+                .unwrap()
+                .push((request.method.clone(), request.params.clone()));
+            match request.method.as_str() {
+                "get_columns" => Ok(columns.clone()),
+                "read_rows" if request.params["page"] == 1 => Ok(json!({
+                    "columns": [], "rows": [["{1,NULL}", "a "]], "has_more": true
+                })),
+                "read_rows" if failing.load(Ordering::SeqCst) => Err("page lost".into()),
+                "read_rows" => Ok(json!({
+                    "columns": [], "rows": [[null, "O'Reilly"]], "has_more": false
+                })),
+                "release_session" => Ok(serde_json::Value::Null),
+                method => panic!("unexpected method {method}"),
+            }
+        },
+    ));
+    let params = ConnectionParams::default();
+    let dialect = DumpDialect::from_capabilities("test", &drv.manifest().capabilities);
+    let path = directory.path().join("snapshot.sql");
+    let released = || async {
+        // The session is released from a spawned task.
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+        }
+        let calls = calls.lock().unwrap();
+        calls
+            .iter()
+            .filter(|(method, _)| method == "release_session")
+            .map(|(_, params)| params["session_id"].clone())
+            .collect::<Vec<_>>()
+    };
+
+    let mut writer = BufWriter::new(File::create(&path).unwrap());
+    export_table_data(&mut writer, &drv, &params, "test", &dialect, "items", None)
+        .await
+        .unwrap();
+    writer.flush().unwrap();
+    assert_eq!(
+        fs::read_to_string(&path).unwrap().trim_end(),
+        r#"INSERT INTO "items" ("tags", "code") VALUES ('{1,NULL}', 'a '), (NULL, 'O''Reilly');"#
+    );
+    let pages: Vec<serde_json::Value> = calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(method, _)| method == "read_rows")
+        .map(|(_, params)| params.clone())
+        .collect();
+    assert_eq!(
+        pages[0]["query"],
+        r#"SELECT "tags"::text, "code" FROM "items""#
+    );
+    assert_eq!(pages[0]["session_id"], pages[1]["session_id"]);
+    assert_eq!(released().await, [pages[0]["session_id"].clone()]);
+
+    fail_second_page.store(true, Ordering::SeqCst);
+    let error = export_table_data(&mut writer, &drv, &params, "test", &dialect, "items", None)
+        .await
+        .unwrap_err();
+    assert!(error.contains("page lost"), "{error}");
+    assert_eq!(released().await.len(), 2);
+}
+
 #[derive(Default)]
 struct RecordingEvents {
     scoped: StdMutex<Vec<(Uuid, String, serde_json::Value)>>,

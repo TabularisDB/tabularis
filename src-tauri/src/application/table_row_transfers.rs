@@ -8,6 +8,8 @@
 mod plugin;
 mod sqlite;
 
+pub(crate) use plugin::check_page_complete;
+
 use super::database_transfers::{emit_progress, DumpCancellationState};
 use crate::drivers::driver_trait::DatabaseDriver;
 use crate::models::{ConnectionParams, DatabaseSelection};
