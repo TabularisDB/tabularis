@@ -136,6 +136,23 @@ describe('generateDbml', () => {
         expect(result).toContain('  email varchar');
     });
 
+    it('quotes a type that contains a space', () => {
+        const result = generateDbml(
+            [
+                node('t', [
+                    {name: 'id', type: 'int unsigned', isPk: true},
+                    {name: 'seen_at', type: 'timestamp with time zone'},
+                    {name: 'price', type: 'decimal(10,2)'},
+                ]),
+            ],
+            [],
+        );
+
+        expect(result).toContain('  id "int unsigned" [pk]');
+        expect(result).toContain('  seen_at "timestamp with time zone"');
+        expect(result).toContain('  price decimal(10,2)\n');
+    });
+
     it('uses an Indexes block for a composite primary key', () => {
         const result = generateDbml(
             [
