@@ -129,22 +129,18 @@ export function usePluginDecorations(
                       tables ?? [],
                       {signal: controller.signal},
                   )
-                : tableName
-                  ? resolveColumnDecorations(
-                        slot,
-                        {
-                            connectionId,
-                            driver,
-                            database: database ?? null,
-                            schema: schema ?? null,
-                            tableName,
-                        },
-                        columns ?? [],
-                        {signal: controller.signal},
-                    )
-                  : null;
-
-        if (!promise) return;
+                : resolveColumnDecorations(
+                      slot,
+                      {
+                          connectionId,
+                          driver,
+                          database: database ?? null,
+                          schema: schema ?? null,
+                          tableName: tableName ?? '',
+                      },
+                      columns ?? [],
+                      {signal: controller.signal},
+                  );
 
         void promise.then((resolved) => {
             if (!controller.signal.aborted) {

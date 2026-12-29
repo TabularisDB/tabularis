@@ -146,6 +146,17 @@ describe('DataGrid column header decorations', () => {
             />,
         );
 
+        expect(usePluginDecorationsMock).toHaveBeenCalledWith(
+            expect.objectContaining({
+                slot: 'data-grid.column-header.decoration',
+                connectionId: 'conn-1',
+                driver: 'mysql',
+                schema: 'shop',
+                tableName: 'orders',
+                columns: sampleColumns,
+            }),
+        );
+
         const secondaries = screen.getAllByTestId('column-header-decoration-secondary');
         expect(secondaries.map((el) => el.textContent)).toEqual(['Order status', 'Total USD']);
         for (const secondary of secondaries) {
@@ -207,13 +218,13 @@ describe('DataGrid column header decorations', () => {
             const wrapper = secondary.parentElement;
             expect(wrapper?.className).not.toContain('flex-col');
             expect(wrapper?.className).toContain('min-w-0');
+            expect(wrapper?.className).toContain('overflow-hidden');
             const nameSpan = secondary.previousElementSibling;
-            expect(nameSpan?.className).toContain('min-w-0');
+            expect(nameSpan?.className).toContain('shrink-0');
+            expect(nameSpan?.className).toContain('max-w-full');
             expect(nameSpan?.className).toContain('truncate');
-            expect(nameSpan?.className).not.toContain('shrink-0');
             expect(nameSpan?.className).not.toContain('max-w-[65%]');
             expect(secondary.className).toContain('min-w-0');
-            expect(secondary.className).toContain('shrink-[10]');
             expect(secondary.className).toContain('truncate');
         }
         // Wrapper with a badge caps its width against the available header width;
@@ -264,9 +275,12 @@ describe('DataGrid column header decorations', () => {
         const secondaries = screen.getAllByTestId('column-header-decoration-secondary');
         for (const secondary of secondaries) {
             expect(secondary.parentElement?.className).toContain('max-w-[65%]');
+            expect(secondary.parentElement?.className).toContain('overflow-hidden');
             expect(secondary.previousElementSibling?.className).not.toContain('max-w-[65%]');
-            expect(secondary.previousElementSibling?.className).not.toContain('shrink-0');
-            expect(secondary.className).toContain('shrink-[10]');
+            expect(secondary.previousElementSibling?.className).toContain('shrink-0');
+            expect(secondary.previousElementSibling?.className).toContain('max-w-full');
+            expect(secondary.className).toContain('min-w-0');
+            expect(secondary.className).toContain('truncate');
         }
     });
 

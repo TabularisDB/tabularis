@@ -2515,23 +2515,23 @@ export const DataGrid = React.memo(function DataGrid({
                                         className={
                                             transposed
                                                 ? colDecoration.badge
-                                                    ? 'flex min-w-0 max-w-[65%] items-baseline gap-1.5'
-                                                    : 'flex min-w-0 items-baseline gap-1.5'
+                                                    ? 'flex min-w-0 max-w-[65%] overflow-hidden items-baseline gap-1.5'
+                                                    : 'flex min-w-0 overflow-hidden items-baseline gap-1.5'
                                                 : 'flex flex-col min-w-0 leading-tight'
                                         }
                                     >
                                         <span
-                                            className={transposed ? 'min-w-0 truncate' : 'truncate'}
+                                            className={
+                                                transposed
+                                                    ? 'shrink-0 max-w-full truncate'
+                                                    : 'truncate'
+                                            }
                                         >
                                             {colName}
                                         </span>
                                         <span
                                             data-testid="column-header-decoration-secondary"
-                                            className={
-                                                transposed
-                                                    ? 'min-w-0 shrink-[10] truncate text-[10px] font-normal normal-case tracking-normal text-muted'
-                                                    : 'min-w-0 truncate text-[10px] font-normal normal-case tracking-normal text-muted'
-                                            }
+                                            className="min-w-0 truncate text-[10px] font-normal normal-case tracking-normal text-muted"
                                         >
                                             {colDecoration.secondaryText}
                                         </span>
