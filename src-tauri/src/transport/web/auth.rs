@@ -65,6 +65,9 @@ pub struct RemoteSessionSecurityConfig {
     pub max_body_bytes: usize,
     pub authorization: AuthorizationLevel,
     pub rate_limit: LoginRateLimitConfig,
+    /// Explicit opt-in to trust `x-tabularis-groups` from the reverse proxy in
+    /// `--access-scope tenant` mode. Defaults to `false` (ignored).
+    pub trust_proxy_groups: bool,
 }
 
 pub enum RemoteAuthentication {
@@ -109,6 +112,7 @@ struct SecurityInner {
     allowed_hosts: HashSet<String>,
     secure_cookie: bool,
     remote: bool,
+    trust_proxy_groups: bool,
     authorization: AuthorizationLevel,
     authentication: Authentication,
     config: SessionSecurityConfig,
@@ -201,6 +205,7 @@ impl LocalSessionSecurity {
                 allowed_hosts: HashSet::from([host]),
                 secure_cookie: false,
                 remote: false,
+                trust_proxy_groups: false,
                 authorization: AuthorizationLevel::LocalAdmin,
                 authentication: Authentication::LocalBootstrap,
                 config: SessionSecurityConfig {
@@ -268,6 +273,7 @@ impl LocalSessionSecurity {
                 allowed_hosts,
                 secure_cookie,
                 remote: true,
+                trust_proxy_groups: config.trust_proxy_groups,
                 authorization: config.authorization,
                 authentication,
                 config: SessionSecurityConfig {
@@ -322,6 +328,10 @@ impl LocalSessionSecurity {
 
     pub fn proxy_authentication(&self) -> bool {
         matches!(self.inner.authentication, Authentication::Proxy(_))
+    }
+
+    pub fn trust_proxy_groups(&self) -> bool {
+        self.inner.trust_proxy_groups
     }
 
     pub fn consume_bootstrap(&self, candidate: &str) -> Option<IssuedSession> {
@@ -418,9 +428,13 @@ impl LocalSessionSecurity {
         if hash_token(candidate) != expected {
             return None;
         }
-        let parsed_groups = match groups {
-            Some(raw) => parse_groups_header(raw).ok()?,
-            None => Vec::new(),
+        let parsed_groups = if self.inner.trust_proxy_groups {
+            match groups {
+                Some(raw) => parse_groups_header(raw).ok()?,
+                None => Vec::new(),
+            }
+        } else {
+            Vec::new()
         };
         AuthenticatedPrincipal::with_groups(tenant, user, parsed_groups).ok()
     }

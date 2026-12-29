@@ -37,6 +37,7 @@ test('the Web operator guide covers every Web CLI option', () => {
         '--managed-allow-branding',
         '--managed-allow-organization',
         '--access-scope',
+        '--trust-proxy-groups',
         '--server-file-browser-root',
     ]);
     assert.ok(guide.includes('`web`'), 'web subcommand is undocumented');

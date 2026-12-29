@@ -614,13 +614,7 @@ pub(super) async fn resolve_targets(
             return Err(InvocationError::TenantAccessDenied);
         };
         if raw.require_effective_database {
-            let explicit_database = raw
-                .explicit_database
-                .as_deref()
-                .map(str::trim)
-                .filter(|db| !db.is_empty())
-                .map(str::to_string);
-            let effective_dbs = resolve_effective_databases(
+            let (effective_dbs, explicit_databases) = resolve_effective_databases_detailed(
                 &params,
                 raw.explicit_database.as_deref(),
                 raw.explicit_schema.as_deref(),
@@ -629,7 +623,7 @@ pub(super) async fn resolve_targets(
             admitted.push(AdmittedConnectionTarget {
                 connection_id: raw.connection_id.clone(),
                 database_scoped: true,
-                explicit_database,
+                explicit_databases,
             });
             for effective_db in effective_dbs {
                 resolved.push(ConnectionAccessTarget {
@@ -641,7 +635,7 @@ pub(super) async fn resolve_targets(
             admitted.push(AdmittedConnectionTarget {
                 connection_id: raw.connection_id.clone(),
                 database_scoped: false,
-                explicit_database: None,
+                explicit_databases: Vec::new(),
             });
             resolved.push(ConnectionAccessTarget {
                 connection_id: raw.connection_id,
@@ -1248,6 +1242,23 @@ pub(super) async fn resolve_effective_databases(
     explicit_database: Option<&str>,
     explicit_schema: Option<&str>,
 ) -> Vec<Option<String>> {
+    resolve_effective_databases_detailed(params, explicit_database, explicit_schema)
+        .await
+        .0
+}
+
+/// Returns `(effective_databases, explicit_database_overrides)`:
+/// - `effective_databases`: every effective database that must be authorized at
+///   admission (either the explicit overrides, or the saved/live primary).
+/// - `explicit_database_overrides`: non-empty when the caller explicitly picked
+///   the target database(s) via `database` and/or (on schema-less drivers)
+///   `schema`, so execution-time `apply_live_selection_authorized` can accept
+///   the request even when the saved primary database is outside the grant.
+async fn resolve_effective_databases_detailed(
+    params: &ConnectionParams,
+    explicit_database: Option<&str>,
+    explicit_schema: Option<&str>,
+) -> (Vec<Option<String>>, Vec<String>) {
     // Preserve non-empty raw overrides (including whitespace-only strings) so
     // authorization checks the exact value forwarded to handlers such as
     // `application::metadata` (`database.filter(|db| !db.is_empty())`).
@@ -1262,31 +1273,30 @@ pub(super) async fn resolve_effective_databases(
         .is_some_and(|driver| !driver.manifest().capabilities.schemas);
 
     if is_schemaless {
-        let mut targets = Vec::new();
+        let mut overrides = Vec::new();
         if let Some(d) = db {
-            targets.push(Some(d));
+            overrides.push(d);
         }
         if let Some(s) = schema {
-            if !targets
-                .iter()
-                .any(|existing| existing.as_deref() == Some(s.as_str()))
-            {
-                targets.push(Some(s));
+            if !overrides.iter().any(|existing| existing == &s) {
+                overrides.push(s);
             }
         }
-        if !targets.is_empty() {
-            return targets;
+        if !overrides.is_empty() {
+            let effective = overrides.iter().cloned().map(Some).collect();
+            return (effective, overrides);
         }
     } else if let Some(d) = db {
-        return vec![Some(d)];
+        return (vec![Some(d.clone())], vec![d]);
     }
 
     let primary = params.database.primary().trim();
-    if primary.is_empty() {
+    let effective = if primary.is_empty() {
         vec![None]
     } else {
         vec![Some(primary.to_string())]
-    }
+    };
+    (effective, Vec::new())
 }
 
 #[cfg(test)]

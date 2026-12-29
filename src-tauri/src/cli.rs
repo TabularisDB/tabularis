@@ -148,6 +148,12 @@ pub struct WebArgs {
     #[arg(long, value_name = "SCOPE", value_enum, default_value_t = WebAccessScope::Instance)]
     pub access_scope: WebAccessScope,
 
+    /// In `--access-scope tenant` mode, trust the reverse proxy's `X-Tabularis-Groups`
+    /// header for group/team grant evaluation. Disabled by default so existing proxies
+    /// that do not strip or overwrite `X-Tabularis-Groups` cannot be spoofed by clients
+    #[arg(long)]
+    pub trust_proxy_groups: bool,
+
     /// Allow the Web UI to browse this server directory; repeat as needed
     #[arg(
         long = "server-file-browser-root",

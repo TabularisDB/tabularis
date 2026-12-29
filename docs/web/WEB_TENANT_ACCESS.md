@@ -16,6 +16,8 @@ tabularis web --no-open \
   --access-scope tenant
 ```
 
+To also evaluate group/team grants from the reverse proxy's `x-tabularis-groups` header, add `--trust-proxy-groups` once the proxy is configured to strip client-supplied copies and overwrite `x-tabularis-groups` on every request.
+
 Required environment variables (same rules as [WEB_REMOTE_SECURITY.md](WEB_REMOTE_SECURITY.md) and [WEB_PROVISIONING.md](WEB_PROVISIONING.md)):
 
 - `TABULARIS_WEB_PROXY_SECRET` (at least 32 bytes)
@@ -28,6 +30,8 @@ Startup fails closed if `--access-scope tenant` is combined with:
 - missing provisioning token;
 - `--allow-high-risk`.
 
+Startup also fails closed if `--trust-proxy-groups` is passed without `--access-scope tenant`.
+
 Default `--access-scope instance` preserves existing standalone and managed-only behavior.
 
 ## Trusted gateway headers
@@ -39,7 +43,7 @@ On every browser HTTP request and WebSocket upgrade (`/api/v1/events`), the reve
 | `x-tabularis-proxy-secret` | Constant-time SHA-256 match against `TABULARIS_WEB_PROXY_SECRET` | Existing proxy auth gate |
 | `x-tabularis-user` | `1–256` bytes, no ASCII control chars (in `--access-scope tenant`, also trimmed non-empty) | External user identifier; `--access-scope instance` keeps existing `verify_proxy_request` validation unchanged |
 | `x-tabularis-tenant` | `1–256` bytes, trimmed non-empty, no ASCII control chars | Required only when `--access-scope tenant` |
-| `x-tabularis-groups` | Optional; at most `16 KiB` total, no ASCII control chars, comma-separated trimmed non-empty group IDs (`1–256` bytes each, no commas), up to `64` groups; single header only | Optional group/team membership list in `--access-scope tenant`. Canonicalized (sorted and deduplicated) and bound into `AuthenticatedPrincipal`. Missing or blank header resolves to `[]`; malformed or duplicate headers return `401 Unauthorized`. |
+| `x-tabularis-groups` | Opt-in via `--trust-proxy-groups`; at most `16 KiB` total, no ASCII control chars, comma-separated trimmed non-empty group IDs (`1–256` bytes each, no commas), up to `64` groups; single header only | Ignored by default in `--access-scope tenant` (resolves to `[]` even if present) so existing proxies that do not overwrite `x-tabularis-groups` cannot be spoofed by clients. When `--trust-proxy-groups` is enabled, canonicalized (sorted and deduplicated) and bound into `AuthenticatedPrincipal`; missing or blank header resolves to `[]`, and malformed or duplicate headers return `401 Unauthorized`. |
 
 The reverse proxy must strip any client-supplied copies of these headers at the edge before setting its own. Tabularis strips all four headers from the incoming `Request` before handler dispatch (`transport/web/server.rs`). Missing or invalid headers return `401 Unauthorized` before cookie authentication runs.
 

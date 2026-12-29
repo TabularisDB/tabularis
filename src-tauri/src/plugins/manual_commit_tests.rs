@@ -324,34 +324,55 @@ async fn a_manual_commit_reply_needs_the_session_aware_envelope() {
 
 #[test]
 fn remember_session_state_preserves_open_transactions_at_capacity() {
-    let prefix = format!("cap-test-{}-", ulid::Ulid::new());
-    let live_key = format!("{prefix}live-tx");
-    let non_tx_keys: Vec<String> = (0..MAX_PLUGIN_SESSION_STATES)
-        .map(|i| format!("{prefix}idle-{i}"))
-        .collect();
-
-    remember_session_state(Some(&live_key), true);
-    for key in &non_tx_keys {
-        remember_session_state(Some(key), false);
+    let mut states = HashMap::new();
+    remember_session_state_in(&mut states, "live-tx", true, MAX_PLUGIN_SESSION_STATES);
+    for i in 0..MAX_PLUGIN_SESSION_STATES {
+        remember_session_state_in(
+            &mut states,
+            &format!("idle-{i}"),
+            false,
+            MAX_PLUGIN_SESSION_STATES,
+        );
     }
 
     // Inserting past MAX_PLUGIN_SESSION_STATES evicts idle (false) entries
     // while keeping live open-transaction (true) entries intact.
-    let extra_key = format!("{prefix}extra");
-    remember_session_state(Some(&extra_key), false);
+    remember_session_state_in(&mut states, "extra", false, MAX_PLUGIN_SESSION_STATES);
 
-    {
-        let mut states = plugin_session_states().lock().unwrap();
-        assert_eq!(
-            states.get(&live_key).copied(),
-            Some(true),
-            "live open-transaction state must not be wiped when map reaches capacity"
+    assert_eq!(
+        states.get("live-tx").copied(),
+        Some(true),
+        "live open-transaction state must not be wiped when map reaches capacity"
+    );
+    assert_eq!(states.get("extra").copied(), Some(false));
+    assert_eq!(states.len(), 2);
+}
+
+#[test]
+fn remember_session_state_preserves_newly_reported_closed_state_when_full_of_open_transactions() {
+    let mut states = HashMap::new();
+    for i in 0..MAX_PLUGIN_SESSION_STATES {
+        remember_session_state_in(
+            &mut states,
+            &format!("open-tx-{i}"),
+            true,
+            MAX_PLUGIN_SESSION_STATES,
         );
-        assert_eq!(states.get(&extra_key).copied(), Some(false));
-        states.remove(&live_key);
-        states.remove(&extra_key);
-        for key in &non_tx_keys {
-            states.remove(key);
-        }
     }
+    assert_eq!(states.len(), MAX_PLUGIN_SESSION_STATES);
+
+    // Even when all capacity slots are occupied by open transactions, a newly
+    // reported closed (`false`) state is preserved rather than discarded.
+    remember_session_state_in(&mut states, "closed-1", false, MAX_PLUGIN_SESSION_STATES);
+    assert_eq!(states.get("closed-1").copied(), Some(false));
+    assert_eq!(states.get("open-tx-0").copied(), Some(true));
+    assert_eq!(states.len(), MAX_PLUGIN_SESSION_STATES + 1);
+
+    // A subsequent closed report prunes the earlier closed entry while keeping
+    // all open transactions and recording the new closed state.
+    remember_session_state_in(&mut states, "closed-2", false, MAX_PLUGIN_SESSION_STATES);
+    assert_eq!(states.get("closed-1"), None);
+    assert_eq!(states.get("closed-2").copied(), Some(false));
+    assert_eq!(states.get("open-tx-0").copied(), Some(true));
+    assert_eq!(states.len(), MAX_PLUGIN_SESSION_STATES + 1);
 }

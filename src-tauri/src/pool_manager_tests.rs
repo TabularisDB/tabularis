@@ -1330,4 +1330,103 @@ mod bounded_close_tests {
             .await
             .expect("LRU-detached pool must remain acquirable by an existing owner");
     }
+
+    #[tokio::test]
+    async fn mysql_session_ids_stay_tracked_while_detached_pool_is_live_and_clear_on_drop() {
+        use crate::application::access_control::scope_tenant_cache;
+        use crate::pool_manager::{
+            close_pools_for_connection_id, detach_all_pools_for_tenant_connection,
+            evict_mysql_pool_for_session_test, mysql_pool_session_ids,
+            register_lazy_mysql_pool_for_session_test,
+        };
+
+        let conn_id = format!("mysql-session-life-{}", ulid::Ulid::new());
+        let params = ConnectionParams {
+            driver: "mysql".to_string(),
+            host: Some("127.0.0.1".to_string()),
+            port: Some(3306),
+            username: Some("root".to_string()),
+            password: Some("secret".to_string()),
+            database: DatabaseSelection::Single("app_db".to_string()),
+            ssl_mode: Some("disabled".to_string()),
+            connection_id: Some(conn_id.clone()),
+            ..Default::default()
+        };
+
+        let held_detached = scope_tenant_cache(Some("tenant-mysql-sess".to_string()), async {
+            let pool =
+                register_lazy_mysql_pool_for_session_test(&params, Some(&conn_id), &[4101, 4102])
+                    .await;
+            let ids = mysql_pool_session_ids(&params).await;
+            assert!(ids.contains(&4101) && ids.contains(&4102), "{ids:?}");
+            pool
+        })
+        .await;
+
+        // 1. Tenant detach removes the registry entry, but the held Pool handle
+        // keeps physical connections live so its session IDs must remain tracked.
+        detach_all_pools_for_tenant_connection("tenant-mysql-sess", &conn_id).await;
+        scope_tenant_cache(Some("tenant-mysql-sess".to_string()), async {
+            assert!(!has_pool(&params, Some(&conn_id)).await);
+            let ids = mysql_pool_session_ids(&params).await;
+            assert!(
+                ids.contains(&4101) && ids.contains(&4102),
+                "detached MySQL pool session IDs must stay tracked while handle is alive: {ids:?}"
+            );
+        })
+        .await;
+
+        // 2. Opening a replacement pool for the same key tracks its own session IDs
+        // independently; dropping the old detached handle must not wipe the new pool's IDs.
+        let held_replacement = scope_tenant_cache(Some("tenant-mysql-sess".to_string()), async {
+            let replacement =
+                register_lazy_mysql_pool_for_session_test(&params, Some(&conn_id), &[5201]).await;
+            let ids = mysql_pool_session_ids(&params).await;
+            assert!(
+                ids.contains(&4101) && ids.contains(&4102) && ids.contains(&5201),
+                "{ids:?}"
+            );
+            replacement
+        })
+        .await;
+
+        drop(held_detached);
+        scope_tenant_cache(Some("tenant-mysql-sess".to_string()), async {
+            let ids = mysql_pool_session_ids(&params).await;
+            assert!(
+                !ids.contains(&4101) && !ids.contains(&4102),
+                "dropped detached MySQL pool must remove its session IDs: {ids:?}"
+            );
+            assert!(
+                ids.contains(&5201),
+                "replacement MySQL pool session IDs must remain intact: {ids:?}"
+            );
+        })
+        .await;
+
+        // 3. LRU eviction likewise preserves session IDs while a caller holds the
+        // evicted handle, then drops them once the last handle is released.
+        let evicted = evict_mysql_pool_for_session_test(1).await;
+        drop(evicted);
+        scope_tenant_cache(Some("tenant-mysql-sess".to_string()), async {
+            let ids = mysql_pool_session_ids(&params).await;
+            assert!(
+                ids.contains(&5201),
+                "LRU-evicted MySQL pool session IDs must stay tracked while held: {ids:?}"
+            );
+        })
+        .await;
+
+        drop(held_replacement);
+        // Ensure registry entry (if another tenant pool was evicted instead) is cleaned up.
+        close_pools_for_connection_id("mysql", &conn_id).await;
+        scope_tenant_cache(Some("tenant-mysql-sess".to_string()), async {
+            let ids = mysql_pool_session_ids(&params).await;
+            assert!(
+                !ids.contains(&5201),
+                "dropped LRU-evicted MySQL pool must remove its session IDs: {ids:?}"
+            );
+        })
+        .await;
+    }
 }

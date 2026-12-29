@@ -162,6 +162,43 @@ impl Drop for ClearSnapshotBarrier {
     }
 }
 
+pub(super) struct RecoveryCompletionGuard(Option<tokio::sync::oneshot::Sender<()>>);
+
+impl Drop for RecoveryCompletionGuard {
+    fn drop(&mut self) {
+        if let Some(tx) = self.0.take() {
+            let _ = tx.send(());
+        }
+    }
+}
+
+static RECOVERY_COMPLETION_SENDERS: StdMutex<
+    Option<std::collections::HashMap<String, tokio::sync::oneshot::Sender<()>>>,
+> = StdMutex::new(None);
+
+fn arm_recovery_completion(connection_id: &str) -> tokio::sync::oneshot::Receiver<()> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut guard = RECOVERY_COMPLETION_SENDERS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    guard
+        .get_or_insert_with(std::collections::HashMap::new)
+        .insert(connection_id.to_string(), tx);
+    rx
+}
+
+pub(super) fn take_recovery_completion_guard(
+    connection_id: &str,
+) -> Option<RecoveryCompletionGuard> {
+    let mut guard = RECOVERY_COMPLETION_SENDERS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    guard
+        .as_mut()
+        .and_then(|map| map.remove(connection_id))
+        .map(|tx| RecoveryCompletionGuard(Some(tx)))
+}
+
 #[tokio::test]
 async fn tearing_down_a_single_database_session_keeps_the_saved_connection() {
     let temp = tempfile::tempdir().unwrap();
@@ -558,11 +595,17 @@ async fn tenant_prune_reopen_never_opens_pool_for_unauthorized_database() {
             .unwrap();
         assert!(has_pool(&app_params, Some(&conn_id)).await);
 
-        // Prune `app_path`, leaving `secret_path` as the tenant's live selection.
-        note_missing_database(&runtime, &state, None, &conn_id, &app_path).await;
+        let session_id = Uuid::new_v4();
+        let recovery_done = arm_recovery_completion(&conn_id);
 
-        // Give any spawned recovery task plenty of time to run.
-        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        // Prune `app_path`, leaving `secret_path` as the tenant's live selection.
+        note_missing_database(&runtime, &state, Some(session_id), &conn_id, &app_path).await;
+
+        // Deterministically wait for the spawned recovery task to finish.
+        tokio::time::timeout(std::time::Duration::from_secs(5), recovery_done)
+            .await
+            .expect("spawned recovery task must finish within timeout")
+            .expect("recovery completion signal dropped unexpectedly");
 
         assert!(
             !has_pool(&secret_params, Some(&conn_id)).await,
@@ -577,4 +620,241 @@ async fn tenant_prune_reopen_never_opens_pool_for_unauthorized_database() {
     .await;
 
     close_pools_for_connection_id("sqlite", &conn_id).await;
+}
+
+#[tokio::test]
+async fn tenant_recovery_cancelled_across_revocation_and_session_rotation_cannot_repopulate_pool() {
+    use crate::application::access_control::{
+        scope_tenant_request, AccessGrant, AccessGrantKey, AccessGrantStore,
+        AuthenticatedPrincipal, GrantSubjectType,
+    };
+    use crate::pool_manager::{
+        close_pools_for_connection_id, detach_all_pools_for_tenant_connection,
+        get_sqlite_pool_with_id, has_pool, install_sqlite_publish_hook,
+        sqlite_pool_count_for_tenant_test,
+    };
+    use tempfile::NamedTempFile;
+
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime_in(temp.path());
+    let state = std::sync::Arc::new(crate::runtime::state::ApplicationState::default());
+
+    let db1_file = NamedTempFile::new().unwrap();
+    let db2_file = NamedTempFile::new().unwrap();
+    let db1_path = db1_file.path().to_str().unwrap().to_string();
+    let db2_path = db2_file.path().to_str().unwrap().to_string();
+
+    // Case 1: Grant revocation + pool teardown while recovery handshake is paused
+    // right before publishing the replacement pool.
+    let conn_revoke = format!("tenant-reopen-revoke-{}", ulid::Ulid::new());
+    let conn_rotate = format!("tenant-reopen-rotate-{}", ulid::Ulid::new());
+    let conn_invalidated = format!("tenant-reopen-invalidated-{}", ulid::Ulid::new());
+
+    let make_saved = |id: &str| SavedConnection {
+        id: id.to_string(),
+        name: "Conn".into(),
+        params: ConnectionParams {
+            driver: "sqlite".into(),
+            database: DatabaseSelection::Multiple(vec![db1_path.clone(), db2_path.clone()]),
+            ..Default::default()
+        },
+        plugin_secret_keys: Vec::new(),
+        group_id: None,
+        sort_order: None,
+        detect_json_in_text_columns: None,
+        appearance: None,
+        tag_ids: None,
+        environment: None,
+        managed: false,
+        managed_by: None,
+    };
+    crate::persistence::save_connections_file(
+        &runtime.paths.connections_file(),
+        &ConnectionsFile {
+            connections: vec![
+                make_saved(&conn_revoke),
+                make_saved(&conn_rotate),
+                make_saved(&conn_invalidated),
+            ],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let grants = std::sync::Arc::new(AccessGrantStore::empty());
+    for cid in [&conn_revoke, &conn_rotate, &conn_invalidated] {
+        grants
+            .commit_upsert(
+                temp.path(),
+                AccessGrant {
+                    tenant_id: "tenant-a".into(),
+                    subject_type: GrantSubjectType::User,
+                    subject_id: "alice".into(),
+                    connection_id: cid.clone(),
+                    allowed_databases: Some(vec![db1_path.clone(), db2_path.clone()]),
+                },
+            )
+            .unwrap();
+    }
+    let alice = AuthenticatedPrincipal::new("tenant-a", "alice").unwrap();
+
+    let make_params = |cid: &str, db: DatabaseSelection| ConnectionParams {
+        driver: "sqlite".into(),
+        database: db,
+        connection_id: Some(cid.to_string()),
+        ..Default::default()
+    };
+
+    // --- Subcase 1: Revocation + teardown during recovery handshake ---
+    {
+        let db1_params = make_params(
+            &conn_revoke,
+            DatabaseSelection::Multiple(vec![db1_path.clone(), db2_path.clone()]),
+        );
+        let db2_params = make_params(&conn_revoke, DatabaseSelection::Single(db2_path.clone()));
+        let session_id = Uuid::new_v4();
+
+        scope_tenant_request(alice.clone(), Some(grants.clone()), async {
+            get_sqlite_pool_with_id(&db1_params, Some(&conn_revoke))
+                .await
+                .unwrap();
+            let publish_hook = install_sqlite_publish_hook(&conn_revoke);
+            let recovery_done = arm_recovery_completion(&conn_revoke);
+
+            note_missing_database(&runtime, &state, Some(session_id), &conn_revoke, &db1_path)
+                .await;
+
+            tokio::time::timeout(std::time::Duration::from_secs(5), publish_hook.reached)
+                .await
+                .expect("recovery should reach pool publish hook")
+                .expect("publish hook sender dropped");
+
+            // Revoke the grant and run tenant pool detach teardown BEFORE releasing
+            // the delayed handshake (do not abort yet to prove the publication gate
+            // itself rejects repopulation even if the handshake already completed).
+            let outcome = grants
+                .commit_delete(
+                    temp.path(),
+                    &AccessGrantKey::user("tenant-a", "alice", &conn_revoke),
+                )
+                .unwrap();
+            detach_all_pools_for_tenant_connection("tenant-a", &conn_revoke).await;
+            let _ = publish_hook.release.send(());
+            for handle in outcome.abort_handles {
+                handle.abort();
+            }
+
+            tokio::time::timeout(std::time::Duration::from_secs(5), recovery_done)
+                .await
+                .expect("recovery task should finish after revocation")
+                .expect("recovery completion sender dropped");
+
+            assert!(
+                !has_pool(&db2_params, Some(&conn_revoke)).await,
+                "delayed recovery handshake must not repopulate pool after revocation teardown"
+            );
+            assert_eq!(
+                sqlite_pool_count_for_tenant_test("tenant-a", &conn_revoke).await,
+                0
+            );
+            clear_live_selection_for_tenant(&runtime, "tenant-a", &conn_revoke);
+        })
+        .await;
+    }
+
+    // --- Subcase 2: Session rotation during recovery handshake ---
+    {
+        let db1_params = make_params(
+            &conn_rotate,
+            DatabaseSelection::Multiple(vec![db1_path.clone(), db2_path.clone()]),
+        );
+        let db2_params = make_params(&conn_rotate, DatabaseSelection::Single(db2_path.clone()));
+        let session_id = Uuid::new_v4();
+
+        scope_tenant_request(alice.clone(), Some(grants.clone()), async {
+            get_sqlite_pool_with_id(&db1_params, Some(&conn_rotate))
+                .await
+                .unwrap();
+            let publish_hook = install_sqlite_publish_hook(&conn_rotate);
+            let recovery_done = arm_recovery_completion(&conn_rotate);
+
+            note_missing_database(&runtime, &state, Some(session_id), &conn_rotate, &db1_path)
+                .await;
+
+            tokio::time::timeout(std::time::Duration::from_secs(5), publish_hook.reached)
+                .await
+                .expect("recovery should reach pool publish hook")
+                .expect("publish hook sender dropped");
+
+            // Rotate/invalidate the originating session while recovery is paused.
+            grants.cancel_tasks_for_session(session_id);
+            let _ = publish_hook.release.send(());
+
+            tokio::time::timeout(std::time::Duration::from_secs(5), recovery_done)
+                .await
+                .expect("recovery task should finish after session rotation")
+                .expect("recovery completion sender dropped");
+
+            assert!(
+                !has_pool(&db2_params, Some(&conn_rotate)).await,
+                "recovery task must not publish pool after originating session rotated"
+            );
+            assert_eq!(
+                sqlite_pool_count_for_tenant_test("tenant-a", &conn_rotate).await,
+                0
+            );
+            clear_live_selection_for_tenant(&runtime, "tenant-a", &conn_rotate);
+        })
+        .await;
+    }
+
+    // --- Subcase 3: Recovery rejected when originating session was already invalidated ---
+    {
+        let db1_params = make_params(
+            &conn_invalidated,
+            DatabaseSelection::Multiple(vec![db1_path.clone(), db2_path.clone()]),
+        );
+        let db2_params = make_params(
+            &conn_invalidated,
+            DatabaseSelection::Single(db2_path.clone()),
+        );
+        let session_id = Uuid::new_v4();
+        grants.cancel_tasks_for_session(session_id);
+
+        scope_tenant_request(alice, Some(grants), async {
+            get_sqlite_pool_with_id(&db1_params, Some(&conn_invalidated))
+                .await
+                .unwrap();
+            let recovery_done = arm_recovery_completion(&conn_invalidated);
+
+            note_missing_database(
+                &runtime,
+                &state,
+                Some(session_id),
+                &conn_invalidated,
+                &db1_path,
+            )
+            .await;
+
+            tokio::time::timeout(std::time::Duration::from_secs(5), recovery_done)
+                .await
+                .expect("rejected recovery must complete deterministically")
+                .expect("recovery completion sender dropped");
+
+            assert!(
+                !has_pool(&db2_params, Some(&conn_invalidated)).await,
+                "recovery for an already-invalidated session must be rejected at registration"
+            );
+            assert_eq!(
+                sqlite_pool_count_for_tenant_test("tenant-a", &conn_invalidated).await,
+                0
+            );
+            clear_live_selection_for_tenant(&runtime, "tenant-a", &conn_invalidated);
+        })
+        .await;
+    }
+
+    for cid in [&conn_revoke, &conn_rotate, &conn_invalidated] {
+        close_pools_for_connection_id("sqlite", cid).await;
+    }
 }

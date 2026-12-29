@@ -209,17 +209,22 @@ pub(crate) fn apply_live_selection_authorized(
     {
         return Ok(());
     }
-    if let Some(explicit_db) = auth
-        .admitted_targets
-        .iter()
-        .filter(|target| target.connection_id == connection_id)
-        .find_map(|target| target.explicit_database.as_deref())
+    let db_scoped_targets: Vec<&crate::application::access_control::AdmittedConnectionTarget> =
+        auth.admitted_targets
+            .iter()
+            .filter(|target| target.connection_id == connection_id && target.database_scoped)
+            .collect();
+    if !db_scoped_targets.is_empty()
+        && db_scoped_targets.iter().all(|target| {
+            !target.explicit_databases.is_empty()
+                && target.explicit_databases.iter().all(|db| {
+                    auth.grants
+                        .authorize(&auth.principal, connection_id, Some(db))
+                })
+        })
     {
-        if auth
-            .grants
-            .authorize(&auth.principal, connection_id, Some(explicit_db))
-        {
-            *database = DatabaseSelection::Single(explicit_db.to_string());
+        if let Some(first_db) = db_scoped_targets[0].explicit_databases.first() {
+            *database = DatabaseSelection::Single(first_db.trim().to_string());
             return Ok(());
         }
     }
@@ -556,7 +561,7 @@ pub async fn note_missing_database(
                         ..
                     } => {
                         if removed_was_primary && had_pool {
-                            spawn_reopen(runtime, connection_id);
+                            spawn_reopen(runtime, session_id, connection_id);
                         }
                     }
                     RemovedDatabase::Emptied => {
@@ -583,7 +588,7 @@ pub async fn note_missing_database(
                             "Failed to persist pruned selection for {connection_id} after {database} disappeared: {detail}"
                         );
                         if removed_was_primary && had_pool {
-                            spawn_reopen(runtime, connection_id);
+                            spawn_reopen(runtime, session_id, connection_id);
                         }
                     }
                     Ok(RemovedDatabase::Applied {
@@ -592,7 +597,7 @@ pub async fn note_missing_database(
                         ..
                     }) => {
                         if removed_was_primary && had_pool {
-                            spawn_reopen(runtime, connection_id);
+                            spawn_reopen(runtime, session_id, connection_id);
                         }
                     }
                     Ok(RemovedDatabase::Emptied) => {
@@ -641,15 +646,112 @@ async fn pool_open(params: &crate::models::ConnectionParams, database: &str) -> 
         || crate::pool_manager::has_pool_for_database(params, Some(database), id).await
 }
 
-fn spawn_reopen(runtime: &RuntimeContext, connection_id: &str) {
+fn spawn_reopen(runtime: &RuntimeContext, session_id: Option<Uuid>, connection_id: &str) {
     // The query or ping that noticed the drop should not wait on a fresh
-    // handshake. Recovery inherits both tenant cache scope and authorization
-    // context so it never opens a replacement pool for an unauthorized database.
+    // handshake. In tenant mode, recovery is registered under the originating
+    // session in `AccessGrantStore` so session rotation and grant revocation
+    // cancel it and prevent a delayed handshake from repopulating pools after
+    // teardown.
     let runtime = runtime.clone();
     let connection_id = connection_id.to_string();
+    #[cfg(test)]
+    let completion_guard = tests::take_recovery_completion_guard(&connection_id);
+
+    if let Some(auth) = crate::application::access_control::current_tenant_auth() {
+        let Some(effective_session_id) = session_id.or(auth.session_id) else {
+            #[cfg(test)]
+            drop(completion_guard);
+            return;
+        };
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let grants = auth.grants.clone();
+        let principal = auth.principal.clone();
+        let conn_for_task = connection_id.clone();
+        let join_handle = crate::application::access_control::spawn_in_tenant_scope(async move {
+            #[cfg(test)]
+            let _done = completion_guard;
+            let Ok(registration) = ready_rx.await else {
+                return;
+            };
+            reopen_tenant_primary_pool(
+                &runtime,
+                &conn_for_task,
+                &grants,
+                &principal,
+                &registration,
+            )
+            .await;
+        });
+        let Some(registration) = auth.grants.register_task(
+            effective_session_id,
+            auth.principal,
+            vec![connection_id],
+            join_handle.abort_handle(),
+        ) else {
+            join_handle.abort();
+            drop(ready_tx);
+            return;
+        };
+        let _ = ready_tx.send(registration);
+        return;
+    }
+
     crate::application::access_control::spawn_in_tenant_scope(async move {
+        #[cfg(test)]
+        let _done = completion_guard;
         reopen_primary_pool(&runtime, &connection_id).await;
     });
+}
+
+async fn reopen_tenant_primary_pool(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+    grants: &crate::application::access_control::AccessGrantStore,
+    principal: &crate::application::AuthenticatedPrincipal,
+    registration: &crate::application::access_control::TaskRegistration,
+) {
+    let Ok(saved) = saved_connection(runtime, connection_id) else {
+        return;
+    };
+    let mut params = saved.params;
+    apply_live_selection_raw(runtime, connection_id, &mut params.database);
+    let primary = params.database.primary().trim();
+    let effective_db = (!primary.is_empty()).then(|| primary.to_string());
+    let target = crate::application::ConnectionAccessTarget {
+        connection_id: connection_id.to_string(),
+        database_check: crate::application::DatabaseCheck::EffectiveDatabase(effective_db),
+    };
+    if grants
+        .admit_task(registration, principal, std::slice::from_ref(&target))
+        .is_none()
+    {
+        return;
+    }
+    params.connection_id = Some(connection_id.to_string());
+    let allow_publish =
+        || grants.check_result_for_task(registration, principal, std::slice::from_ref(&target));
+    let opened = match params.driver.as_str() {
+        "mysql" => crate::pool_manager::reopen_mysql_pool_if_allowed(
+            &params,
+            Some(connection_id),
+            allow_publish,
+        )
+        .await
+        .map(|_| ()),
+        "sqlite" => crate::pool_manager::reopen_sqlite_pool_if_allowed(
+            &params,
+            Some(connection_id),
+            allow_publish,
+        )
+        .await
+        .map(|_| ()),
+        _ => return,
+    };
+    if let Err(error) = opened {
+        log::warn!(
+            "No replacement pool for {connection_id} after its current database disappeared: {error}"
+        );
+    }
 }
 
 async fn reopen_primary_pool(runtime: &RuntimeContext, connection_id: &str) {
@@ -658,12 +760,6 @@ async fn reopen_primary_pool(runtime: &RuntimeContext, connection_id: &str) {
     };
     let mut params = saved.params;
     apply_live_selection_raw(runtime, connection_id, &mut params.database);
-    if !crate::application::access_control::is_current_tenant_database_authorized(
-        connection_id,
-        params.database.primary(),
-    ) {
-        return;
-    }
     params.connection_id = Some(connection_id.to_string());
     let opened = match params.driver.as_str() {
         "mysql" => crate::pool_manager::get_mysql_pool_with_id(&params, Some(connection_id))

@@ -14,6 +14,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 use tokio::task::AbortHandle;
 use uuid::Uuid;
 
@@ -22,16 +23,19 @@ pub const TENANT_ACCESS_DENIED: &str = "tenant_access_denied";
 pub const MAX_IDENTIFIER_BYTES: usize = 256;
 pub const MAX_PRINCIPAL_GROUPS: usize = 64;
 pub const MAX_GROUPS_HEADER_BYTES: usize = 16 * 1024;
+const INVALIDATED_SESSION_RETENTION: Duration = Duration::from_secs(24 * 60 * 60);
+const MAX_INVALIDATED_SESSIONS: usize = 16_384;
 
 #[derive(Clone, Debug)]
 pub(crate) struct AdmittedConnectionTarget {
     pub connection_id: String,
     pub database_scoped: bool,
-    pub explicit_database: Option<String>,
+    pub explicit_databases: Vec<String>,
 }
 
 #[derive(Clone)]
 pub(crate) struct TenantAuthContext {
+    pub session_id: Option<Uuid>,
     pub principal: AuthenticatedPrincipal,
     pub grants: Arc<AccessGrantStore>,
     pub admitted_targets: Vec<AdmittedConnectionTarget>,
@@ -97,10 +101,11 @@ pub async fn scope_tenant_request<F, T>(
 where
     F: Future<Output = T>,
 {
-    scope_tenant_request_with_targets(principal, grants, Vec::new(), future).await
+    scope_tenant_request_with_targets(None, principal, grants, Vec::new(), future).await
 }
 
 pub(crate) async fn scope_tenant_request_with_targets<F, T>(
+    session_id: Option<Uuid>,
     principal: AuthenticatedPrincipal,
     grants: Option<Arc<AccessGrantStore>>,
     admitted_targets: Vec<AdmittedConnectionTarget>,
@@ -111,6 +116,7 @@ where
 {
     let tenant_id = principal.tenant_id.clone();
     let auth = grants.map(|grants| TenantAuthContext {
+        session_id,
         principal,
         grants,
         admitted_targets,
@@ -683,6 +689,11 @@ struct GrantState {
     next_epoch: u64,
     /// Per-grant-key generation counter (defaults to `1`).
     epochs: BTreeMap<AccessGrantKey, u64>,
+    /// Sessions invalidated via logout, expiry, or principal/group rotation.
+    /// Checked under the `state` lock alongside grant admission so an RPC or
+    /// recovery task that registers after `cancel_tasks_for_session` swept
+    /// `tasks` is denied before it can reach a driver.
+    invalidated_sessions: HashMap<Uuid, Instant>,
 }
 
 impl GrantState {
@@ -691,7 +702,31 @@ impl GrantState {
             grants,
             next_epoch: 1,
             epochs: BTreeMap::new(),
+            invalidated_sessions: HashMap::new(),
         }
+    }
+
+    fn record_invalidated_session(&mut self, session_id: Uuid, now: Instant) {
+        self.invalidated_sessions.retain(|_, recorded_at| {
+            now.saturating_duration_since(*recorded_at) < INVALIDATED_SESSION_RETENTION
+        });
+        if self.invalidated_sessions.len() >= MAX_INVALIDATED_SESSIONS
+            && !self.invalidated_sessions.contains_key(&session_id)
+        {
+            if let Some(oldest_id) = self
+                .invalidated_sessions
+                .iter()
+                .min_by_key(|(_, recorded_at)| **recorded_at)
+                .map(|(id, _)| *id)
+            {
+                self.invalidated_sessions.remove(&oldest_id);
+            }
+        }
+        self.invalidated_sessions.insert(session_id, now);
+    }
+
+    fn is_session_invalidated(&self, session_id: Uuid) -> bool {
+        self.invalidated_sessions.contains_key(&session_id)
     }
 
     fn bump_epoch(&mut self, key: AccessGrantKey) -> u64 {
@@ -728,6 +763,7 @@ struct StoreInner {
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum TenantHookPoint {
+    BeforeRegistration,
     BeforeAdmission,
     AfterAdmission,
     BeforeResultCheck,
@@ -927,13 +963,23 @@ impl AccessGrantStore {
 
     /// Register a connection-scoped task BEFORE its admission check so any
     /// concurrent revocation/narrowing sweep or session rotation observes it.
+    ///
+    /// Checks session invalidation and inserts into the tracked task table
+    /// under `self.inner.state.read()`, serializing with
+    /// [`Self::cancel_tasks_for_session`] (which records the invalidated
+    /// session and sweeps `tasks` under `self.inner.state.write()`). Returns
+    /// `None` if `session_id` has already been invalidated.
     pub fn register_task(
         &self,
         session_id: Uuid,
         principal: AuthenticatedPrincipal,
         connection_ids: Vec<String>,
         abort_handle: AbortHandle,
-    ) -> TaskRegistration {
+    ) -> Option<TaskRegistration> {
+        let state = self.inner.state.read().unwrap_or_else(|e| e.into_inner());
+        if state.is_session_invalidated(session_id) {
+            return None;
+        }
         let id = self.inner.next_task_id.fetch_add(1, Ordering::Relaxed);
         let connection_epochs = connection_ids
             .into_iter()
@@ -952,16 +998,30 @@ impl AccessGrantStore {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(id, task.clone());
-        TaskRegistration {
+        drop(state);
+        Some(TaskRegistration {
             store: self.clone(),
             task,
-        }
+        })
     }
 
-    /// Cancel and abort every tracked RPC task owned by `session_id` (used when
-    /// a proxy principal or group-membership change rotates/invalidates a session).
+    /// Returns `true` when `session_id` has been invalidated by logout, expiry,
+    /// or proxy principal/group rotation.
+    pub fn is_session_invalidated(&self, session_id: Uuid) -> bool {
+        self.inner
+            .state
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_session_invalidated(session_id)
+    }
+
+    /// Record `session_id` as invalidated and cancel/abort every tracked RPC or
+    /// recovery task owned by it (used on logout, expiry, or proxy principal /
+    /// group-membership rotation).
     pub fn cancel_tasks_for_session(&self, session_id: Uuid) {
         let handles: Vec<AbortHandle> = {
+            let mut state = self.inner.state.write().unwrap_or_else(|e| e.into_inner());
+            state.record_invalidated_session(session_id, Instant::now());
             let tasks = self.inner.tasks.lock().unwrap_or_else(|e| e.into_inner());
             tasks
                 .values()
@@ -986,8 +1046,9 @@ impl AccessGrantStore {
     }
 
     /// Single admission point: holds the `AccessGrantStore` read lock to verify
-    /// that the task is not cancelled and that all targets are authorized, then
-    /// stamps the current grant epoch onto the task handle before releasing the lock.
+    /// that the task is not cancelled, its session is still active, and all
+    /// targets are authorized, then stamps the current grant epoch onto the
+    /// task handle before releasing the lock.
     pub fn admit_task(
         &self,
         registration: &TaskRegistration,
@@ -995,7 +1056,9 @@ impl AccessGrantStore {
         targets: &[ConnectionAccessTarget],
     ) -> Option<u64> {
         let state = self.inner.state.read().unwrap_or_else(|e| e.into_inner());
-        if registration.task.cancelled.load(Ordering::Acquire) {
+        if registration.task.cancelled.load(Ordering::Acquire)
+            || state.is_session_invalidated(registration.task.session_id)
+        {
             return None;
         }
         let allowed = targets.iter().all(|target| {
@@ -1027,6 +1090,31 @@ impl AccessGrantStore {
         targets: &[ConnectionAccessTarget],
     ) -> bool {
         self.authorize_all(principal, targets)
+    }
+
+    /// Task-scoped post-driver/publication check under the `AccessGrantStore`
+    /// read lock: confirms the task was not cancelled, its session was not
+    /// invalidated, and every target remains authorized.
+    pub fn check_result_for_task(
+        &self,
+        registration: &TaskRegistration,
+        principal: &AuthenticatedPrincipal,
+        targets: &[ConnectionAccessTarget],
+    ) -> bool {
+        let state = self.inner.state.read().unwrap_or_else(|e| e.into_inner());
+        if registration.task.cancelled.load(Ordering::Acquire)
+            || state.is_session_invalidated(registration.task.session_id)
+        {
+            return false;
+        }
+        targets.iter().all(|target| {
+            authorize_in_map(
+                &state.grants,
+                principal,
+                &target.connection_id,
+                &target.database_check,
+            )
+        })
     }
 
     /// Returns `true` when `principal` holds at least one active user or group

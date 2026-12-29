@@ -75,6 +75,7 @@ pub struct WebServerOptions {
     pub allow_high_risk: bool,
     pub connection_policy: ManagedConnectionPolicy,
     pub access_scope: AccessScope,
+    pub trust_proxy_groups: bool,
     pub server_file_browser_roots: Vec<PathBuf>,
     pub application: Arc<dyn ApplicationApi>,
     pub events: WebEventBus,
@@ -180,6 +181,7 @@ pub async fn run(options: WebServerOptions) -> Result<(), String> {
                     max_body_bytes: LocalSessionSecurityConfig::default().max_body_bytes,
                     authorization,
                     rate_limit: Default::default(),
+                    trust_proxy_groups: options.trust_proxy_groups,
                 },
                 authentication,
             )?;
@@ -282,6 +284,9 @@ fn validate_access_scope(
     has_provisioning_token: bool,
 ) -> Result<(), String> {
     if !options.access_scope.is_tenant() {
+        if options.trust_proxy_groups {
+            return Err("--trust-proxy-groups requires --access-scope tenant".to_string());
+        }
         return Ok(());
     }
     if options.auth != Some(WebAuthMode::Proxy) {
@@ -1539,7 +1544,11 @@ async fn security_gate(
         let user = single_header_str(request.headers(), PROXY_USER_HEADER_NAME);
         if state.access_scope.is_tenant() {
             let tenant = single_header_str(request.headers(), PROXY_TENANT_HEADER_NAME);
-            let groups = single_header_str(request.headers(), PROXY_GROUPS_HEADER_NAME);
+            let groups = if state.security.trust_proxy_groups() {
+                single_header_str(request.headers(), PROXY_GROUPS_HEADER_NAME)
+            } else {
+                Ok(None)
+            };
             let Some(principal) = (match (secret, user, tenant, groups) {
                 (Ok(Some(secret)), Ok(Some(user)), Ok(Some(tenant)), Ok(groups)) => {
                     verified_groups_header = groups.map(str::to_owned);

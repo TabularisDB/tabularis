@@ -412,6 +412,14 @@ struct TenantTestHarness {
 
 impl TenantTestHarness {
     async fn start(access_scope: AccessScope) -> Self {
+        Self::start_with_options(access_scope, false).await
+    }
+
+    async fn start_with_proxy_groups(access_scope: AccessScope) -> Self {
+        Self::start_with_options(access_scope, true).await
+    }
+
+    async fn start_with_options(access_scope: AccessScope, trust_proxy_groups: bool) -> Self {
         let temp = tempfile::tempdir().unwrap();
         std::fs::write(temp.path().join("index.html"), "<html>Tabularis</html>").unwrap();
         let events = WebEventBus::default();
@@ -441,6 +449,7 @@ impl TenantTestHarness {
                 max_body_bytes: LocalSessionSecurityConfig::default().max_body_bytes,
                 authorization: AuthorizationLevel::Database,
                 rate_limit: Default::default(),
+                trust_proxy_groups,
             },
             RemoteAuthentication::proxy(PROXY_SECRET),
         )
@@ -779,6 +788,7 @@ fn make_startup_options(
         allow_high_risk,
         connection_policy: policy,
         access_scope,
+        trust_proxy_groups: false,
         server_file_browser_roots: Vec::new(),
         application: Arc::new(RuntimeApplicationApi::new(runtime, Arc::default())),
         events: WebEventBus::default(),
@@ -867,6 +877,18 @@ async fn startup_invariants_reject_unsafe_tenant_scope_combinations() {
     .await
     .unwrap_err();
     assert!(err.contains("TABULARIS_PROVISIONING_TOKEN"), "{err}");
+
+    // 7. --trust-proxy-groups without --access-scope tenant
+    let mut trust_groups_in_instance = make_startup_options(
+        temp.path(),
+        Some(crate::cli::WebAuthMode::Proxy),
+        ManagedConnectionPolicy::managed_only(),
+        false,
+        AccessScope::Instance,
+    );
+    trust_groups_in_instance.trust_proxy_groups = true;
+    let err = server::run(trust_groups_in_instance).await.unwrap_err();
+    assert!(err.contains("--trust-proxy-groups"), "{err}");
 
     if let Some(v) = prev_tok {
         std::env::set_var("TABULARIS_PROVISIONING_TOKEN", v);
@@ -3226,7 +3248,7 @@ async fn cross_tenant_metadata_and_sqlite_pool_caches_are_isolated_and_cleaned_o
 
 #[tokio::test]
 async fn group_grants_union_live_narrowing_revocation_and_forged_groups_headers() {
-    let harness = TenantTestHarness::start(AccessScope::Tenant).await;
+    let harness = TenantTestHarness::start_with_proxy_groups(AccessScope::Tenant).await;
     let driver_id = "fake_tenant_group_grants";
     let driver = FakeTenantDriver::new(driver_id, true);
     crate::drivers::registry::register_driver(driver.clone()).await;
@@ -4010,7 +4032,7 @@ async fn post_admission_live_prune_never_falls_back_to_unauthorized_saved_primar
 
 #[tokio::test]
 async fn group_change_session_rotation_cancels_inflight_rpc_for_old_principal() {
-    let harness = TenantTestHarness::start(AccessScope::Tenant).await;
+    let harness = TenantTestHarness::start_with_proxy_groups(AccessScope::Tenant).await;
     let driver_id = "fake_tenant_group_rotation_cancel";
     let driver = FakeTenantDriver::new(driver_id, true);
     crate::drivers::registry::register_driver(driver.clone()).await;
@@ -4091,4 +4113,334 @@ async fn group_change_session_rotation_cancels_inflight_rpc_for_old_principal() 
         "cancelled in-flight RPC must never reach the driver: {:?}",
         driver.calls()
     );
+}
+
+#[tokio::test]
+async fn session_rotation_between_target_resolution_and_registration_denies_old_principal() {
+    let harness = TenantTestHarness::start_with_proxy_groups(AccessScope::Tenant).await;
+    let driver_id = "fake_tenant_rotation_before_registration";
+    let driver = FakeTenantDriver::new(driver_id, true);
+    crate::drivers::registry::register_driver(driver.clone()).await;
+
+    let conn_id = harness
+        .provision_connection("eng-before-reg-conn", driver_id, json!(["eng_db"]))
+        .await;
+    let grant_resp = harness
+        .put_group_grant("tenant-a", "eng", &conn_id, Some(vec!["eng_db"]))
+        .await;
+    assert_eq!(grant_resp.status(), 200);
+
+    let (alice_cookie, alice_csrf, _) = harness
+        .sign_in_with_groups(Some("tenant-a"), "alice", Some("eng"))
+        .await;
+
+    // Pause AFTER target resolution and BEFORE `grant_store.register_task`.
+    let hook = harness
+        .state
+        .access_grants
+        .install_test_hook("req-rotate-before-reg", TenantHookPoint::BeforeRegistration);
+
+    let client = harness.client.clone();
+    let base = harness.base_url.clone();
+    let cookie_req = alice_cookie.clone();
+    let csrf_req = alice_csrf.clone();
+    let conn_req = conn_id.clone();
+    let rpc_task = tokio::spawn(async move {
+        let resp = client
+            .post(format!("{base}/api/v1/rpc/execute_query"))
+            .header("Cookie", cookie_req)
+            .header("Origin", &base)
+            .header(CSRF_HEADER_NAME, csrf_req)
+            .header(PROXY_SECRET_HEADER_NAME, PROXY_SECRET)
+            .header(PROXY_USER_HEADER_NAME, "alice")
+            .header(PROXY_TENANT_HEADER_NAME, "tenant-a")
+            .header(PROXY_GROUPS_HEADER_NAME, "eng")
+            .header("x-request-id", "req-rotate-before-reg")
+            .json(&json!({ "connectionId": conn_req, "database": "eng_db", "query": "SELECT 1" }))
+            .send()
+            .await
+            .unwrap();
+        let status = resp.status().as_u16();
+        let body: Value = resp.json().await.unwrap();
+        (status, body)
+    });
+
+    hook.reached
+        .await
+        .expect("request reached BeforeRegistration");
+
+    // Rotate the session from groups=["eng"] to groups=["ops"] while the first
+    // request has not registered yet.
+    let rotate_resp = harness
+        .client
+        .get(format!("{}/api/v1/session", harness.base_url))
+        .header("Cookie", &alice_cookie)
+        .header(PROXY_SECRET_HEADER_NAME, PROXY_SECRET)
+        .header(PROXY_USER_HEADER_NAME, "alice")
+        .header(PROXY_TENANT_HEADER_NAME, "tenant-a")
+        .header(PROXY_GROUPS_HEADER_NAME, "ops")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rotate_resp.status(), 200);
+
+    // Resume the first request: registration must reject the invalidated session
+    // before the driver ever executes.
+    let _ = hook.release.send(());
+    let (status, body) = rpc_task.await.unwrap();
+    assert_eq!(
+        status, 403,
+        "RPC registering after session rotation must be denied with 403: {body}"
+    );
+    assert_eq!(body["error"]["code"], "tenant_access_denied");
+    assert!(
+        driver.calls().is_empty(),
+        "denied RPC must never reach the driver: {:?}",
+        driver.calls()
+    );
+}
+
+#[tokio::test]
+async fn schemaless_schema_override_succeeds_when_saved_primary_is_outside_grant() {
+    let harness = TenantTestHarness::start(AccessScope::Tenant).await;
+    let schemaless_id = "fake_tenant_schemaless_mysql_schema_route";
+    let schemaless_driver = FakeTenantDriver::new(schemaless_id, false);
+    crate::drivers::registry::register_driver(schemaless_driver.clone()).await;
+
+    let schemaful_id = "fake_tenant_schemaful_pg_schema_route";
+    let schemaful_driver = FakeTenantDriver::new(schemaful_id, true);
+    crate::drivers::registry::register_driver(schemaful_driver.clone()).await;
+
+    // Saved primary is `app_prod`; Alice is ONLY granted `reporting`.
+    let mysql_conn = harness
+        .provision_connection(
+            "mysql-schema-route",
+            schemaless_id,
+            json!(["app_prod", "reporting"]),
+        )
+        .await;
+    let pg_conn = harness
+        .provision_connection(
+            "pg-schema-route",
+            schemaful_id,
+            json!(["app_prod", "reporting"]),
+        )
+        .await;
+
+    assert_eq!(
+        harness
+            .put_grant("tenant-a", "alice", &mysql_conn, Some(vec!["reporting"]))
+            .await
+            .status(),
+        200
+    );
+    assert_eq!(
+        harness
+            .put_grant("tenant-a", "alice", &pg_conn, Some(vec!["reporting"]))
+            .await
+            .status(),
+        200
+    );
+
+    let (cookie, csrf, _) = harness.sign_in(Some("tenant-a"), "alice").await;
+
+    // 1. On a schema-less driver, `get_tables` picking the granted database via
+    // `schema: "reporting"` (without `database`) must succeed even though saved
+    // primary `app_prod` is outside Alice's grant.
+    let (status, body) = harness
+        .rpc(
+            &cookie,
+            &csrf,
+            Some("tenant-a"),
+            "alice",
+            "get_tables",
+            json!({ "connectionId": mysql_conn, "schema": "reporting" }),
+        )
+        .await;
+    assert_eq!(
+        status, 200,
+        "schema-routed get_tables on granted DB must succeed: {body}"
+    );
+
+    // 2. `execute_query` with `schema: "reporting"` (no `database`) also succeeds.
+    let (status, body) = harness
+        .rpc(
+            &cookie,
+            &csrf,
+            Some("tenant-a"),
+            "alice",
+            "execute_query",
+            json!({ "connectionId": mysql_conn, "schema": "reporting", "query": "SELECT 1" }),
+        )
+        .await;
+    assert_eq!(
+        status, 200,
+        "schema-routed execute_query on granted DB must succeed: {body}"
+    );
+
+    // Verify every driver call targeted `reporting`, never unauthorized `app_prod`.
+    let calls = schemaless_driver.calls();
+    assert_eq!(calls.len(), 2, "expected 2 driver calls: {calls:?}");
+    assert!(
+        calls.iter().all(|c| c.database == "reporting"),
+        "driver must only see authorized database `reporting`: {calls:?}"
+    );
+
+    // 3. Omitting both `database` and `schema` falls back to unauthorized primary `app_prod` -> 403.
+    let (status, body) = harness
+        .rpc(
+            &cookie,
+            &csrf,
+            Some("tenant-a"),
+            "alice",
+            "get_tables",
+            json!({ "connectionId": mysql_conn }),
+        )
+        .await;
+    assert_eq!(
+        status, 403,
+        "unqualified primary app_prod must fail: {body}"
+    );
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
+
+    // 4. Unauthorized `schema: "app_prod"` -> 403.
+    let (status, body) = harness
+        .rpc(
+            &cookie,
+            &csrf,
+            Some("tenant-a"),
+            "alice",
+            "get_tables",
+            json!({ "connectionId": mysql_conn, "schema": "app_prod" }),
+        )
+        .await;
+    assert_eq!(
+        status, 403,
+        "unauthorized schema override must fail: {body}"
+    );
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
+
+    // 5. On a schema-ful driver (Postgres), `schema: "reporting"` does NOT switch
+    // the database, so saved primary `app_prod` remains unauthorized -> 403.
+    let (status, body) = harness
+        .rpc(
+            &cookie,
+            &csrf,
+            Some("tenant-a"),
+            "alice",
+            "get_tables",
+            json!({ "connectionId": pg_conn, "schema": "reporting" }),
+        )
+        .await;
+    assert_eq!(
+        status, 403,
+        "schema-ful driver must not treat schema as database override: {body}"
+    );
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
+    assert!(schemaful_driver.calls().is_empty());
+}
+
+#[tokio::test]
+async fn proxy_groups_header_is_ignored_by_default_and_honored_when_opted_in() {
+    let driver_id = "fake_tenant_proxy_groups_opt_in";
+    let driver = FakeTenantDriver::new(driver_id, true);
+    crate::drivers::registry::register_driver(driver.clone()).await;
+
+    // 1. Default `--access-scope tenant` (trust_proxy_groups = false) ignores
+    // `x-tabularis-groups` completely so proxies that don't strip/overwrite it
+    // cannot be spoofed by clients.
+    let default_harness = TenantTestHarness::start(AccessScope::Tenant).await;
+    let conn_default = default_harness
+        .provision_connection("eng-default-off", driver_id, json!(["app_prod"]))
+        .await;
+    assert_eq!(
+        default_harness
+            .put_group_grant("tenant-a", "eng", &conn_default, Some(vec!["app_prod"]))
+            .await
+            .status(),
+        200
+    );
+
+    let (cookie, csrf, session_body) = default_harness
+        .sign_in_with_groups(Some("tenant-a"), "alice", Some("eng"))
+        .await;
+    assert!(
+        session_body["principal"].get("groups").is_none(),
+        "groups must be empty when --trust-proxy-groups is disabled: {session_body}"
+    );
+
+    // Spoofed `x-tabularis-groups: eng` does not grant access to group-granted connection.
+    let (status, body) = default_harness
+        .rpc_with_groups(
+            &cookie,
+            &csrf,
+            Some("tenant-a"),
+            "alice",
+            Some("eng"),
+            "execute_query",
+            json!({ "connectionId": conn_default, "database": "app_prod", "query": "SELECT 1" }),
+        )
+        .await;
+    assert_eq!(
+        status, 403,
+        "group grant must not apply when --trust-proxy-groups is off: {body}"
+    );
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
+    assert!(driver.calls().is_empty());
+
+    // Malformed or duplicate client-sent `x-tabularis-groups` headers are also
+    // ignored (neither failing auth nor rotating the session) when disabled.
+    let malformed_resp = default_harness
+        .client
+        .get(format!("{}/api/v1/session", default_harness.base_url))
+        .header("Cookie", &cookie)
+        .header(PROXY_SECRET_HEADER_NAME, PROXY_SECRET)
+        .header(PROXY_USER_HEADER_NAME, "alice")
+        .header(PROXY_TENANT_HEADER_NAME, "tenant-a")
+        .header(PROXY_GROUPS_HEADER_NAME, "eng, ,ops")
+        .header(PROXY_GROUPS_HEADER_NAME, "duplicate")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(malformed_resp.status(), 200);
+    assert!(
+        malformed_resp.headers().get("set-cookie").is_none(),
+        "ignored groups header must not churn the session cookie"
+    );
+
+    // 2. Opting in (`trust_proxy_groups = true`) honors `x-tabularis-groups` and
+    // authorizes the group grant.
+    let opted_in_harness = TenantTestHarness::start_with_proxy_groups(AccessScope::Tenant).await;
+    let conn_opted = opted_in_harness
+        .provision_connection("eng-opt-in", driver_id, json!(["app_prod"]))
+        .await;
+    assert_eq!(
+        opted_in_harness
+            .put_group_grant("tenant-a", "eng", &conn_opted, Some(vec!["app_prod"]))
+            .await
+            .status(),
+        200
+    );
+
+    let (opt_cookie, opt_csrf, opt_session) = opted_in_harness
+        .sign_in_with_groups(Some("tenant-a"), "alice", Some("eng"))
+        .await;
+    assert_eq!(opt_session["principal"]["groups"], json!(["eng"]));
+
+    let (status, body) = opted_in_harness
+        .rpc_with_groups(
+            &opt_cookie,
+            &opt_csrf,
+            Some("tenant-a"),
+            "alice",
+            Some("eng"),
+            "execute_query",
+            json!({ "connectionId": conn_opted, "database": "app_prod", "query": "SELECT 1" }),
+        )
+        .await;
+    assert_eq!(
+        status, 200,
+        "opted-in --trust-proxy-groups must authorize group grant: {body}"
+    );
+    assert_eq!(driver.calls().len(), 1);
 }
