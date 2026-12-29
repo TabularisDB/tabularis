@@ -115,7 +115,11 @@ struct App {
 impl Drop for App {
     fn drop(&mut self) {
         let _ = std::panic::catch_unwind(|| {
-            psql(&format!("DROP SCHEMA IF EXISTS {} CASCADE", self.schema))
+            // A failed test can leave the dump holding a lock on its table.
+            psql(&format!(
+                "SET lock_timeout = '10s'; DROP SCHEMA IF EXISTS {} CASCADE",
+                self.schema
+            ))
         });
     }
 }
