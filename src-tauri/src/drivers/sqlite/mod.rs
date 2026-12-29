@@ -4,21 +4,21 @@ pub mod types;
 
 mod cancel;
 mod explain;
-mod infinity;
+mod predicate;
 
 #[cfg(test)]
 mod tests;
 
 use crate::commands::TransactionalCancelSignal;
 use crate::drivers::cancellable::{Cancellable, CancellableQuery};
-use crate::drivers::common::{parse_unsafe_bigint_string, JS_MAX_SAFE_UINT};
+use crate::drivers::common::parse_unsafe_bigint_string;
 use crate::models::{
     ConnectionParams, ForeignKey, Index, Pagination, QueryResult, RoutineInfo, RoutineParameter,
     TableColumn, TableInfo, TriggerInfo, ViewInfo,
 };
 use crate::pool_manager::get_sqlite_pool;
 use extract::extract_value;
-use infinity::{infinity_text, push_infinity_eq};
+use predicate::{push_twin_eq, real_twin};
 use sqlx::{Column, Row};
 
 pub use explain::explain_query;
@@ -405,12 +405,11 @@ fn sqlite_push_pk_val(
 ) -> Result<(), String> {
     match val {
         serde_json::Value::Number(n) => {
-            // Integers past the JS safe range arrive as strings, so a number that
-            // large is a REAL value and must be bound as the double it stands for.
-            match n.as_i64() {
-                Some(i) if i.unsigned_abs() <= JS_MAX_SAFE_UINT => qb.push_bind(i),
-                _ => qb.push_bind(n.as_f64()),
-            };
+            if n.is_i64() {
+                qb.push_bind(n.as_i64());
+            } else {
+                qb.push_bind(n.as_f64());
+            }
         }
         serde_json::Value::String(s) => {
             if let Some(n) = parse_unsafe_bigint_string(s) {
@@ -441,8 +440,8 @@ fn sqlite_push_expected_where(
         qb.push(" AND ");
         if val.is_null() {
             qb.push(format!("\"{}\" IS NULL", escape_identifier(col)));
-        } else if let (Some(inf), Some(text)) = (infinity_text(val), val.as_str()) {
-            push_infinity_eq(qb, col, text, inf, " COLLATE BINARY");
+        } else if let Some(real) = real_twin(val) {
+            push_twin_eq(qb, col, val, real, " COLLATE BINARY");
         } else {
             qb.push(format!("\"{}\" = ", escape_identifier(col)));
             sqlite_push_pk_val(qb, val)?;
@@ -475,8 +474,8 @@ fn sqlite_push_pk_where(
         // may legitimately carry NULLs — `= NULL` never matches, use IS NULL.
         if val.is_null() {
             qb.push(format!("\"{}\" IS NULL", escape_identifier(col)));
-        } else if let (Some(inf), Some(text)) = (infinity_text(val), val.as_str()) {
-            push_infinity_eq(qb, col, text, inf, "");
+        } else if let Some(real) = real_twin(val) {
+            push_twin_eq(qb, col, val, real, "");
         } else {
             qb.push(format!("\"{}\" = ", escape_identifier(col)));
             sqlite_push_pk_val(qb, val)?;
@@ -500,9 +499,11 @@ pub async fn save_blob_column_to_file(
         escape_identifier(table)
     ));
     sqlite_push_pk_where(&mut qb, pk_map)?;
+    let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
+    predicate::reject_ambiguous(&mut conn, table, pk_map, None).await?;
     let row = qb
         .build()
-        .fetch_one(&pool)
+        .fetch_one(&mut *conn)
         .await
         .map_err(|e| e.to_string())?;
     let bytes: Vec<u8> = row.try_get(0).map_err(|e| e.to_string())?;
@@ -522,9 +523,11 @@ pub async fn fetch_blob_column_as_data_url(
         escape_identifier(table)
     ));
     sqlite_push_pk_where(&mut qb, pk_map)?;
+    let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
+    predicate::reject_ambiguous(&mut conn, table, pk_map, None).await?;
     let row = qb
         .build()
-        .fetch_one(&pool)
+        .fetch_one(&mut *conn)
         .await
         .map_err(|e| e.to_string())?;
     let bytes: Vec<u8> = row.try_get(0).map_err(|e| e.to_string())?;
@@ -542,7 +545,7 @@ pub async fn delete_record(
         escape_identifier(table)
     ));
     sqlite_push_pk_where(&mut qb, pk_map)?;
-    infinity::execute_guarded(&pool, table, pk_map, None, qb).await
+    predicate::execute_guarded(&pool, table, pk_map, None, qb).await
 }
 
 pub async fn update_record(
@@ -628,7 +631,7 @@ pub async fn update_record_with_expected(
         sqlite_push_expected_where(&mut qb, pk_map, expected)?;
     }
 
-    infinity::execute_guarded(&pool, table, pk_map, expected_values, qb).await
+    predicate::execute_guarded(&pool, table, pk_map, expected_values, qb).await
 }
 
 pub async fn insert_record(

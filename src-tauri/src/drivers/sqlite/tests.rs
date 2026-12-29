@@ -654,7 +654,12 @@ async fn keyless_rows_match_full_precision_real_values_from_json() {
         .await
         .expect("create readings");
     let large = 1_766_966_400_123_456_768_f64;
-    for value in [985.690_694_632_869_5, large, 20.5] {
+    for value in [
+        985.690_694_632_869_5,
+        large,
+        4_611_686_018_427_387_904.0,
+        20.5,
+    ] {
         sqlx::query("INSERT INTO readings VALUES ('t1', ?)")
             .bind(value)
             .execute(&pool)
@@ -664,7 +669,12 @@ async fn keyless_rows_match_full_precision_real_values_from_json() {
 
     // The identity arrives as JSON text, with the shortest decimal the grid
     // received. It must parse back to the stored double, or `=` finds no row.
-    for value in ["985.6906946328695", "1766966400123456800"] {
+    // A whole number typed into the grid stays text until it is saved.
+    for value in [
+        "985.6906946328695",
+        "1766966400123456800",
+        r#""4611686018427388000""#,
+    ] {
         let identity = |sensor: &str| -> HashMap<String, serde_json::Value> {
             serde_json::from_str(&format!(r#"{{"sensor":"{sensor}","value":{value}}}"#)).unwrap()
         };
@@ -802,21 +812,24 @@ async fn an_infinity_word_matching_both_kinds_of_row_changes_nothing() {
         .expect("connect to test DB");
 
     // A REAL primary key can hold the word and the double as two rows.
-    sqlx::query("CREATE TABLE keyed (k REAL PRIMARY KEY, n INTEGER)")
+    sqlx::query("CREATE TABLE keyed (k REAL PRIMARY KEY, n INTEGER, v BLOB)")
         .execute(&pool)
         .await
         .expect("create keyed");
-    sqlx::query("INSERT INTO keyed VALUES ('Infinity', 1), (9e999, 2)")
+    sqlx::query("INSERT INTO keyed VALUES ('Infinity', 1, x'01'), (9e999, 2, x'02')")
         .execute(&pool)
         .await
         .expect("insert keys");
     let key = HashMap::from([("k".to_string(), serde_json::json!("Infinity"))]);
 
     let deleted = super::delete_record(&params, "keyed", &key).await;
-    assert!(deleted.unwrap_err().contains("holds both"));
+    assert!(deleted.unwrap_err().contains("stored differently"));
     let updated =
         super::update_record(&params, "keyed", &key, "n", serde_json::json!(3), 1024).await;
-    assert!(updated.unwrap_err().contains("holds both"));
+    assert!(updated.unwrap_err().contains("stored differently"));
+
+    let blob = super::fetch_blob_column_as_data_url(&params, "keyed", "v", &key).await;
+    assert!(blob.unwrap_err().contains("stored differently"));
 
     // An expected value that narrows it to one row lets the change through.
     let expected = HashMap::from([("n".to_string(), serde_json::json!(2))]);
@@ -837,6 +850,76 @@ async fn an_infinity_word_matching_both_kinds_of_row_changes_nothing() {
         .await
         .expect("read keyed");
     assert_eq!(left, vec![(1,), (3,)]);
+}
+
+#[tokio::test]
+async fn integer_keys_past_two_to_the_53_change_only_the_requested_row() {
+    let (params, _file) = setup_test_db().await;
+    let path = params.database.primary().to_string();
+    let pool = SqlitePoolOptions::new()
+        .connect_with(SqliteConnectOptions::new().filename(&path))
+        .await
+        .expect("connect to test DB");
+
+    // Both keys round to the same double, 9007199254740992.0.
+    sqlx::query("CREATE TABLE big_keys (k INTEGER PRIMARY KEY, n INTEGER)")
+        .execute(&pool)
+        .await
+        .expect("create big_keys");
+    sqlx::query("INSERT INTO big_keys VALUES (9007199254740992, 1), (9007199254740993, 2)")
+        .execute(&pool)
+        .await
+        .expect("insert keys");
+
+    // A raw JSON number, as an RPC or MCP client may send it.
+    let key = HashMap::from([(
+        "k".to_string(),
+        serde_json::json!(9_007_199_254_740_993_i64),
+    )]);
+    let updated = super::update_record(&params, "big_keys", &key, "n", serde_json::json!(3), 1024)
+        .await
+        .expect("update by raw number");
+    assert_eq!(updated, 1);
+    // The text form, as the grid sends it.
+    let key = HashMap::from([("k".to_string(), serde_json::json!("9007199254740992"))]);
+    let deleted = super::delete_record(&params, "big_keys", &key)
+        .await
+        .expect("delete by text");
+    assert_eq!(deleted, 1);
+
+    let left: Vec<(i64, i64)> = sqlx::query_as("SELECT k, n FROM big_keys")
+        .fetch_all(&pool)
+        .await
+        .expect("read big_keys");
+    assert_eq!(left, vec![(9_007_199_254_740_993, 3)]);
+
+    // In an untyped column, a REAL cell near that integer would be shown as
+    // "9007199254740992", so it is no candidate for "9007199254740993".
+    sqlx::query("CREATE TABLE loose (x, y)")
+        .execute(&pool)
+        .await
+        .expect("create loose");
+    sqlx::query(
+        "INSERT INTO loose VALUES (9007199254740993, 'same'), (9007199254740992.0, 'same')",
+    )
+    .execute(&pool)
+    .await
+    .expect("insert loose");
+    let row = HashMap::from([
+        ("x".to_string(), serde_json::json!("9007199254740993")),
+        ("y".to_string(), serde_json::json!("same")),
+    ]);
+    let updated = super::update_record(
+        &params,
+        "loose",
+        &row,
+        "y",
+        serde_json::json!("changed"),
+        1024,
+    )
+    .await
+    .expect("update the integer row");
+    assert_eq!(updated, 1);
 }
 
 mod sqlite_push_pk_where_tests {
