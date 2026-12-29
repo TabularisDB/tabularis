@@ -1000,6 +1000,64 @@ fn test_ends_in_unclosed_block_comment() {
 }
 
 #[test]
+fn test_build_paginated_query_reads_a_sqlite_parameter_suffix_as_one_token() {
+    // SQLite reads `$name(text)` as one parameter. The Tcl-style suffix runs
+    // to its `)` and its text is not SQL, so a `[`, a quote or a parenthesis
+    // in it opens nothing.
+    for parameter in [
+        "$x([)", "$1([)", ":x([)", "@x([)", "$a::b([)", "$x(')", "$x(\")", "$x(()",
+    ] {
+        let q = format!("SELECT n, {parameter} AS v FROM t ORDER BY n LIMIT 15");
+        assert_eq!(
+            build_paginated_query_for(&q, 10, 2, SQLITE),
+            format!("SELECT n, {parameter} AS v FROM t ORDER BY n LIMIT 5 OFFSET 10"),
+            "{q}"
+        );
+        assert!(!has_unread_row_limit(&q, SQLITE), "{q}");
+    }
+    // Inside a parenthesized group, and before a trailing comment.
+    assert_eq!(
+        build_paginated_query_for(
+            "SELECT n FROM t WHERE n > coalesce($x([), 0) ORDER BY n LIMIT 15",
+            10,
+            1,
+            SQLITE
+        ),
+        "SELECT n FROM t WHERE n > coalesce($x([), 0) ORDER BY n LIMIT 11 OFFSET 0"
+    );
+    assert_eq!(
+        build_paginated_query_for("SELECT n, $x([) AS v FROM t ORDER BY n -- c", 10, 2, SQLITE),
+        "SELECT n, $x([) AS v FROM t ORDER BY n -- c\nLIMIT 11 OFFSET 10"
+    );
+}
+
+#[test]
+fn test_returns_result_set_reads_a_sqlite_parameter_suffix_as_one_token() {
+    // The RETURNING clause after a parameter with a suffix is the
+    // statement's own.
+    assert!(returns_result_set(
+        "INSERT INTO t VALUES ($a([)) RETURNING id"
+    ));
+    assert!(returns_result_set("UPDATE t SET x = $a(') RETURNING x"));
+}
+
+#[test]
+fn test_build_paginated_query_pages_a_parameter_with_nothing_to_misread() {
+    // `a$b` is a name, so `a$b(1)` is a function call. A parameter with no
+    // suffix, or with plain text in it, already pages.
+    for expression in ["a$b(1)", "$x", "$x(a)", ":x", "@x"] {
+        let q = format!("SELECT n, {expression} AS v FROM t ORDER BY n LIMIT 15");
+        assert_eq!(
+            build_paginated_query_for(&q, 10, 2, SQLITE),
+            format!("SELECT n, {expression} AS v FROM t ORDER BY n LIMIT 5 OFFSET 10"),
+            "{q}"
+        );
+    }
+    // The word inside a suffix is not the clause.
+    assert!(!returns_result_set("UPDATE t SET x = $a(RETURNING)"));
+}
+
+#[test]
 fn test_build_paginated_query_no_user_limit() {
     let q = "SELECT o.id FROM orders o ORDER BY o.created_at DESC";
     let result = build_paginated_query(q, 100, 1);

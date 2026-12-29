@@ -1001,6 +1001,24 @@ async fn an_unclosed_block_comment_keeps_the_pages_that_were_right() {
     assert_pages_of_two(&params, limited, &[1, 2, 3, 4, 5]).await;
 }
 
+#[tokio::test]
+async fn pages_a_query_with_a_bracket_in_a_parameter_suffix() {
+    // SQLite reads `$1([)` as one parameter, unbound here and so NULL. The
+    // `[` in its suffix does not start a name, and a quote does not start a
+    // string.
+    let (params, _file) = setup_test_db().await;
+    const NUMBERS: &str = "SELECT value AS n FROM json_each('[1,2,3,4,5,6,7]') ORDER BY n, $1([)";
+    assert_pages_of_two(&params, &format!("{NUMBERS} LIMIT 5"), &[1, 2, 3, 4, 5]).await;
+    assert_pages_of_two(
+        &params,
+        &format!("{NUMBERS} -- every row"),
+        &[1, 2, 3, 4, 5, 6, 7],
+    )
+    .await;
+    let quoted = "SELECT value AS n FROM json_each('[1,2,3,4,5,6,7]') ORDER BY n, $1(') LIMIT 5";
+    assert_pages_of_two(&params, quoted, &[1, 2, 3, 4, 5]).await;
+}
+
 mod query_timeout {
     use super::setup_test_db;
     use std::time::{Duration, Instant};
