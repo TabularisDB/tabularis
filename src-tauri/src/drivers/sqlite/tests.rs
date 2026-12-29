@@ -950,6 +950,57 @@ async fn a_limit_glued_to_a_bind_parameter_keeps_the_error_sqlite_gives_it() {
     assert!(err.contains("datatype mismatch"), "{err}");
 }
 
+#[tokio::test]
+async fn pages_a_query_with_a_quote_in_a_bracket_quoted_name() {
+    // SQLite reads `[...]` as a quoted name, so the apostrophe is part of it:
+    // the LIMIT after the name is the query's own, and a comment after it is
+    // still a comment.
+    let (params, _file) = setup_test_db().await;
+    const NUMBERS: &str = "SELECT value AS [it's] FROM json_each('[1,2,3,4,5,6,7]') ORDER BY 1";
+    assert_pages_of_two(&params, &format!("{NUMBERS} LIMIT 5"), &[1, 2, 3, 4, 5]).await;
+    assert_pages_of_two(
+        &params,
+        &format!("{NUMBERS} -- every row"),
+        &[1, 2, 3, 4, 5, 6, 7],
+    )
+    .await;
+    // The same with a parenthesis in the name, inside a subquery.
+    let nested = "SELECT * FROM (SELECT value AS [a(b] FROM json_each('[1,2,3,4,5,6,7]')) \
+                  ORDER BY 1 LIMIT 3";
+    assert_pages_of_two(&params, nested, &[1, 2, 3]).await;
+}
+
+#[tokio::test]
+async fn pages_a_limit_written_after_a_parameter() {
+    // Nothing is bound, so `?` is NULL. The LIMIT written against it is the
+    // query's own.
+    let (params, _file) = setup_test_db().await;
+    let sql = "SELECT value AS n FROM json_each('[1,2,3,4,5,6,7]') ORDER BY n, ?LIMIT 5";
+    assert_pages_of_two(&params, sql, &[1, 2, 3, 4, 5]).await;
+}
+
+#[tokio::test]
+async fn pages_a_query_that_ends_in_an_unclosed_block_comment() {
+    // SQLite reads a `/*` that is never closed as a comment up to the end of
+    // the statement, so a page clause appended after it is never read.
+    let (params, _file) = setup_test_db().await;
+    let sql = "SELECT value AS n FROM json_each('[1,2,3,4,5,6,7]') ORDER BY n /* every row";
+    assert_pages_of_two(&params, sql, &[1, 2, 3, 4, 5, 6, 7]).await;
+}
+
+#[tokio::test]
+async fn an_unclosed_block_comment_keeps_the_pages_that_were_right() {
+    // These paged before the comment was looked for: the first ran as
+    // written because of the word in its name, the second has its own LIMIT.
+    let (params, _file) = setup_test_db().await;
+    let named = "SELECT value AS [my limit x] FROM json_each('[1,2,3,4,5,6,7]') ORDER BY 1 \
+                 /* every row";
+    assert_pages_of_two(&params, named, &[1, 2, 3, 4, 5, 6, 7]).await;
+    let limited = "SELECT value AS n FROM json_each('[1,2,3,4,5,6,7]') ORDER BY n LIMIT 5 \
+                   /* five rows";
+    assert_pages_of_two(&params, limited, &[1, 2, 3, 4, 5]).await;
+}
+
 mod query_timeout {
     use super::setup_test_db;
     use std::time::{Duration, Instant};
