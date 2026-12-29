@@ -176,6 +176,13 @@ describe('dateInput utils', () => {
             expect(dt.year).toBeGreaterThan(2020);
         });
 
+        it('should parse time-only string without seconds (HH:MM)', () => {
+            const dt = parseDateTime('10:30');
+            expect(dt.hours).toBe(10);
+            expect(dt.minutes).toBe(30);
+            expect(dt.seconds).toBe(0);
+        });
+
         it('should return fallback for whitespace-only string', () => {
             const dt = parseDateTime('   ');
             expect(dt.hours).toBe(0);
@@ -282,6 +289,14 @@ describe('dateInput utils', () => {
             expect(updateDateTime('10:30:15.123456+02', {minutes: 31}, 'time')).toBe(
                 '10:31:15.123456+02',
             );
+        });
+
+        it.each([
+            ['10:30', '10:31:00'],
+            ['10:30Z', '10:31:00Z'],
+            ['10:30+02:00', '10:31:00+02:00'],
+        ])('should keep the hour of %s, a time without seconds', (value, expected) => {
+            expect(updateDateTime(value, {minutes: 31}, 'time')).toBe(expected);
         });
 
         it('should write only the date in date mode', () => {

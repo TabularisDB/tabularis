@@ -113,14 +113,14 @@ export function parseDateTime(value: string): ParsedDateTime {
         };
     }
 
-    // Match: HH:MM:SS (time only)
-    const timeMatch = value.match(/^(\d{2}):(\d{2}):(\d{2})/);
+    // Match: HH:MM:SS or HH:MM (time only)
+    const timeMatch = value.match(/^(\d{2}):(\d{2})(?::(\d{2}))?/);
     if (timeMatch) {
         return {
             ...fallback,
             hours: parseInt(timeMatch[1], 10),
             minutes: parseInt(timeMatch[2], 10),
-            seconds: parseInt(timeMatch[3], 10),
+            seconds: parseInt(timeMatch[3] ?? '0', 10),
         };
     }
 
@@ -152,7 +152,7 @@ export function daysInMonth(month: number, year: number): number {
 
 // A date and time up to its last field. The lookahead leaves malformed times out.
 const DATETIME_FIELDS = /^\d{4}-\d{2}-\d{2}([T ])\d{2}:\d{2}(?::\d{2})?(?![\d:])/;
-const TIME_FIELDS = /^\d{2}:\d{2}:\d{2}(?![\d:])/;
+const TIME_FIELDS = /^\d{2}:\d{2}(?::\d{2})?(?![\d:])/;
 
 /**
  * Changes some components of a date/datetime string and keeps what the

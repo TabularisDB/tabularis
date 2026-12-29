@@ -10,7 +10,7 @@ import React, {
     useId,
 } from 'react';
 import {useTranslation} from 'react-i18next';
-import {useColumnDecorations} from '@/hooks/useColumnDecorations';
+import {usePluginDecorations} from '@/hooks/usePluginDecorations';
 import {isBooleanColumnType} from '@/utils/boolean';
 import {isOptimisticComparableValue} from '@/utils/gridConflicts';
 import {
@@ -936,7 +936,7 @@ export const DataGrid = React.memo(function DataGrid({
         return new Map(columnMetadata.map((col) => [col.name, col.comment]));
     }, [columnMetadata]);
 
-    const columnHeaderDecorations = useColumnDecorations({
+    const columnHeaderDecorations = usePluginDecorations({
         slot: 'data-grid.column-header.decoration',
         connectionId,
         driver: fkDriverId,
@@ -2514,11 +2514,21 @@ export const DataGrid = React.memo(function DataGrid({
                                     <span
                                         className={
                                             transposed
-                                                ? 'flex min-w-0 items-baseline gap-1.5'
+                                                ? colDecoration.badge
+                                                    ? 'flex min-w-0 max-w-[65%] overflow-hidden items-baseline gap-1.5'
+                                                    : 'flex min-w-0 overflow-hidden items-baseline gap-1.5'
                                                 : 'flex flex-col min-w-0 leading-tight'
                                         }
                                     >
-                                        <span className="truncate">{colName}</span>
+                                        <span
+                                            className={
+                                                transposed
+                                                    ? 'shrink-0 max-w-full truncate'
+                                                    : 'truncate'
+                                            }
+                                        >
+                                            {colName}
+                                        </span>
                                         <span
                                             data-testid="column-header-decoration-secondary"
                                             className="min-w-0 truncate text-[10px] font-normal normal-case tracking-normal text-muted"
@@ -2527,7 +2537,15 @@ export const DataGrid = React.memo(function DataGrid({
                                         </span>
                                     </span>
                                 ) : (
-                                    <span className="truncate">{colName}</span>
+                                    <span
+                                        className={
+                                            transposed && colDecoration?.badge
+                                                ? 'min-w-0 max-w-[65%] truncate'
+                                                : 'truncate'
+                                        }
+                                    >
+                                        {colName}
+                                    </span>
                                 )}
                                 {colDecoration?.badge && (
                                     <span
