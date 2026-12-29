@@ -652,6 +652,26 @@ pub(super) fn sql_mode_has_no_backslash_escapes(mode: &str) -> bool {
         .any(|m| m.trim().eq_ignore_ascii_case("NO_BACKSLASH_ESCAPES"))
 }
 
+/// The `sql_mode` for running a SQL file: the session's, without the
+/// `PIPES_AS_CONCAT` and `IGNORE_SPACE` that the app's connections add on top
+/// of the server's global mode. `None` when there is nothing to take out.
+pub(super) fn mysql_script_sql_mode(session: &str, global: &str) -> Option<String> {
+    let in_global = |mode: &str| global.split(',').any(|m| m.eq_ignore_ascii_case(mode));
+    let added = |mode: &str| {
+        ["PIPES_AS_CONCAT", "IGNORE_SPACE"]
+            .iter()
+            .any(|name| mode.eq_ignore_ascii_case(name))
+            && !in_global(mode)
+    };
+    session.split(',').any(added).then(|| {
+        session
+            .split(',')
+            .filter(|mode| !added(mode))
+            .collect::<Vec<_>>()
+            .join(",")
+    })
+}
+
 /// Whether `VERSION()` / `@@sql_mode`, read along with the column metadata,
 /// say the server is MariaDB / runs with `NO_BACKSLASH_ESCAPES`.
 pub(super) fn mysql_server_flags(version: &str, sql_mode: &str) -> (bool, bool) {

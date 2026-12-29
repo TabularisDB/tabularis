@@ -96,6 +96,29 @@ fn metadata_cannot_change_connection_setup_or_lift_readonly() {
 }
 
 #[test]
+fn metadata_cannot_enable_server_session_cancel_beyond_manifest() {
+    let mut base = manifest().capabilities;
+    for (manifest_cancel, override_cancel, expected) in [
+        (false, Some(true), false),
+        (true, Some(false), false),
+        (true, Some(true), true),
+        (true, None, true),
+        (false, None, false),
+    ] {
+        base.server_session_cancel = manifest_cancel;
+        let overrides = ConnectionCapabilityOverrides {
+            server_session_cancel: override_cancel,
+            ..Default::default()
+        };
+        assert_eq!(
+            overrides.apply(&base).unwrap().server_session_cancel,
+            expected,
+            "manifest={manifest_cancel}, override={override_cancel:?}"
+        );
+    }
+}
+
+#[test]
 fn invalid_types_quotes_and_dialects_are_rejected() {
     for payload in [
         json!({"capabilities": {"schemas": "yes"}}),
