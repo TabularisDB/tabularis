@@ -346,7 +346,7 @@ tabularis --mcp
 - Claude Desktop
 - Claude Code
 - Codex
-- Cursor
+- Grok Build (Cursor)
 - Windsurf
 - Antigravity
 

@@ -346,7 +346,7 @@ Clients pris en charge :
 - Claude Desktop
 - Claude Code
 - Codex
-- Cursor
+- Grok Build (Cursor)
 - Windsurf
 - Antigravity
 

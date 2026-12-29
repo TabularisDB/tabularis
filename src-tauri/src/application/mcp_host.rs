@@ -198,7 +198,7 @@ fn get_all_clients() -> Vec<McpClient> {
         },
         McpClient {
             id: "cursor",
-            name: "Cursor",
+            name: "Grok Build (Cursor)",
             config_path: base
                 .as_ref()
                 .map(|base| base.home_dir().join(".cursor/mcp.json")),
