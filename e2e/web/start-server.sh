@@ -114,7 +114,7 @@ export TABULARIS_SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_h
 export BROWSER="$RUNTIME_DIR/bin/xdg-open"
 export PATH="$RUNTIME_DIR/bin:$PATH"
 
-exec "$SERVER_BINARY" \
+exec "$RESOLVED_SERVER_BINARY" \
   web \
   --host 127.0.0.1 \
   --port "$PORT" \
