@@ -638,6 +638,17 @@ pub(super) fn mysql_on_update(extra: &str) -> Option<String> {
     (!expr.is_empty()).then(|| expr.to_string())
 }
 
+/// Whether the `EXTRA` of a column marks it generated (MySQL 5.7+ reports
+/// `VIRTUAL GENERATED` / `STORED GENERATED`, MariaDB 10.1 reports `VIRTUAL` /
+/// `PERSISTENT`), unlike `DEFAULT_GENERATED`.
+pub(super) fn mysql_is_generated(extra: &str) -> bool {
+    extra.split_whitespace().any(|word| {
+        word.eq_ignore_ascii_case("VIRTUAL")
+            || word.eq_ignore_ascii_case("STORED")
+            || word.eq_ignore_ascii_case("PERSISTENT")
+    })
+}
+
 /// Whether the `EXTRA` of a column marks it `INVISIBLE` (MySQL 8.0.23+,
 /// MariaDB 10.3+), such as `DEFAULT_GENERATED INVISIBLE`.
 pub(super) fn mysql_is_invisible(extra: &str) -> bool {

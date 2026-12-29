@@ -329,7 +329,7 @@ fn keeps_trigger_and_event_lookalikes_out_of_text_protocol_classifier() {
 
 mod column_default_sql_tests {
     use super::super::helpers::{
-        mysql_default_sql, mysql_is_invisible, mysql_on_update, mysql_reports_hex_binary_defaults,
+        mysql_default_sql, mysql_is_generated, mysql_is_invisible, mysql_on_update, mysql_reports_hex_binary_defaults,
         mysql_server_flags, sql_mode_has_no_backslash_escapes,
     };
 
@@ -510,6 +510,19 @@ mod column_default_sql_tests {
         assert!(mysql_is_invisible("invisible"));
         assert!(!mysql_is_invisible("auto_increment"));
         assert!(!mysql_is_invisible(""));
+    }
+
+    #[test]
+    fn reads_generated_from_extra() {
+        assert!(mysql_is_generated("VIRTUAL GENERATED"));
+        assert!(mysql_is_generated("STORED GENERATED"));
+        assert!(mysql_is_generated("VIRTUAL"));
+        assert!(mysql_is_generated("PERSISTENT"));
+        assert!(mysql_is_generated("virtual generated"));
+        assert!(!mysql_is_generated("DEFAULT_GENERATED"));
+        assert!(!mysql_is_generated("DEFAULT_GENERATED INVISIBLE"));
+        assert!(!mysql_is_generated("auto_increment"));
+        assert!(!mysql_is_generated(""));
     }
 
     #[test]

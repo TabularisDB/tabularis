@@ -43,7 +43,7 @@ use extract::extract_value;
 use helpers::{
     escape_identifier, inline_str_placeholders, is_raw_sql_function, is_wkt_geometry,
     mysql_alter_column_with_unknown_srid, mysql_bytes_literal, mysql_column_attributes_unchanged,
-    mysql_column_types, mysql_default_sql, mysql_is_invisible, mysql_on_update,
+    mysql_column_types, mysql_default_sql, mysql_is_generated, mysql_is_invisible, mysql_on_update,
     mysql_reports_hex_binary_defaults, mysql_row_max_length, mysql_row_str, mysql_row_str_opt,
     mysql_server_flags, mysql_spatial_column_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup,
     mysql_string_literal, mysql_supports_srs_lookup, qualified_name,
@@ -525,7 +525,7 @@ pub async fn get_columns(
     let text = resolve_text_proto(&pool, params).await?;
 
     let query = r#"
-        SELECT column_name, data_type, column_type, column_key, is_nullable, extra, column_default, CAST(character_maximum_length AS UNSIGNED), NULLIF(column_comment, ''), CAST(numeric_precision AS SIGNED), CAST(numeric_scale AS SIGNED), VERSION(), @@sql_mode, NULLIF(generation_expression, '')
+        SELECT column_name, data_type, column_type, column_key, is_nullable, extra, column_default, CAST(character_maximum_length AS UNSIGNED), NULLIF(column_comment, ''), CAST(numeric_precision AS SIGNED), CAST(numeric_scale AS SIGNED), VERSION(), @@sql_mode
         FROM information_schema.columns
         WHERE table_schema = ? AND table_name = ?
         ORDER BY ordinal_position
@@ -603,7 +603,7 @@ pub async fn get_columns(
                 is_pk: key == "PRI",
                 is_nullable: null_str == "YES",
                 is_auto_increment,
-                is_generated: mysql_row_str_opt(r, 13).is_some(),
+                is_generated: mysql_is_generated(&extra),
                 is_invisible: mysql_is_invisible(&extra),
                 default_value,
                 character_maximum_length,
@@ -695,7 +695,7 @@ pub async fn get_all_columns_batch(
     let text = resolve_text_proto(&pool, params).await?;
 
     let query = r#"
-        SELECT table_name, column_name, data_type, column_type, column_key, is_nullable, extra, column_default, CAST(character_maximum_length AS UNSIGNED), NULLIF(column_comment, ''), CAST(numeric_precision AS SIGNED), CAST(numeric_scale AS SIGNED), VERSION(), @@sql_mode, NULLIF(generation_expression, '')
+        SELECT table_name, column_name, data_type, column_type, column_key, is_nullable, extra, column_default, CAST(character_maximum_length AS UNSIGNED), NULLIF(column_comment, ''), CAST(numeric_precision AS SIGNED), CAST(numeric_scale AS SIGNED), VERSION(), @@sql_mode
         FROM information_schema.columns
         WHERE table_schema = ?
         ORDER BY table_name, ordinal_position
@@ -761,7 +761,7 @@ pub async fn get_all_columns_batch(
             is_pk: key == "PRI",
             is_nullable: null_str == "YES",
             is_auto_increment,
-            is_generated: mysql_row_str_opt(row, 14).is_some(),
+            is_generated: mysql_is_generated(&extra),
             is_invisible: mysql_is_invisible(&extra),
             default_value,
             character_maximum_length,
