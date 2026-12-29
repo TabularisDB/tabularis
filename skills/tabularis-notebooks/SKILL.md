@@ -80,7 +80,8 @@ Optional cell fields:
 - **Referencing cell results:** in SQL, use `{{alias}}` (preferred because it
   survives cell reordering) or 1-based `{{cell_N}}`. In Markdown, use
   `{{value:<cell name>.column}}` (matching the SQL cell's exact unique `name`,
-  e.g. `{{value:Revenue.total}}` — quote names containing `.`, such as
+  e.g. `{{value:Revenue.total}}` — quote names containing `.` and escape
+  backslashes and quotes inside quoted names, e.g.
   `{{value:"Revenue.2026".total}}`; Markdown scalar references resolve `name`,
   not `alias`) or 1-based `{{value:cell_N.column}}`. Do not rely on a cell
   named `cell_N` as a name target: `cell_N` always resolves positionally even
