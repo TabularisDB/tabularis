@@ -30,11 +30,21 @@ interface UseJoinEditModelOptions {
     database?: string | null;
 }
 
+interface LoadedTable {
+    /** The structure; null for a table that couldn't be read. */
+    meta: SourceTableMetadata | null;
+    /**
+     * Set for a failed read: the `column_sources` of the response it failed
+     * for. The next response reads the table again, the same one doesn't.
+     */
+    failedFor?: unknown;
+}
+
 interface LoadedTables {
     /** The scope they were read in: another scope's tables are not used. */
     scopeKey: string;
-    /** Structures by `getSourceTableKey`; null for a table that couldn't be read. */
-    tables: ReadonlyMap<string, SourceTableMetadata | null>;
+    /** Structures by `getSourceTableKey`. */
+    tables: ReadonlyMap<string, LoadedTable>;
 }
 
 /**
@@ -46,7 +56,10 @@ interface LoadedTables {
  *
  * Structures are kept by table and scope, so a page change, a re-run or an
  * auto-refresh of the same query doesn't read them again and the lock icons
- * stay put. They are read again when the scope or the connection changes.
+ * stay put. They are read again when the scope or the connection changes, and
+ * when a `schema-changed` event says the connection's DDL may have changed a
+ * key or a column: a cached primary key must never decide which row is written.
+ * A table that failed to read is retried on the next response, not kept.
  */
 export function useJoinEditModel({
     client,
@@ -60,6 +73,33 @@ export function useJoinEditModel({
     database,
 }: UseJoinEditModelOptions): JoinEditModel | null {
     const [loaded, setLoaded] = useState<LoadedTables | null>(null);
+    // Bumped by a schema change of this connection; part of the scope key, so
+    // the structures read before it are dropped and reads still in flight are
+    // discarded.
+    const [schemaVersion, setSchemaVersion] = useState(0);
+
+    // While editing is disabled the schema subscription below is off, so a DDL
+    // change in that interval would go unheard. Going disabled starts a new
+    // epoch, part of the scope key: what was read before is not used and is
+    // read again when editing resumes.
+    const [epoch, setEpoch] = useState(0);
+    const [wasEnabled, setWasEnabled] = useState(enabled);
+    if (wasEnabled !== enabled) {
+        setWasEnabled(enabled);
+        if (!enabled) setEpoch((e) => e + 1);
+    }
+
+    useEffect(() => {
+        if (!enabled || !connectionId) return;
+        const unlisten = client
+            .subscribe('schema-changed', (payload) => {
+                if (payload.connectionId === connectionId) setSchemaVersion((v) => v + 1);
+            })
+            .catch(() => undefined);
+        return () => {
+            void unlisten.then((stop) => stop?.());
+        };
+    }, [client, connectionId, enabled]);
 
     const sources = enabled ? result?.column_sources : undefined;
     const scopeKey = [
@@ -67,6 +107,8 @@ export function useJoinEditModel({
         contextSchemas.join('\u0000'),
         schema ?? '',
         database ?? '',
+        String(schemaVersion),
+        String(epoch),
     ].join('\u0001');
 
     const tablesToLoad = useMemo(
@@ -77,7 +119,10 @@ export function useJoinEditModel({
     useEffect(() => {
         if (!enabled || !connectionId) return;
         const known = loaded?.scopeKey === scopeKey ? loaded.tables : undefined;
-        const missing = tablesToLoad.filter((ref) => !known?.has(getSourceTableKey(ref)));
+        const missing = tablesToLoad.filter((ref) => {
+            const entry = known?.get(getSourceTableKey(ref));
+            return !entry || (entry.meta === null && entry.failedFor !== sources);
+        });
         if (missing.length === 0) return;
         let cancelled = false;
         void (async () => {
@@ -94,11 +139,11 @@ export function useJoinEditModel({
                             ...(tableSchema ? {schema: tableSchema} : {}),
                             ...(database ? {database} : {}),
                         });
-                        return [getSourceTableKey(ref), {columns}] as const;
+                        return [getSourceTableKey(ref), {meta: {columns}}] as const;
                     } catch (error) {
                         // The table stays read-only; the query itself succeeded.
                         console.warn(`Failed to read the structure of ${ref.table}:`, error);
-                        return [getSourceTableKey(ref), null] as const;
+                        return [getSourceTableKey(ref), {meta: null, failedFor: sources}] as const;
                     }
                 }),
             );
@@ -114,7 +159,7 @@ export function useJoinEditModel({
         return () => {
             cancelled = true;
         };
-    }, [client, connectionId, enabled, tablesToLoad, loaded, scopeKey, schema, database]);
+    }, [client, connectionId, enabled, tablesToLoad, sources, loaded, scopeKey, schema, database]);
 
     return useMemo(() => {
         if (!enabled || !result) return null;
@@ -122,7 +167,7 @@ export function useJoinEditModel({
         // Wait until every table has been read (or has failed).
         if (tablesToLoad.some((ref) => !known?.has(getSourceTableKey(ref)))) return null;
         const tables = new Map<string, SourceTableMetadata>();
-        for (const [key, meta] of known ?? []) if (meta) tables.set(key, meta);
+        for (const [key, entry] of known ?? []) if (entry.meta) tables.set(key, entry.meta);
         return buildJoinEditModel({
             columns: result.columns,
             sources: result.column_sources,

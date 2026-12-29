@@ -57,6 +57,94 @@ describe('McpSafetySection output format', () => {
     });
 });
 
+describe('McpSafetySection MCP switch', () => {
+    const updateSetting = vi.fn();
+    const renderSwitch = (settings: object) => {
+        vi.mocked(useSettings).mockReturnValue({settings, updateSetting} as never);
+        render(<McpSafetySection />);
+        return screen.getByRole('checkbox', {name: 'mcp.safety.accessEnabled'});
+    };
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockInvoke.mockResolvedValue([]);
+    });
+
+    it('comes first, is on for profiles without the setting and explains itself', () => {
+        const access = renderSwitch({});
+
+        expect(access).toBeChecked();
+        expect(access).toHaveAccessibleDescription('mcp.safety.accessEnabledDesc');
+        expect(screen.getAllByRole('checkbox')[0]).toBe(access);
+        expect(screen.getAllByRole('heading')[0]).toHaveTextContent('mcp.safety.accessTitle');
+    });
+
+    it.each([true, false])('changes only the switch when it was %s', async (enabled) => {
+        let settings: Record<string, unknown> = {
+            mcpEnabled: enabled,
+            mcpDisabledConnections: ['prod-1'],
+        };
+        const applySetting = vi.fn((key: string, value: unknown) => {
+            settings = {...settings, [key]: value};
+        });
+        vi.mocked(useSettings).mockImplementation(
+            () => ({settings, updateSetting: applySetting}) as never,
+        );
+        const {rerender} = render(<McpSafetySection />);
+        fireEvent.click(screen.getByRole('checkbox', {name: 'mcp.safety.accessEnabled'}));
+
+        await waitFor(() =>
+            expect(applySetting).toHaveBeenCalledWith('mcpEnabled', !enabled, {
+                alreadySaved: true,
+            }),
+        );
+        expect(applySetting).toHaveBeenCalledTimes(1);
+        expect(mockInvoke).toHaveBeenCalledWith('save_config', {config: {mcpEnabled: !enabled}});
+
+        rerender(<McpSafetySection />);
+        const access = screen.getByRole('checkbox', {name: 'mcp.safety.accessEnabled'});
+        expect((access as HTMLInputElement).checked).toBe(!enabled);
+        expect(settings).toEqual({mcpEnabled: !enabled, mcpDisabledConnections: ['prod-1']});
+    });
+
+    it('shows that it is saving and ignores clicks until that is done', async () => {
+        let finish = () => {};
+        mockInvoke.mockImplementation((command: string) =>
+            command === 'save_config'
+                ? new Promise<void>((resolve) => (finish = resolve))
+                : Promise.resolve([]),
+        );
+        const saves = () => mockInvoke.mock.calls.filter(([command]) => command === 'save_config');
+        const access = renderSwitch({mcpEnabled: true});
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        fireEvent.click(access);
+        expect(await screen.findByRole('status', {name: 'common.loading'})).toBeInTheDocument();
+        fireEvent.click(access);
+        expect(saves()).toHaveLength(1);
+
+        finish();
+        await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
+        expect(updateSetting).toHaveBeenCalledTimes(1);
+        fireEvent.click(access);
+        expect(saves()).toHaveLength(2);
+    });
+
+    it('stays on and says why when turning it off cannot be saved', async () => {
+        mockInvoke.mockImplementation((command: string) =>
+            command === 'save_config' ? Promise.reject('disk full') : Promise.resolve([]),
+        );
+        const access = renderSwitch({mcpEnabled: true});
+        fireEvent.click(access);
+
+        await waitFor(() =>
+            expect(mockShowAlert).toHaveBeenCalledWith('disk full', {kind: 'error'}),
+        );
+        expect(updateSetting).not.toHaveBeenCalled();
+        expect(access).toBeChecked();
+        await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
+    });
+});
+
 describe('McpSafetySection connection access', () => {
     const updateSetting = vi.fn();
 
@@ -144,5 +232,24 @@ describe('McpSafetySection connection access', () => {
             expect(screen.queryByRole('alert')).not.toBeInTheDocument();
             expect(screen.getAllByRole('checkbox', {name: 'Production'})[0]).toBeInTheDocument();
         });
+    });
+});
+
+describe('McpSafetySection undo capture', () => {
+    const updateSetting = vi.fn();
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockInvoke.mockResolvedValue([]);
+    });
+
+    it('is on by default and can be turned off', () => {
+        vi.mocked(useSettings).mockReturnValue({settings: {}, updateSetting} as never);
+        render(<McpSafetySection />);
+
+        const toggle = screen.getByRole('checkbox', {name: 'mcp.safety.undoCapture'});
+        expect(toggle).toBeChecked();
+        fireEvent.click(toggle);
+        expect(updateSetting).toHaveBeenCalledWith('mcpUndoCapture', false);
     });
 });

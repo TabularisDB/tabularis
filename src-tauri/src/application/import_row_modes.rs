@@ -6,10 +6,11 @@
 //! the key is the table's only unique key (MySQL skips insert each missing row
 //! with `INSERT ... WHERE NOT EXISTS`), `MERGE` for SQL Server. Any other
 //! driver, plugin drivers included, gets an `UPDATE` and an `INSERT ...
-//! WHERE NOT EXISTS` per row. Each batch also starts with a count of its rows
-//! whose key already exists, and runs in one transaction, which gives exact
-//! inserted, updated and skipped counts without relying on affected-row
-//! numbers.
+//! WHERE NOT EXISTS` per row, and so does an import that leaves a required
+//! column out (see [`leaves_required_column_out`]). Each batch also starts
+//! with a count of its rows whose key already exists, and runs in one
+//! transaction, which gives exact inserted, updated and skipped counts without
+//! relying on affected-row numbers.
 
 use std::collections::{HashMap, HashSet};
 
@@ -45,13 +46,42 @@ pub enum Strategy {
 /// The strategy for `dialect`. MySQL's `ON DUPLICATE KEY UPDATE` reacts to a
 /// duplicate in any unique key, so it is only used when the import's key is
 /// the table's only one.
-pub fn strategy(dialect: Option<SqlDialect>, key_is_only_unique: bool) -> Strategy {
+///
+/// PostgreSQL, SQLite and MySQL check `NOT NULL` on the proposed row before
+/// they look for a conflict, so with `required_left_out` (see
+/// [`leaves_required_column_out`]) their single statement fails even when every
+/// row exists. The statements per row only insert the rows that are missing.
+pub fn strategy(
+    dialect: Option<SqlDialect>,
+    key_is_only_unique: bool,
+    required_left_out: bool,
+) -> Strategy {
     match dialect {
+        Some(SqlDialect::Postgres | SqlDialect::Sqlite | SqlDialect::Mysql)
+            if required_left_out =>
+        {
+            Strategy::UpdateThenInsert
+        }
         Some(SqlDialect::Postgres | SqlDialect::Sqlite) => Strategy::OnConflict,
         Some(SqlDialect::Mysql) if key_is_only_unique => Strategy::OnDuplicateKey,
         Some(SqlDialect::Mssql) => Strategy::Merge,
         _ => Strategy::UpdateThenInsert,
     }
+}
+
+/// Whether the import leaves out a column that a new row needs a value for:
+/// `NOT NULL`, without a default, and not filled in by the database. A driver
+/// that does not report one of those makes the import write row by row, which
+/// is slower but writes the same rows.
+pub fn leaves_required_column_out(columns: &[String], table_columns: &[TableColumn]) -> bool {
+    table_columns.iter().any(|c| {
+        !c.is_nullable
+            && !c.is_auto_increment
+            && !c.is_generated
+            && c.default_value.is_none()
+            && c.default_sql.is_none()
+            && !columns.contains(&c.name)
+    })
 }
 
 /// The table's unique keys: its primary key, then each unique index that

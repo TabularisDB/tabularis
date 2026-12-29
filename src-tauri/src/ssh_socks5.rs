@@ -221,5 +221,49 @@ where
         .await
 }
 
+/// Client side, for OpenSSH's unauthenticated `-D` listener: asks it to
+/// `CONNECT` to `host:port` (sent as a name, so the SSH server parses it).
+pub async fn connect_without_auth<S>(stream: &mut S, host: &str, port: u16) -> std::io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let protocol = std::io::Error::other::<String>;
+    let host_len = u8::try_from(host.len()).map_err(|_| protocol("host too long".into()))?;
+    stream.write_all(&[VERSION, 1, 0x00]).await?;
+    let mut choice = [0u8; 2];
+    stream.read_exact(&mut choice).await?;
+    if choice != [VERSION, 0x00] {
+        return Err(protocol(format!(
+            "proxy refused no-auth method: {choice:?}"
+        )));
+    }
+
+    let mut request = vec![VERSION, CMD_CONNECT, 0x00, ATYP_DOMAIN, host_len];
+    request.extend_from_slice(host.as_bytes());
+    request.extend_from_slice(&port.to_be_bytes());
+    stream.write_all(&request).await?;
+
+    let mut reply = [0u8; 4];
+    stream.read_exact(&mut reply).await?;
+    if reply[1] != Reply::Succeeded as u8 {
+        return Err(protocol(format!(
+            "proxy could not reach {host}:{port} (reply {})",
+            reply[1]
+        )));
+    }
+    let bound_len = match reply[3] {
+        ATYP_IPV4 => 4,
+        ATYP_IPV6 => 16,
+        ATYP_DOMAIN => {
+            read_length_prefixed(stream).await?;
+            0
+        }
+        other => return Err(protocol(format!("unknown address type {other} in reply"))),
+    };
+    let mut rest = vec![0u8; bound_len + 2];
+    stream.read_exact(&mut rest).await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;

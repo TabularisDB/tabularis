@@ -1,6 +1,6 @@
 import {invoke} from '@tauri-apps/api/core';
 import {getCurrentWindow} from '@tauri-apps/api/window';
-import {describe, expect, it, vi} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import {createPlatformCapabilityNegotiation} from '@/platform/capabilities';
 import {
     TauriPlatformCapabilities,
@@ -20,6 +20,7 @@ const createOperations = (): TauriPlatformOperations => ({
     showMessageDialog: vi.fn(),
     readClipboardText: vi.fn(),
     writeClipboardText: vi.fn(),
+    writeClipboardHtml: vi.fn(),
     writeFileContents: vi.fn(),
     readFileContents: vi.fn(),
     openUrl: vi.fn(),
@@ -310,5 +311,256 @@ describe('TauriPlatformCapabilities host window integration', () => {
         expect(capabilities.currentWindowLabel()).toBe('conn-1');
         expect(capabilities.supports('openStorageLocation')).toBe(true);
         expect(capabilities.supports('linkLocalFolders')).toBe(true);
+    });
+});
+
+describe('TauriPlatformCapabilities clipboard fallback', () => {
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const originalClipboardItem = Object.getOwnPropertyDescriptor(globalThis, 'ClipboardItem');
+    const LINUX_USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64)';
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        if (originalClipboard) {
+            Object.defineProperty(navigator, 'clipboard', originalClipboard);
+        } else {
+            Reflect.deleteProperty(navigator, 'clipboard');
+        }
+        if (originalClipboardItem) {
+            Object.defineProperty(globalThis, 'ClipboardItem', originalClipboardItem);
+        } else {
+            Reflect.deleteProperty(globalThis, 'ClipboardItem');
+        }
+    });
+
+    it('uses native Tauri clipboard operations without calling navigator.clipboard when they succeed', async () => {
+        const operations = createOperations();
+        vi.mocked(operations.readClipboardText).mockResolvedValue('SELECT 1');
+        vi.mocked(operations.writeClipboardText).mockResolvedValue(undefined);
+        vi.mocked(operations.writeClipboardHtml).mockResolvedValue(undefined);
+
+        const navigatorClipboard = {
+            readText: vi.fn(),
+            writeText: vi.fn(),
+            write: vi.fn(),
+        };
+        Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: navigatorClipboard,
+        });
+
+        const capabilities = new TauriPlatformCapabilities(operations);
+
+        await expect(capabilities.readClipboard()).resolves.toBe('SELECT 1');
+        await capabilities.writeClipboard('SELECT 2');
+        await capabilities.writeClipboardHtml('<b>SELECT 3</b>', 'SELECT 3');
+
+        expect(navigatorClipboard.readText).not.toHaveBeenCalled();
+        expect(navigatorClipboard.writeText).not.toHaveBeenCalled();
+        expect(navigatorClipboard.write).not.toHaveBeenCalled();
+    });
+
+    it('falls back to navigator.clipboard on Linux when Tauri clipboard operations reject', async () => {
+        vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(LINUX_USER_AGENT);
+        const operations = createOperations();
+        vi.mocked(operations.readClipboardText).mockRejectedValue(new Error('native read failed'));
+        vi.mocked(operations.writeClipboardText).mockRejectedValue(
+            new Error('native write failed'),
+        );
+        vi.mocked(operations.writeClipboardHtml).mockRejectedValue(
+            new Error('native html write failed'),
+        );
+
+        const navigatorClipboard = {
+            readText: vi.fn().mockResolvedValue('SELECT * FROM fallback'),
+            writeText: vi.fn().mockResolvedValue(undefined),
+            write: vi.fn().mockResolvedValue(undefined),
+        };
+        Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: navigatorClipboard,
+        });
+        class MockClipboardItem {
+            readonly items: Record<string, Blob>;
+            constructor(items: Record<string, Blob>) {
+                this.items = items;
+            }
+        }
+        Object.defineProperty(globalThis, 'ClipboardItem', {
+            configurable: true,
+            value: MockClipboardItem,
+        });
+
+        const capabilities = new TauriPlatformCapabilities(operations);
+
+        await expect(capabilities.readClipboard()).resolves.toBe('SELECT * FROM fallback');
+        await capabilities.writeClipboard('SELECT 42');
+        await capabilities.writeClipboardHtml('<p>SELECT 42</p>', 'SELECT 42');
+
+        expect(navigatorClipboard.readText).toHaveBeenCalledOnce();
+        expect(navigatorClipboard.writeText).toHaveBeenCalledExactlyOnceWith('SELECT 42');
+        expect(navigatorClipboard.write).toHaveBeenCalledOnce();
+        const [writtenItems] = navigatorClipboard.write.mock.calls[0] as [MockClipboardItem[]];
+        expect(writtenItems).toHaveLength(1);
+        expect(Object.keys(writtenItems[0].items)).toEqual(['text/html', 'text/plain']);
+    });
+
+    it.each([
+        ['macOS', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'],
+        ['Windows', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'],
+        ['Android', 'Mozilla/5.0 (Linux; Android 15)'],
+    ])(
+        'does not fall back to navigator.clipboard.readText on %s when Tauri read rejects',
+        async (_platform, userAgent) => {
+            vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(userAgent);
+            const operations = createOperations();
+            vi.mocked(operations.readClipboardText).mockRejectedValue(
+                new Error('The clipboard contents were not available in the requested format'),
+            );
+            vi.mocked(operations.writeClipboardText).mockRejectedValue(
+                new Error('native write failed'),
+            );
+
+            const navigatorClipboard = {
+                readText: vi.fn().mockResolvedValue('should not be read'),
+                writeText: vi.fn().mockResolvedValue(undefined),
+            };
+            Object.defineProperty(navigator, 'clipboard', {
+                configurable: true,
+                value: navigatorClipboard,
+            });
+
+            const capabilities = new TauriPlatformCapabilities(operations);
+
+            await expect(capabilities.readClipboard()).rejects.toThrow(
+                'The clipboard contents were not available in the requested format',
+            );
+            expect(navigatorClipboard.readText).not.toHaveBeenCalled();
+
+            // Write fallback stays enabled across platforms.
+            await capabilities.writeClipboard('SELECT 1');
+            expect(navigatorClipboard.writeText).toHaveBeenCalledExactlyOnceWith('SELECT 1');
+        },
+    );
+
+    it('falls back to navigator.clipboard.writeText for writeClipboardHtml when ClipboardItem is unavailable', async () => {
+        const operations = createOperations();
+        vi.mocked(operations.writeClipboardHtml).mockRejectedValue(
+            new Error('native html write failed'),
+        );
+
+        const navigatorClipboard = {
+            writeText: vi.fn().mockResolvedValue(undefined),
+        };
+        Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: navigatorClipboard,
+        });
+        Reflect.deleteProperty(globalThis, 'ClipboardItem');
+
+        const capabilities = new TauriPlatformCapabilities(operations);
+        await capabilities.writeClipboardHtml('<table><tr><td>1</td></tr></table>', '1');
+
+        expect(navigatorClipboard.writeText).toHaveBeenCalledExactlyOnceWith('1');
+    });
+
+    it('rethrows when Tauri clipboard fails and navigator.clipboard is unavailable', async () => {
+        vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(LINUX_USER_AGENT);
+        const operations = createOperations();
+        vi.mocked(operations.readClipboardText).mockRejectedValue(new Error('native read error'));
+        vi.mocked(operations.writeClipboardText).mockRejectedValue(new Error('native write error'));
+        vi.mocked(operations.writeClipboardHtml).mockRejectedValue(new Error('native html error'));
+        Reflect.deleteProperty(navigator, 'clipboard');
+
+        const capabilities = new TauriPlatformCapabilities(operations);
+
+        await expect(capabilities.readClipboard()).rejects.toThrow('native read error');
+        await expect(capabilities.writeClipboard('SELECT 1')).rejects.toThrow('native write error');
+        await expect(capabilities.writeClipboardHtml('<b>1</b>', '1')).rejects.toThrow(
+            'native html error',
+        );
+    });
+
+    it('rethrows when both Tauri clipboard and navigator.clipboard fallback reject', async () => {
+        vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(LINUX_USER_AGENT);
+        const operations = createOperations();
+        vi.mocked(operations.readClipboardText).mockRejectedValue(new Error('native read error'));
+        vi.mocked(operations.writeClipboardText).mockRejectedValue(new Error('native write error'));
+        vi.mocked(operations.writeClipboardHtml).mockRejectedValue(new Error('native html error'));
+
+        const navigatorClipboard = {
+            readText: vi.fn().mockRejectedValue(new Error('browser read denied')),
+            writeText: vi.fn().mockRejectedValue(new Error('browser write denied')),
+            write: vi.fn().mockRejectedValue(new Error('browser html denied')),
+        };
+        Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: navigatorClipboard,
+        });
+        class MockClipboardItem {
+            readonly items: Record<string, Blob>;
+            constructor(items: Record<string, Blob>) {
+                this.items = items;
+            }
+        }
+        Object.defineProperty(globalThis, 'ClipboardItem', {
+            configurable: true,
+            value: MockClipboardItem,
+        });
+
+        const capabilities = new TauriPlatformCapabilities(operations);
+
+        await expect(capabilities.readClipboard()).rejects.toThrow('browser read denied');
+        await expect(capabilities.writeClipboard('SELECT 1')).rejects.toThrow(
+            'browser write denied',
+        );
+        await expect(capabilities.writeClipboardHtml('<b>1</b>', '1')).rejects.toThrow(
+            'browser html denied',
+        );
+    });
+
+    it('rejects disabled clipboard capabilities without invoking operations or navigator.clipboard', async () => {
+        const operations = createOperations();
+        const navigatorClipboard = {
+            readText: vi.fn(),
+            writeText: vi.fn(),
+            write: vi.fn(),
+        };
+        Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: navigatorClipboard,
+        });
+        const negotiation = createPlatformCapabilityNegotiation('tauri', {
+            readClipboard: {
+                supported: false,
+                adaptation: 'unsupported',
+                reason: 'Disabled',
+            },
+            writeClipboard: {
+                supported: false,
+                adaptation: 'unsupported',
+                reason: 'Disabled',
+            },
+        });
+        const capabilities = new TauriPlatformCapabilities(operations, negotiation);
+
+        await expect(capabilities.readClipboard()).rejects.toMatchObject({
+            code: 'PLATFORM_CAPABILITY_UNSUPPORTED',
+            capability: 'readClipboard',
+        });
+        await expect(capabilities.writeClipboard('SELECT 1')).rejects.toMatchObject({
+            code: 'PLATFORM_CAPABILITY_UNSUPPORTED',
+            capability: 'writeClipboard',
+        });
+        await expect(capabilities.writeClipboardHtml('<b>1</b>', '1')).rejects.toMatchObject({
+            code: 'PLATFORM_CAPABILITY_UNSUPPORTED',
+            capability: 'writeClipboard',
+        });
+        expect(operations.readClipboardText).not.toHaveBeenCalled();
+        expect(operations.writeClipboardText).not.toHaveBeenCalled();
+        expect(operations.writeClipboardHtml).not.toHaveBeenCalled();
+        expect(navigatorClipboard.readText).not.toHaveBeenCalled();
+        expect(navigatorClipboard.writeText).not.toHaveBeenCalled();
+        expect(navigatorClipboard.write).not.toHaveBeenCalled();
     });
 });

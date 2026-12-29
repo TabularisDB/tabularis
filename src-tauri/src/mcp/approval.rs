@@ -4,7 +4,7 @@
 use crate::config::DEFAULT_MCP_APPROVAL_MODE;
 use crate::models::McpApprovalMode;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum QueryApproval {
     Required,
     ProtectedRead,

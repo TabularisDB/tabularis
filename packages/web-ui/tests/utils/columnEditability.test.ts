@@ -6,11 +6,19 @@ import {
     collectSourceTables,
     countTableInstances,
     countTableReferences,
+    listsTableAs,
+    findSiblingRowIdentities,
     getSourceTableKey,
     hasDerivedTable,
     hasGrouping,
     hasSetOperation,
+    isJoinCellLocked,
     isSelectStatement,
+    JoinUpdateConflictError,
+    joinWriteCells,
+    removeJoinCellCopies,
+    planJoinUpdates,
+    resolveJoinChange,
     uniqueColumnLabels,
     type JoinEditInput,
     type SourceTableMetadata,
@@ -155,6 +163,103 @@ describe('statement checks', () => {
         expect(
             hasDerivedTable('SELECT * FROM a WHERE a.id IN (SELECT id FROM b) ORDER BY a.id'),
         ).toBe(false);
+    });
+
+    it('tells which alias and schema a table is listed under', () => {
+        const sql = 'SELECT * FROM `shop`.`orders` AS o JOIN users ON 1 LEFT JOIN v_orders v ON 1';
+        const listed = (table: string, alias: string, schema?: string) =>
+            listsTableAs(sql, {table, alias, schema}, 'shop');
+        expect(listed('orders', 'o', 'shop')).toBe(true);
+        expect(listed('orders', 'v')).toBe(false);
+        expect(listed('users', 'users', 'shop')).toBe(true);
+        expect(listed('v_orders', 'v')).toBe(true);
+        // A same-named view elsewhere is reported with the base table's schema.
+        expect(listed('orders', 'o', 'crm')).toBe(false);
+        expect(listed('users', 'users', 'crm')).toBe(false);
+        expect(listsTableAs('SELECT * FROM orders', {table: 'orders', alias: 'orders'})).toBe(true);
+        expect(listsTableAs('SELECT * FROM orders o', {table: 'orders', alias: 'orders'})).toBe(
+            false,
+        );
+    });
+
+    it('reads quoted aliases and qualifiers whole', () => {
+        const listed = (sql: string, alias: string, schema?: string) =>
+            listsTableAs(sql, {table: 'orders', alias, schema}, 'shop');
+        expect(listed('SELECT * FROM orders AS `order source`', 'order source')).toBe(true);
+        expect(listed('SELECT * FROM orders AS `order source`', 'order')).toBe(false);
+        expect(listed('SELECT * FROM orders `it``s`', 'it`s')).toBe(true);
+        expect(listed('SELECT * FROM orders "my_alias"', 'my_alias')).toBe(true);
+        // MySQL reads a double-quoted text with a space as a string.
+        expect(listed('SELECT * FROM orders "my alias"', 'my alias')).toBe(false);
+        expect(listed('SELECT * FROM orders [my alias]', 'my alias')).toBe(true);
+        // A quoted clause word is a real alias.
+        expect(listed('SELECT * FROM orders `where`', 'where')).toBe(true);
+        expect(listed('SELECT * FROM `my-shop`.orders o', 'o', 'my-shop')).toBe(true);
+        expect(listed('SELECT * FROM `my-shop`.orders o', 'o', 'shop')).toBe(false);
+    });
+
+    it('does not read a listing inside a string', () => {
+        const listed = (sql: string) => listsTableAs(sql, {table: 'orders', alias: 'v'});
+        expect(listed('SELECT v.id, "FROM orders v" FROM v_swap_d v')).toBe(false);
+        expect(listed("SELECT v.id, 'FROM orders v' FROM v_swap_d v")).toBe(false);
+        // Only the reading without backslash escapes ends the string early.
+        expect(listed("SELECT 'a\\', orders v, \\'' FROM v_swap_d v")).toBe(false);
+        expect(listed('SELECT v.id FROM "orders" v')).toBe(true);
+        expect(listed('SELECT v.id FROM orders v WHERE v.note = "FROM x y"')).toBe(true);
+    });
+
+    it('does not read a listing inside a comment', () => {
+        const listed = (sql: string, dialect = 'mysql') =>
+            listsTableAs(sql, {table: 'orders', alias: 'v'}, null, dialect);
+        const join = 'FROM v_swap_d v JOIN users u ON u.id = v.user_id';
+        expect(listed(`SELECT v.user_id, u.name\n# FROM orders v\n${join}`)).toBe(false);
+        expect(listed(`SELECT v.user_id, u.name ${join} # , orders v`)).toBe(false);
+        expect(listed(`SELECT v.user_id, u.name\n-- FROM orders v\n${join}`)).toBe(false);
+        expect(listed(`SELECT v.user_id, u.name /* FROM orders v */ ${join}`)).toBe(false);
+        // PostgreSQL allows a nested comment.
+        expect(listed('SELECT 1 /* /* */ FROM orders v */ FROM t', 'postgres')).toBe(false);
+
+        // A # in a string or a quoted name doesn't start a comment.
+        expect(listed("SELECT '#', v.id FROM orders v")).toBe(true);
+        expect(listed('SELECT "#", v.id FROM orders v')).toBe(true);
+        expect(listed('SELECT v.id AS `#` FROM orders v')).toBe(true);
+        expect(listed("SELECT v.id FROM orders v WHERE v.note = '# x'")).toBe(true);
+        // In PostgreSQL # is an operator.
+        expect(listed('SELECT 1 # 2 FROM orders v', 'postgres')).toBe(true);
+        expect(listed('SELECT 1 # 2 FROM orders v')).toBe(false);
+    });
+
+    it('reads a comma as a table separator only in a FROM list', () => {
+        const listed = (sql: string, schema?: string) =>
+            listsTableAs(sql, {table: 'orders', alias: 'v', schema}, 'shop');
+        // MySQL: "a\", orders v, \"" is one string.
+        expect(listed('SELECT "a\\", orders v, \\"" FROM v_swap_d v')).toBe(false);
+        expect(listed('SELECT "a\\"", orders v FROM v_swap_d v')).toBe(false);
+        expect(listed('SELECT "a"", orders v" FROM v_swap_d v')).toBe(false);
+        expect(listed('SELECT "x\\"FROM", orders v FROM v_swap_d v')).toBe(false);
+        expect(listed('SELECT v.id, orders v FROM v_swap_d v')).toBe(false);
+        expect(listed("SELECT 'x', orders v FROM v_swap_d v")).toBe(false);
+        expect(listed('SELECT (SELECT 1 FROM t), orders v FROM v_swap_d v')).toBe(false);
+        expect(listed('SELECT * FROM v_swap_d v ORDER BY v.id, orders v')).toBe(false);
+        expect(listed('WITH x AS (SELECT a, orders v FROM t) SELECT * FROM x')).toBe(false);
+        expect(listed('SELECT * FROM t WHERE t.id IN (1, orders v)')).toBe(false);
+
+        expect(listed('SELECT * FROM customers c, orders v')).toBe(true);
+        expect(listed('SELECT * FROM customers c, rpt.orders v', 'rpt')).toBe(true);
+        expect(listed('SELECT * FROM customers c, rpt.orders v', 'shop')).toBe(false);
+        expect(listed('SELECT * FROM a JOIN b ON f(a.x, b.y), orders v')).toBe(true);
+        expect(listed('SELECT * FROM (SELECT a, b FROM c) d, orders v')).toBe(true);
+        expect(listed('SELECT (SELECT 1 FROM t) AS n FROM `a,b` x, orders v')).toBe(true);
+        expect(listed('SELECT * FROM "a"",b" x, orders v')).toBe(true);
+        expect(listed('SELECT * FROM [a, b] x, orders AS v')).toBe(true);
+    });
+
+    it('does not count a column named like the table', () => {
+        expect(countTableReferences('SELECT id, orders FROM t', 'orders')).toBe(0);
+        expect(countTableReferences('SELECT orders FROM t', 'orders')).toBe(0);
+        expect(listsTableAs('SELECT id, orders FROM t', {table: 'orders', alias: 'orders'})).toBe(
+            false,
+        );
     });
 
     it('counts how often a table is listed', () => {
@@ -618,5 +723,323 @@ describe('plugins that report no alias or no schema', () => {
 
     it('sees LATERAL after a comma as a derived table', () => {
         expect(hasDerivedTable('SELECT * FROM orders o, LATERAL (SELECT 1) x')).toBe(true);
+    });
+});
+
+describe('isJoinCellLocked', () => {
+    // A LEFT JOIN: the second row has no customer.
+    const model = buildJoinEditModel(joinInput())!;
+    const rows: unknown[][] = [
+        [1, 10, 7, 'Ann'],
+        [2, 20, null, null],
+    ];
+
+    it('locks locked columns in every row', () => {
+        expect(isJoinCellLocked(model, rows[0], 0)).toBe(true);
+        expect(isJoinCellLocked(model, rows[0], 2)).toBe(true);
+    });
+
+    it('opens editable columns', () => {
+        expect(isJoinCellLocked(model, rows[0], 1)).toBe(false);
+        expect(isJoinCellLocked(model, rows[0], 3)).toBe(false);
+    });
+
+    it('locks the cells of a table that has no row, and only those', () => {
+        expect(isJoinCellLocked(model, rows[1], 3)).toBe(true);
+        expect(isJoinCellLocked(model, rows[1], 1)).toBe(false);
+    });
+});
+
+describe('findSiblingRowIdentities', () => {
+    // Three orders of one customer, and a second customer: a 1:N join.
+    const model = buildJoinEditModel(joinInput())!;
+    const rows: unknown[][] = [
+        [1, 10, 7, 'Ann'],
+        [2, 20, 7, 'Ann'],
+        [3, 30, 7, 'Ann'],
+        [4, 40, 8, 'Bob'],
+    ];
+    const identityOf = (row: unknown[]) => ({id: row[0], 'id (2)': row[2]});
+
+    it('finds the other rows that show the same parent row', () => {
+        const siblings = findSiblingRowIdentities(model, rows, identityOf(rows[0]), 'name');
+
+        expect(siblings).toEqual([identityOf(rows[1]), identityOf(rows[2])]);
+    });
+
+    it('finds nothing for a column of the child table', () => {
+        expect(findSiblingRowIdentities(model, rows, identityOf(rows[0]), 'total')).toEqual([]);
+    });
+
+    it('finds nothing for a row that is shown once', () => {
+        expect(findSiblingRowIdentities(model, rows, identityOf(rows[3]), 'name')).toEqual([]);
+    });
+
+    it('finds nothing for a locked column', () => {
+        expect(findSiblingRowIdentities(model, rows, identityOf(rows[0]), 'id')).toEqual([]);
+    });
+
+    it('needs no siblings when only the parent table is editable', () => {
+        const parentOnly = buildJoinEditModel(
+            joinInput({
+                columns: ['total', 'id', 'name'],
+                sources: [
+                    src('orders', 'total', {table_alias: 'o'}),
+                    src('customers', 'id', {table_alias: 'c'}),
+                    src('customers', 'name', {table_alias: 'c'}),
+                ],
+            }),
+        )!;
+        const parentRows: unknown[][] = [
+            [10, 7, 'Ann'],
+            [20, 7, 'Ann'],
+        ];
+
+        // The identity is the customer's key alone, so both rows share it.
+        expect(parentOnly.pkLabels).toEqual(['id']);
+        expect(findSiblingRowIdentities(parentOnly, parentRows, {id: 7}, 'name')).toEqual([]);
+    });
+});
+
+describe('planJoinUpdates', () => {
+    const model = buildJoinEditModel(joinInput())!;
+
+    it('writes each change to the table it came from', () => {
+        const updates = planJoinUpdates(model, [
+            {pkVal: {id: 1, 'id (2)': 7}, colName: 'total', newVal: 99},
+            {pkVal: {id: 1, 'id (2)': 7}, colName: 'name', newVal: 'Anna'},
+        ]);
+
+        expect(updates.map((u) => [u.target.table, u.pkMap, u.column, u.newVal])).toEqual([
+            ['orders', {id: 1}, 'total', 99],
+            ['customers', {id: 7}, 'name', 'Anna'],
+        ]);
+    });
+
+    it('writes a parent row once, however many result rows show it', () => {
+        const updates = planJoinUpdates(model, [
+            {pkVal: {id: 1, 'id (2)': 7}, colName: 'name', newVal: 'Anna'},
+            {pkVal: {id: 2, 'id (2)': 7}, colName: 'name', newVal: 'Anna'},
+            {pkVal: {id: 3, 'id (2)': 7}, colName: 'name', newVal: 'Anna'},
+        ]);
+
+        expect(updates).toHaveLength(1);
+        expect(updates[0]).toMatchObject({column: 'name', pkMap: {id: 7}, newVal: 'Anna'});
+    });
+
+    it('skips locked columns, unknown labels and rows without a key', () => {
+        expect(
+            planJoinUpdates(model, [
+                {pkVal: {id: 1, 'id (2)': 7}, colName: 'id', newVal: 5},
+                {pkVal: {id: 1, 'id (2)': 7}, colName: 'nope', newVal: 5},
+                {pkVal: {id: 1, 'id (2)': null}, colName: 'name', newVal: 'x'},
+            ]),
+        ).toEqual([]);
+    });
+
+    it('keeps a change to NULL', () => {
+        const updates = planJoinUpdates(model, [
+            {pkVal: {id: 1, 'id (2)': 7}, colName: 'total', newVal: null},
+        ]);
+
+        expect(updates[0].newVal).toBeNull();
+    });
+
+    it('keeps a primary key column called __proto__ as an own field', () => {
+        const odd: SourceTableMetadata = {
+            columns: [col('__proto__', {is_pk: true}), col('name')],
+        };
+        const oddModel = buildJoinEditModel(
+            joinInput({
+                columns: ['id', 'total', '__proto__', 'name'],
+                sources: [
+                    src('orders', 'id', {table_alias: 'o'}),
+                    src('orders', 'total', {table_alias: 'o'}),
+                    src('odd', '__proto__', {table_alias: 'x'}),
+                    src('odd', 'name', {table_alias: 'x'}),
+                ],
+                tables: tables([
+                    [src('orders', 'id'), orders],
+                    [src('odd', 'id'), odd],
+                ]),
+            }),
+        )!;
+
+        const [update] = planJoinUpdates(oddModel, [
+            {
+                pkVal: Object.fromEntries([
+                    ['id', 1],
+                    ['__proto__', 5],
+                ]),
+                colName: 'name',
+                newVal: 'x',
+            },
+        ]);
+
+        expect(Object.keys(update.pkMap)).toEqual(['__proto__']);
+        expect(Object.getOwnPropertyDescriptor(update.pkMap, '__proto__')?.value).toBe(5);
+    });
+
+    describe('a table that appears twice (self-join)', () => {
+        const employees: SourceTableMetadata = {
+            columns: [col('id', {is_pk: true}), col('name'), col('manager_id')],
+        };
+        const selfModel = buildJoinEditModel(
+            joinInput({
+                columns: ['id', 'name', 'id', 'name'],
+                sources: [
+                    src('employees', 'id', {table_alias: 'e'}),
+                    src('employees', 'name', {table_alias: 'e'}),
+                    src('employees', 'id', {table_alias: 'm'}),
+                    src('employees', 'name', {table_alias: 'm'}),
+                ],
+                tables: tables([[src('employees', 'id'), employees]]),
+                sql: 'SELECT e.id, e.name, m.id, m.name FROM employees e JOIN employees m ON m.id = e.manager_id',
+            }),
+        )!;
+        // Employee 1 is `e` in the first row and the manager `m` in the second.
+        const asEmployee = {pkVal: {id: 1, 'id (2)': 2}, colName: 'name'};
+        const asManager = {pkVal: {id: 3, 'id (2)': 1}, colName: 'name (2)'};
+
+        it('writes a row shown under both aliases once when the values agree', () => {
+            const updates = planJoinUpdates(selfModel, [
+                {...asEmployee, newVal: 'Ann'},
+                {...asManager, newVal: 'Ann'},
+            ]);
+
+            expect(updates).toHaveLength(1);
+            expect(updates[0]).toMatchObject({pkMap: {id: 1}, column: 'name', newVal: 'Ann'});
+        });
+
+        it('refuses two different values for the same row and column', () => {
+            expect(() =>
+                planJoinUpdates(selfModel, [
+                    {...asEmployee, newVal: 'Ann'},
+                    {...asManager, newVal: 'Anna'},
+                ]),
+            ).toThrow(JoinUpdateConflictError);
+        });
+
+        it('names the table and column it refuses', () => {
+            const conflict = (() => {
+                try {
+                    planJoinUpdates(selfModel, [
+                        {...asEmployee, newVal: 'Ann'},
+                        {...asManager, newVal: 'Anna'},
+                    ]);
+                } catch (e) {
+                    return e;
+                }
+            })();
+
+            expect(conflict).toMatchObject({table: 'employees', column: 'name'});
+        });
+
+        it('keeps different rows apart', () => {
+            const updates = planJoinUpdates(selfModel, [
+                {...asEmployee, newVal: 'Ann'},
+                {pkVal: {id: 3, 'id (2)': 2}, colName: 'name (2)', newVal: 'Bo'},
+            ]);
+
+            expect(updates.map((u) => u.pkMap)).toEqual([{id: 1}, {id: 2}]);
+        });
+    });
+});
+
+describe('resolveJoinChange', () => {
+    const model = buildJoinEditModel(joinInput())!;
+
+    it('resolves a change the save writes', () => {
+        expect(
+            resolveJoinChange(model, {
+                pkVal: {id: 1, 'id (2)': 7},
+                colName: 'name',
+                newVal: 'Anna',
+            }),
+        ).toMatchObject({column: 'name', pkMap: {id: 7}});
+    });
+
+    it('returns null for what the save drops, so the caller can keep it pending', () => {
+        expect(
+            resolveJoinChange(model, {pkVal: {id: 1, 'id (2)': 7}, colName: 'id', newVal: 5}),
+        ).toBeNull();
+        expect(
+            resolveJoinChange(model, {
+                pkVal: {id: 1, 'id (2)': null},
+                colName: 'name',
+                newVal: 'x',
+            }),
+        ).toBeNull();
+    });
+});
+
+describe('removeJoinCellCopies', () => {
+    const model = buildJoinEditModel(joinInput())!;
+    const entry = (id: number, changes: Record<string, unknown>) => ({
+        pkOriginalValue: {id, 'id (2)': 7},
+        changes,
+    });
+    // Orders 1 and 2 belong to customer 7: the name edit is staged on both rows.
+    const pending = {
+        a: entry(1, {name: 'Anna', total: '99'}),
+        b: entry(2, {name: 'Anna'}),
+        c: entry(3, {name: 'Bo'}),
+    };
+
+    it('clears a table row cell on every result row that shows it', () => {
+        const cells = joinWriteCells(model, [
+            {pkVal: {id: 1, 'id (2)': 7}, colName: 'name', newVal: 'Anna'},
+        ]);
+
+        const next = removeJoinCellCopies(model, pending, cells);
+
+        // The copy on order 2 goes; order 1 keeps the edit nobody wrote (`total`)
+        // and order 3 keeps a different value for the same cell.
+        expect(next).toEqual({a: entry(1, {total: '99'}), c: entry(3, {name: 'Bo'})});
+    });
+
+    it('leaves the input alone and ignores changes the save would drop', () => {
+        const cells = joinWriteCells(model, [
+            {pkVal: {id: 1, 'id (2)': 7}, colName: 'id', newVal: 5},
+        ]);
+
+        expect(cells.size).toBe(0);
+        expect(removeJoinCellCopies(model, pending, cells)).toEqual(pending);
+        expect(pending.a.changes).toEqual({name: 'Anna', total: '99'});
+    });
+
+    it('clears every selected value of a cell a self-join shows under two aliases', () => {
+        const employees: SourceTableMetadata = {
+            columns: [col('id', {is_pk: true}), col('name')],
+        };
+        const selfModel = buildJoinEditModel(
+            joinInput({
+                columns: ['id', 'name', 'id', 'name'],
+                sources: [
+                    src('employees', 'id', {table_alias: 'e'}),
+                    src('employees', 'name', {table_alias: 'e'}),
+                    src('employees', 'id', {table_alias: 'm'}),
+                    src('employees', 'name', {table_alias: 'm'}),
+                ],
+                tables: tables([[src('employees', 'id'), employees]]),
+                sql: 'SELECT e.id, e.name, m.id, m.name FROM employees e CROSS JOIN employees m',
+            }),
+        )!;
+        const at = (e: number, m: number, changes: Record<string, unknown>) => ({
+            pkOriginalValue: {id: e, 'id (2)': m},
+            changes,
+        });
+        // Employee 1 is `e` on rows (1,1) and (1,2) and `m` on (1,1) and (2,1).
+        const pendingSelf = {
+            r11: at(1, 1, {name: 'Ann', 'name (2)': 'Bo'}),
+            r12: at(1, 2, {name: 'Ann'}),
+            r21: at(2, 1, {'name (2)': 'Bo'}),
+        };
+        const cells = joinWriteCells(selfModel, [
+            {pkVal: pendingSelf.r11.pkOriginalValue, colName: 'name', newVal: 'Ann'},
+            {pkVal: pendingSelf.r11.pkOriginalValue, colName: 'name (2)', newVal: 'Bo'},
+        ]);
+
+        expect(removeJoinCellCopies(selfModel, pendingSelf, cells)).toEqual({});
     });
 });

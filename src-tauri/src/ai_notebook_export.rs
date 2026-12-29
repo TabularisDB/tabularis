@@ -61,19 +61,21 @@ fn build_notebook(
     let mut query_index = 1usize;
     for ev in events {
         match ev.tool.as_str() {
-            "run_query" => {
+            "run_query" | "start_query" => {
                 if let Some(query) = ev.query.as_deref() {
                     let name = derive_cell_name(query, query_index);
                     cells.push(NotebookCellExport {
                         cell_type: "sql".to_string(),
                         content: query.to_string(),
                         name: Some(name),
-                        schema: ev.connection_name.clone(),
+                        // The cell's database override. The connection isn't
+                        // one: its name is in the header.
+                        schema: ev.database.clone(),
                     });
                     query_index += 1;
                 }
             }
-            "list_tables" | "describe_table" => {
+            "list_schemas" | "list_objects" | "list_tables" | "describe_table" => {
                 cells.push(NotebookCellExport {
                     cell_type: "markdown".to_string(),
                     content: build_metadata_cell(ev),

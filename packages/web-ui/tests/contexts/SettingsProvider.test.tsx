@@ -516,6 +516,33 @@ describe('SettingsProvider', () => {
         );
     });
 
+    it.each([
+        [false, false],
+        [undefined, true],
+    ])('migrates old settings with MCP access saved as %s', async (saved, expected) => {
+        localStorage.setItem('tabularis_settings', JSON.stringify({queryLimit: 100}));
+        vi.mocked(invoke).mockImplementation((cmd: string) =>
+            Promise.resolve(cmd === 'get_config' ? {mcpEnabled: saved} : {}),
+        );
+        const {result} = renderHook(() => useSettings(), {
+            wrapper: ({children}: {children: React.ReactNode}) =>
+                React.createElement(SettingsProvider, null, children),
+        });
+
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+        expect(result.current.settings.mcpEnabled).toBe(expected);
+        expect(invoke).toHaveBeenCalledWith('save_config', {
+            config: expect.objectContaining({resultPageSize: 100, mcpEnabled: expected}),
+        });
+
+        vi.mocked(invoke).mockClear();
+        await act(() =>
+            result.current.updateSetting('mcpEnabled', !expected, {alreadySaved: true}),
+        );
+        expect(result.current.settings.mcpEnabled).toBe(!expected);
+        expect(invoke).not.toHaveBeenCalledWith('save_config', expect.anything());
+    });
+
     it('should treat null/undefined aiEnabled as false', async () => {
         vi.mocked(invoke).mockImplementation((cmd: string) => {
             if (cmd === 'get_config') {
@@ -616,6 +643,73 @@ describe('SettingsProvider', () => {
         expect(invoke).toHaveBeenCalledWith('save_config', {
             config: {resultPageSize: 200},
         });
+    });
+
+    it('atomically persists a batch patch via updateSettings in one save_config call', async () => {
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(SettingsProvider, null, children);
+
+        const {result} = renderHook(() => useSettings(), {wrapper});
+
+        await waitFor(() => {
+            expect(result.current.isLoading).toBe(false);
+        });
+
+        await act(async () => {
+            await result.current.updateSettings({
+                formatterPreset: 'compact',
+                formatterKeywordCase: 'lower',
+                formatterDenseOperators: true,
+                formatterInsertSemicolons: true,
+            });
+        });
+
+        expect(invoke).toHaveBeenCalledWith('save_config', {
+            config: {
+                formatterPreset: 'compact',
+                formatterKeywordCase: 'lower',
+                formatterDenseOperators: true,
+                formatterInsertSemicolons: true,
+            },
+        });
+        expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'save_config')).toHaveLength(
+            1,
+        );
+        expect(result.current.settings.formatterPreset).toBe('compact');
+        expect(result.current.settings.formatterKeywordCase).toBe('lower');
+        expect(result.current.settings.formatterDenseOperators).toBe(true);
+        expect(result.current.settings.formatterInsertSemicolons).toBe(true);
+    });
+
+    it('leaves local state unchanged and rejects when updateSettings fails to persist', async () => {
+        vi.mocked(invoke).mockImplementation((cmd: string) => {
+            if (cmd === 'get_config') return Promise.resolve({});
+            if (cmd === 'save_config') return Promise.reject(new Error('disk full'));
+            if (cmd === 'check_ai_key') return Promise.resolve(false);
+            if (cmd === 'get_ai_models') return Promise.resolve({});
+            return Promise.reject(new Error(`Unexpected command: ${cmd}`));
+        });
+
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(SettingsProvider, null, children);
+
+        const {result} = renderHook(() => useSettings(), {wrapper});
+
+        await waitFor(() => {
+            expect(result.current.isLoading).toBe(false);
+        });
+
+        await expect(
+            act(async () => {
+                await result.current.updateSettings({
+                    formatterPreset: 'compact',
+                    formatterDenseOperators: true,
+                });
+            }),
+        ).rejects.toThrow('disk full');
+
+        expect(result.current.settings.formatterPreset).toBe('tabularis-default');
+        expect(result.current.settings.formatterDenseOperators).toBe(false);
     });
 
     it("resolves an updater-function value against the current setting, not a stale render's snapshot", async () => {

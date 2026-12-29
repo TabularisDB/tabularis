@@ -1060,6 +1060,13 @@ pub fn build_paginated_query_for(
     }
 }
 
+/// `SELECT COUNT(*)` over `query`. The `)` goes on its own line so a trailing
+/// `--` or `#` comment cannot hide it.
+pub fn build_count_query(query: &str) -> String {
+    let body = query.trim().trim_end_matches(';');
+    format!("SELECT COUNT(*) FROM ({body}\n) as count_wrapper")
+}
+
 fn trim_trailing_statement_terminator(query: &str, rules: ScanRules) -> &str {
     let original_end = query.trim_end().len();
     let mut end = query.len();

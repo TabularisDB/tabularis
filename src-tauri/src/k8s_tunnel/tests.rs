@@ -233,6 +233,86 @@ mod command_construction_tests {
         let contexts = get_k8s_contexts(&options).expect("empty output is still successful");
         assert!(contexts.is_empty());
     }
+
+    #[test]
+    fn proxy_drops_both_no_proxy_spellings() {
+        let options = K8sCommandOptions::new(None, None).with_proxy("socks5://127.0.0.1:1".into());
+        let command = kubectl_command(&options);
+        let envs: Vec<_> = command.get_envs().collect();
+        for name in ["NO_PROXY", "no_proxy"] {
+            assert!(
+                envs.contains(&(std::ffi::OsStr::new(name), None)),
+                "{name} is not removed: {envs:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn proxy_refuses_a_kubeconfig_proxy_url() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let kubectl = dir.path().join("kubectl");
+        // `config view` reports a proxy-url; anything else would succeed.
+        std::fs::write(
+            &kubectl,
+            "#!/bin/sh\n[ \"$1\" = config ] && echo socks5://corp:1080\nexit 0\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&kubectl, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let path = Some(kubectl.display().to_string());
+        let proxied =
+            K8sCommandOptions::new(path.clone(), None).with_proxy("socks5://127.0.0.1:1".into());
+        let error = get_k8s_namespaces("prod", &proxied).expect_err("proxy-url must be refused");
+        assert!(error.contains("proxy-url socks5://corp:1080"), "{error}");
+        // Without the SSH proxy, the kubeconfig's own route is fine.
+        get_k8s_namespaces("prod", &K8sCommandOptions::new(path, None)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn proxy_refuses_a_loopback_api_server() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let kubectl = dir.path().join("kubectl");
+        std::fs::write(
+            &kubectl,
+            "#!/bin/sh\n[ \"$1\" = config ] && printf '\\nhttps://127.0.0.1:6443\\n'\nexit 0\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&kubectl, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let proxied = K8sCommandOptions::new(Some(kubectl.display().to_string()), None)
+            .with_proxy("socks5://127.0.0.1:1".into());
+        let error = get_k8s_namespaces("kind", &proxied).expect_err("loopback must be refused");
+        assert!(error.contains("https://127.0.0.1:6443"), "{error}");
+    }
+
+    #[test]
+    fn loopback_api_servers_are_recognised() {
+        use super::command::is_loopback_server;
+        for server in [
+            "https://127.0.0.1:6443",
+            "https://localhost:6443/",
+            "https://[::1]:6443",
+            "http://127.0.0.2",
+            "https://[::ffff:127.0.0.1]:6443",
+        ] {
+            assert!(is_loopback_server(server), "{server}");
+        }
+        for server in [
+            "https://10.0.0.1:6443",
+            "https://api.localhost",
+            "https://k8s.example.com",
+            "",
+            "https://[fd00::1]:443",
+        ] {
+            assert!(!is_loopback_server(server), "{server}");
+        }
+    }
 }
 
 mod path_validation_tests {

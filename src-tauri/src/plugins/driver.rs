@@ -11,6 +11,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::{mpsc, oneshot, OnceCell};
 
+use crate::drivers::cancellable::{drop_on_cancel, Cancellable, CancellableQuery};
 use crate::drivers::driver_trait::{
     BatchProgressFn, DatabaseDriver, DatabaseSqlCapabilities, DatabaseSqlExportOptions,
     DatabaseSqlExportResult, DatabaseSqlImportResult, PluginManifest, QuerySession,
@@ -82,16 +83,21 @@ fn json_kind(value: &Value) -> &'static str {
 /// `QueryResult` has no such field, while its own `rows`/`columns` live one
 /// level down under `result`. A non-bool flag reads as `false`, as in
 /// [`parse_batch_response`].
-fn parse_query_response(value: Value) -> Result<(QueryResult, bool), String> {
-    if let Some(object) = value.as_object() {
-        if let (Some(result), Some(flag)) = (object.get("result"), object.get("in_transaction")) {
-            let parsed: QueryResult =
-                serde_json::from_value(result.clone()).map_err(|e| e.to_string())?;
-            return Ok((parsed, flag.as_bool().unwrap_or(false)));
-        }
-    }
-    let parsed: QueryResult = serde_json::from_value(value).map_err(|e| e.to_string())?;
-    Ok((parsed, false))
+///
+/// The result is moved out of the reply, not cloned, so a large result set
+/// is never held twice while it is decoded.
+fn parse_query_response(mut value: Value) -> Result<(QueryResult, bool), String> {
+    let wrapper_flag = value
+        .as_object()
+        .filter(|object| object.contains_key("result"))
+        .and_then(|object| object.get("in_transaction"))
+        .map(|flag| flag.as_bool().unwrap_or(false));
+    let (result, in_transaction) = match wrapper_flag {
+        Some(in_transaction) => (value["result"].take(), in_transaction),
+        None => (value, false),
+    };
+    let parsed: QueryResult = serde_json::from_value(result).map_err(|e| e.to_string())?;
+    Ok((parsed, in_transaction))
 }
 
 /// Read a `classify_query` response: `{ "kind": "select" | "write" | "ddl" |
@@ -187,21 +193,20 @@ fn check_manual_commit_reply(
 /// carrying the same array plus whether the session is still inside an
 /// explicit transaction. Both stay valid permanently so the two repos can
 /// be updated in either order.
-fn parse_batch_response(value: Value) -> Result<(Vec<BatchStatementResult>, bool), String> {
-    if let Some(object) = value.as_object() {
-        if let Some(results) = object.get("results") {
-            let statements: Vec<BatchStatementResult> =
-                serde_json::from_value(results.clone()).map_err(|e| e.to_string())?;
-            let in_transaction = object
+fn parse_batch_response(mut value: Value) -> Result<(Vec<BatchStatementResult>, bool), String> {
+    let (results, in_transaction) = match value.get_mut("results").map(Value::take) {
+        Some(results) => {
+            let in_transaction = value
                 .get("in_transaction")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            return Ok((statements, in_transaction));
+            (results, in_transaction)
         }
-    }
+        None => (value, false),
+    };
     let statements: Vec<BatchStatementResult> =
-        serde_json::from_value(value).map_err(|e| e.to_string())?;
-    Ok((statements, false))
+        serde_json::from_value(results).map_err(|e| e.to_string())?;
+    Ok((statements, in_transaction))
 }
 
 /// A manager task may be aborted after its outer shutdown bound. If that
@@ -539,6 +544,22 @@ impl PluginProcess {
     }
 
     async fn call_detailed(&self, method: &str, params: Value) -> Result<Value, PluginCallError> {
+        let timeout = match method {
+            "export_database_sql" | "import_database_sql" => {
+                crate::plugins::call_timeout::without_default(&self.plugin_id)
+            }
+            _ => crate::plugins::call_timeout::for_plugin(&self.plugin_id),
+        };
+        self.call_within(method, params, timeout).await
+    }
+
+    /// `timeout: None` waits for the response indefinitely.
+    async fn call_within(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Option<Duration>,
+    ) -> Result<Value, PluginCallError> {
         if let Some(settings) = &self.initialization_settings {
             self.initialized
                 .get_or_init(|| async {
@@ -561,12 +582,6 @@ impl PluginProcess {
                 })
                 .await;
         }
-        let timeout = match method {
-            "export_database_sql" | "import_database_sql" => {
-                crate::plugins::call_timeout::for_database_transfer(&self.plugin_id)
-            }
-            _ => crate::plugins::call_timeout::for_plugin(&self.plugin_id),
-        };
         self.send_request(method, params, timeout).await
     }
 
@@ -646,6 +661,31 @@ pub struct RpcDriver {
     connection_params: Option<ConnectionParams>,
 }
 
+/// The database sent while a connection selects none ("all databases").
+///
+/// The connection's own `default_database` comes first: a flat
+/// multi-database plugin that declares `connection_fields.database`
+/// asks for it on the Databases tab (SurrealDB signs in to that
+/// `namespace/database`). Otherwise the engine's maintenance database —
+/// the same convention the built-in Postgres driver already uses for
+/// `get_databases` (`drivers/postgres/mod.rs`) — but only for engines
+/// known to have one; other engines get an empty database so their own
+/// plugin can apply whatever default makes sense for them.
+pub(crate) fn fallback_database(engine: Option<&str>, params: &ConnectionParams) -> String {
+    if let Some(database) = params
+        .default_database
+        .as_deref()
+        .map(str::trim)
+        .filter(|database| !database.is_empty())
+    {
+        return database.to_string();
+    }
+    match engine {
+        Some("postgres" | "postgresql") => "postgres".to_string(),
+        _ => String::new(),
+    }
+}
+
 impl RpcDriver {
     pub async fn new(
         manifest: PluginManifest,
@@ -670,6 +710,21 @@ impl RpcDriver {
             metadata_cache: Arc::new(ConnectionMetadataCache::default()),
             connection_params: None,
         })
+    }
+
+    /// The RPC that runs a read under the protection `params` asks for.
+    fn read_only_method(&self, params: &ConnectionParams) -> Result<&'static str, String> {
+        if self.manifest.capabilities.readonly {
+            return Ok("execute_query");
+        }
+        if self.manifest.capabilities.read_only_queries {
+            return Ok("execute_read_only_query");
+        }
+        // Preserve legacy MCP behaviour when no connection policy was set.
+        if !params.read_only {
+            return Ok("execute_query");
+        }
+        Err("This plugin does not support protected read-only queries".into())
     }
 
     /// SQL-building methods carry no connection parameters in their trait
@@ -729,7 +784,7 @@ impl RpcDriver {
     /// `primary()` returns `db` unchanged, so this is a no-op.
     ///
     /// When there's no selection at all (empty "all databases" / an empty
-    /// `Multiple`), fall back to [`Self::fallback_database`].
+    /// `Multiple`), fall back to [`fallback_database`].
     fn with_primary_database(&self, params: &ConnectionParams) -> ConnectionParams {
         let mut params = params.clone();
         // Approval is a host policy, not a driver connection setting.
@@ -746,42 +801,20 @@ impl RpcDriver {
             // Only resolve an empty primary to the fallback database so
             // the pool can connect; leave a non-empty Multiple intact.
             if params.database.primary().is_empty() {
-                params.database = DatabaseSelection::Single(self.fallback_database(&params));
+                params.database = DatabaseSelection::Single(fallback_database(
+                    self.manifest.engine.as_deref(),
+                    &params,
+                ));
             }
             return params;
         }
 
         let dbname = match params.database.primary() {
-            "" => self.fallback_database(&params),
+            "" => fallback_database(self.manifest.engine.as_deref(), &params),
             primary => primary.to_string(),
         };
         params.database = DatabaseSelection::Single(dbname);
         params
-    }
-
-    /// The database sent while a connection selects none ("all databases").
-    ///
-    /// The connection's own `default_database` comes first: a flat
-    /// multi-database plugin that declares `connection_fields.database`
-    /// asks for it on the Databases tab (SurrealDB signs in to that
-    /// `namespace/database`). Otherwise the engine's maintenance database —
-    /// the same convention the built-in Postgres driver already uses for
-    /// `get_databases` (`drivers/postgres/mod.rs`) — but only for engines
-    /// known to have one; other engines get an empty database so their own
-    /// plugin can apply whatever default makes sense for them.
-    fn fallback_database(&self, params: &ConnectionParams) -> String {
-        if let Some(database) = params
-            .default_database
-            .as_deref()
-            .map(str::trim)
-            .filter(|database| !database.is_empty())
-        {
-            return database.to_string();
-        }
-        match self.manifest.engine.as_deref() {
-            Some("postgres" | "postgresql") => "postgres".to_string(),
-            _ => String::new(),
-        }
     }
 
     /// Run `commit_session` or `rollback_session`. Only a driver that
@@ -1406,20 +1439,10 @@ impl DatabaseDriver for RpcDriver {
         page: u32,
         schema: Option<&str>,
     ) -> Result<QueryResult, String> {
-        if self.manifest.capabilities.readonly {
-            return self.execute_query(params, query, limit, page, schema).await;
-        }
-        if !self.manifest.capabilities.read_only_queries {
-            // Preserve legacy MCP behaviour when no connection policy was set.
-            if !params.read_only {
-                return self.execute_query(params, query, limit, page, schema).await;
-            }
-            return Err("This plugin does not support protected read-only queries".into());
-        }
         let result = self
             .process
             .call(
-                "execute_read_only_query",
+                self.read_only_method(params)?,
                 json!({
                     "params": self.with_primary_database(params), "query": query, "limit": limit,
                     "page": page, "schema": schema,
@@ -1429,6 +1452,35 @@ impl DatabaseDriver for RpcDriver {
             .map_err(|error| error.to_string())?;
         // No execute_query fallback: a missing RPC or protection error fails closed.
         serde_json::from_value(result).map_err(|error| error.to_string())
+    }
+
+    /// A plugin gets a `cancel` notification for the dropped call and must not
+    /// answer it, so a cancellation is never confirmed here. The caller has a
+    /// time limit of its own, so the default call timeout doesn't apply.
+    async fn execute_cancellable(
+        &self,
+        query: CancellableQuery<'_>,
+        cancel: &crate::commands::TransactionalCancelSignal,
+    ) -> Result<Cancellable<QueryResult>, String> {
+        let method = if query.read_only {
+            self.read_only_method(query.params)?
+        } else {
+            "execute_query"
+        };
+        let arguments = json!({
+            "params": self.with_primary_database(query.params), "query": query.query,
+            "limit": query.limit, "page": 1, "schema": query.schema,
+        });
+        let timeout = crate::plugins::call_timeout::without_default(&self.process.plugin_id);
+        let run = async {
+            let result = self
+                .process
+                .call_within(method, arguments, timeout)
+                .await
+                .map_err(|error| error.to_string())?;
+            serde_json::from_value(result).map_err(|error| error.to_string())
+        };
+        drop_on_cancel(cancel, run).await
     }
 
     async fn classify_query(
@@ -1573,10 +1625,38 @@ impl DatabaseDriver for RpcDriver {
             // `session_id` and answers with a bare array, which
             // `parse_batch_response` already accepts. Only a missing
             // `execute_query_batch` reaches the per-statement fallback, which
-            // runs outside the session: never for Manual commit.
+            // never runs for Manual commit.
             Err(e) if is_method_not_found(&e) => {
                 if session.is_some_and(|s| s.manual_commit) {
                     return Err(MANUAL_COMMIT_NEEDS_BATCH.to_string());
+                }
+                // Opted-in drivers scope properties to the session ID on
+                // individual calls, including the reads following SET/RESET.
+                let capabilities = &self.manifest.capabilities;
+                if let Some(session) = session
+                    .filter(|_| capabilities.readonly && capabilities.readonly_session_properties)
+                {
+                    let mut results = Vec::with_capacity(queries.len());
+                    for (index, query) in queries.iter().enumerate() {
+                        let start = std::time::Instant::now();
+                        let outcome = self
+                            .execute_query_in_session(
+                                params,
+                                query,
+                                limit,
+                                page,
+                                schema,
+                                Some(session),
+                            )
+                            .await
+                            .map(|(result, _)| result);
+                        let result = BatchStatementResult::from_outcome(start, outcome);
+                        if let Some(cb) = on_progress {
+                            cb(index, &result);
+                        }
+                        results.push(result);
+                    }
+                    return Ok((results, false));
                 }
                 let results = self
                     .execute_batch(params, queries, limit, page, schema, on_progress)
@@ -1854,6 +1934,42 @@ impl DatabaseDriver for RpcDriver {
     ) -> Result<u64, String> {
         let res = self.process.call("update_record", json!({ "params": self.with_primary_database(params), "table": table, "pk_map": pk_map, "col_name": col_name, "new_val": new_val, "schema": schema, "max_blob_size": max_blob_size })).await?;
         serde_json::from_value(res).map_err(|e| e.to_string())
+    }
+
+    async fn update_record_with_expected(
+        &self,
+        params: &ConnectionParams,
+        table: &str,
+        pk_map: &std::collections::HashMap<String, serde_json::Value>,
+        col_name: &str,
+        new_val: serde_json::Value,
+        expected_values: Option<&std::collections::HashMap<String, serde_json::Value>>,
+        schema: Option<&str>,
+        max_blob_size: u64,
+    ) -> Result<u64, String> {
+        if self.manifest.capabilities.optimistic_concurrency {
+            if let Some(expected) = expected_values {
+                let res = self
+                    .process
+                    .call(
+                        "update_record",
+                        json!({
+                            "params": self.with_primary_database(params),
+                            "table": table,
+                            "pk_map": pk_map,
+                            "col_name": col_name,
+                            "new_val": new_val,
+                            "expected_values": expected,
+                            "schema": schema,
+                            "max_blob_size": max_blob_size
+                        }),
+                    )
+                    .await?;
+                return serde_json::from_value(res).map_err(|e| e.to_string());
+            }
+        }
+        self.update_record(params, table, pk_map, col_name, new_val, schema, max_blob_size)
+            .await
     }
 
     async fn delete_record(
@@ -3068,6 +3184,45 @@ mod tests {
         assert!(results.is_empty());
     }
 
+    #[tokio::test]
+    async fn opted_in_batch_fallback_sends_every_statement_to_the_same_session() {
+        let mut driver = test_driver_detailed(|rpc| {
+            assert_eq!(rpc.params["session_id"], "property-tab");
+            match rpc.method.as_str() {
+                "execute_query_batch" => {
+                    Err(PluginCallError::Remote(crate::plugins::rpc::JsonRpcError {
+                        code: -32601,
+                        message: "Method not found".into(),
+                    }))
+                }
+                "execute_query" => Ok(json!({
+                    "columns": ["sql"], "rows": [[rpc.params["query"]]], "affected_rows": 0
+                })),
+                unexpected => panic!("unexpected RPC: {unexpected}"),
+            }
+        });
+        driver.manifest.capabilities.readonly = true;
+        driver.manifest.capabilities.readonly_session_properties = true;
+        let queries = ["SET SESSION x = 1".into(), "SHOW SESSION".into()];
+        let (results, in_transaction) = driver
+            .execute_batch_in_session(
+                &ConnectionParams::default(),
+                &queries,
+                None,
+                1,
+                None,
+                Some(QuerySession::auto_commit("property-tab")),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(!in_transaction);
+        assert_eq!(results.len(), queries.len());
+        for (result, query) in results.into_iter().zip(queries) {
+            assert_eq!(result.result.unwrap().rows, vec![vec![json!(query)]]);
+        }
+    }
+
     // Simulate the redis-rust selection behavior: DB 0 has no keys, DB 3
     // contains a key. Querying through a multi-DB connection must select the
     // requested database, not the first database in the connection list.
@@ -3179,6 +3334,12 @@ mod tests {
             ssh_key_passphrase: None,
             ssh_allow_passphrase_prompt: None,
             ssh_jump_chain: Vec::new(),
+            docker_container: None,
+            docker_compose_project: None,
+            docker_compose_service: None,
+            docker_network: None,
+            docker_relay: None,
+            k8s_ssh_mode: None,
             unix_socket_path: None,
             save_in_keychain: None,
             credential_profile_id: None,
@@ -3200,6 +3361,10 @@ mod tests {
             connect_timeout_secs: None,
             query_timeout_secs: None,
             use_iam_auth: None,
+            iam_auto_generate_token: None,
+            iam_aws_profile: None,
+            iam_aws_region: None,
+            iam_prompt_mfa: None,
             extra: HashMap::new(),
             connection_id: Some("conn-1".to_string()),
             proxy: None,
@@ -3711,121 +3876,6 @@ mod tests {
             *seen.lock().expect("progress lock"),
             vec![(0, true), (1, false)]
         );
-    }
-
-    #[test]
-    fn parse_query_response_accepts_a_bare_query_result() {
-        // The shape a plugin built before session pinning answers with.
-        let value = serde_json::json!({
-            "columns": ["id"],
-            "rows": [[1]],
-            "affected_rows": 0,
-            "pagination": null
-        });
-        let (result, in_transaction) =
-            parse_query_response(value).expect("bare QueryResult is a valid response");
-        assert_eq!(result.columns, vec!["id".to_string()]);
-        assert!(!in_transaction);
-    }
-
-    #[test]
-    fn parse_query_response_reads_the_session_aware_wrapper() {
-        let value = serde_json::json!({
-            "result": {
-                "columns": ["id"],
-                "rows": [[1]],
-                "affected_rows": 0,
-                "pagination": null
-            },
-            "in_transaction": true
-        });
-        let (result, in_transaction) =
-            parse_query_response(value).expect("wrapper form is a valid response");
-        assert_eq!(result.columns, vec!["id".to_string()]);
-        assert!(in_transaction);
-    }
-
-    #[test]
-    fn parse_session_error_reads_a_failed_statement_and_its_state() {
-        let failed =
-            serde_json::json!({ "error": "deferred FK violated", "in_transaction": false });
-        assert_eq!(
-            parse_session_error(&failed),
-            Some(("deferred FK violated".to_string(), false))
-        );
-        // A result wrapper, or a bare result, is not an error.
-        let ok = serde_json::json!({ "result": { "columns": [] }, "in_transaction": true });
-        assert_eq!(parse_session_error(&ok), None);
-        let bare = serde_json::json!({ "columns": ["error"], "rows": [] });
-        assert_eq!(parse_session_error(&bare), None);
-    }
-
-    #[test]
-    fn parse_query_response_reads_a_null_flag_as_false() {
-        let value = serde_json::json!({
-            "result": {
-                "columns": ["id"],
-                "rows": [[1]],
-                "affected_rows": 0,
-                "pagination": null
-            },
-            "in_transaction": null
-        });
-        let (result, in_transaction) =
-            parse_query_response(value).expect("a null flag still marks the wrapper");
-        assert_eq!(result.columns, vec!["id".to_string()]);
-        assert!(!in_transaction);
-    }
-
-    #[test]
-    fn parse_query_response_treats_a_result_column_as_a_bare_result() {
-        // A query selecting a column literally named "result" must not be
-        // mistaken for the wrapper, which is why the wrapper is recognised
-        // by `in_transaction` being present too.
-        let value = serde_json::json!({
-            "columns": ["result"],
-            "rows": [["ok"]],
-            "affected_rows": 0,
-            "pagination": null,
-            "result": "not a wrapper"
-        });
-        let (result, in_transaction) =
-            parse_query_response(value).expect("a result column is not a wrapper");
-        assert_eq!(result.columns, vec!["result".to_string()]);
-        assert!(!in_transaction);
-    }
-
-    #[test]
-    fn parse_batch_response_accepts_a_bare_array() {
-        // The shape a plugin built before session pinning answers with.
-        let value = serde_json::json!([
-            { "result": null, "error": "boom", "execution_time_ms": 1.5 }
-        ]);
-        let (results, in_transaction) =
-            parse_batch_response(value).expect("bare array is a valid response");
-        assert_eq!(results.len(), 1);
-        assert!(!in_transaction);
-    }
-
-    #[test]
-    fn parse_batch_response_reads_the_session_aware_object() {
-        let value = serde_json::json!({
-            "results": [{ "result": null, "error": "boom", "execution_time_ms": 1.5 }],
-            "in_transaction": true
-        });
-        let (results, in_transaction) =
-            parse_batch_response(value).expect("object form is a valid response");
-        assert_eq!(results.len(), 1);
-        assert!(in_transaction);
-    }
-
-    #[test]
-    fn parse_batch_response_defaults_in_transaction_to_false() {
-        let value = serde_json::json!({ "results": [] });
-        let (results, in_transaction) =
-            parse_batch_response(value).expect("object without the flag is valid");
-        assert!(results.is_empty());
-        assert!(!in_transaction);
     }
 
     #[tokio::test]
@@ -4910,6 +4960,10 @@ mod read_only_tests;
 #[cfg(test)]
 #[path = "manual_commit_tests.rs"]
 mod manual_commit_tests;
+
+#[cfg(test)]
+#[path = "response_decoding_tests.rs"]
+mod response_decoding_tests;
 
 #[cfg(test)]
 #[path = "startup_tests.rs"]

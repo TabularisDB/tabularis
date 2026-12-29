@@ -3,6 +3,7 @@ import {
     booleanLiteralWithStyle,
     declaredBooleanLiterals,
     quoteSqlString,
+    quoteSqlStringAnyMode,
     sqlBooleanLiteral,
     quoteSqlStringWithStyle,
     stringEscapeStyle,
@@ -105,6 +106,31 @@ describe('sqlLiteral', () => {
                     `${style}: ${JSON.stringify(input)}`,
                 ).toBe(expected);
             }
+        });
+    });
+
+    describe('quoteSqlStringAnyMode', () => {
+        it('writes MySQL text with a backslash or NUL as a UTF-8 hex literal', () => {
+            for (const driver of ['mysql', 'mariadb', caps('mysql')]) {
+                expect(quoteSqlStringAnyMode('C:\\new\\', driver)).toBe(
+                    "_utf8mb4 X'433a5c6e65775c'",
+                );
+            }
+            expect(quoteSqlStringAnyMode("it\\'s", 'mysql')).toBe("_utf8mb4 X'69745c2773'");
+            expect(quoteSqlStringAnyMode('a\0b', 'mysql')).toBe("_utf8mb4 X'610062'");
+            expect(quoteSqlStringAnyMode('é😀\\', 'mysql')).toBe("_utf8mb4 X'c3a9f09f98805c'");
+        });
+
+        it('keeps the plain form for MySQL text without a backslash or NUL', () => {
+            expect(quoteSqlStringAnyMode("O'Brien\nline", 'mysql')).toBe("'O''Brien\nline'");
+            expect(quoteSqlStringAnyMode('', 'mariadb')).toBe("''");
+        });
+
+        it('leaves other drivers unchanged', () => {
+            for (const driver of ['postgres', 'sqlite', 'mssql', null, undefined]) {
+                expect(quoteSqlStringAnyMode("O'B\\\0", driver)).toBe("'O''B\\\0'");
+            }
+            expect(quoteSqlStringAnyMode("O'B\\", GOOGLESQL_CAPS)).toBe("'O\\'B\\\\'");
         });
     });
 

@@ -68,7 +68,7 @@ async fn owned_driver(
     Ok(driver)
 }
 
-fn read_secrets(
+pub(crate) fn read_secrets(
     runtime: &RuntimeContext,
     plugin_id: &str,
     connection_id: &str,

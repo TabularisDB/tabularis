@@ -118,6 +118,10 @@ defineTransportContractSuite('Tauri adapter mock', serializationFixture, async (
             });
             return APPROVAL_PREVIEW;
         }
+        if (command === 'undo_ai_write') {
+            expect(request).toEqual({eventId: 'event-contract'});
+            return {status: 'conflict', keys: ['id = 42'], total: 1};
+        }
         if (command === 'get_mcp_status') {
             expect(request).toBeUndefined();
             return [

@@ -292,6 +292,9 @@ export function defineTransportContractSuite(
                 }),
             ).resolves.toEqual(APPROVAL_PREVIEW);
             await expect(
+                harness.transport.call('undo_ai_write', {eventId: 'event-contract'}),
+            ).resolves.toEqual({status: 'conflict', keys: ['id = 42'], total: 1});
+            await expect(
                 harness.transport.call('delete_ai_key', {provider: 'openai'}),
             ).resolves.toBeNull();
         });
@@ -1257,6 +1260,10 @@ async function handleRequest(
                 editedQuery: 'DELETE FROM orders WHERE id = 2',
             },
             response: APPROVAL_PREVIEW,
+        },
+        undo_ai_write: {
+            request: {eventId: 'event-contract'},
+            response: {status: 'conflict', keys: ['id = 42'], total: 1},
         },
         delete_ai_key: {
             request: {provider: 'openai'},

@@ -100,13 +100,9 @@ jobs:
           tag="nightly-$(date -u +%Y%m%d)-${validated_sha:0:7}"
           echo "Building $tag from $validated_sha (previous nightly: ${last_tag:-none})."
 
-          # Nightlies carry the NEXT patch version as their base, so a nightly
-          # supersedes the current stable (SemVer: a prerelease sorts BELOW its
-          # own base, so `0.15.0-<n>` < `0.15.0` and would never be offered;
-          # `0.15.1-<n>` > `0.15.0` and is). Any real next stable (patch, minor,
-          # or major) is >= this base and cleanly supersedes the nightly. A
-          # stable release then "promotes" the channel by shipping that base
-          # without the prerelease suffix.
+          # A release commit can reach main before its signed installers go
+          # public. Keep nightlies below that stable until it is published:
+          # 0.37.0 < 0.38.0-1 < 0.38.0 < 0.38.1-1.
           #
           # The prerelease identifier MUST be a SINGLE NUMERIC value: Tauri's MSI
           # (WiX) and NSIS bundlers reject non-numeric or multi-part prerelease
@@ -120,8 +116,19 @@ jobs:
           # version, or the upcoming stable would never supersede it.
           base=$(gh api "repos/$GH_REPO/contents/src-tauri/tauri.conf.json?ref=$validated_sha" \
             --jq '.content' | base64 -d | jq -r '.version' | cut -d- -f1)
-          IFS=. read -r major minor patch <<<"$base"
-          next="$major.$minor.$((patch + 1))"
+          # Check this exact tag. A tag alone, a draft or a prerelease does
+          # not make the stable version available to the updater.
+          published=$(gh api graphql -f owner="${GH_REPO%/*}" -f repo="${GH_REPO#*/}" -f tag="v$base" \
+            -f query='query($owner: String!, $repo: String!, $tag: String!) {
+              repository(owner: $owner, name: $repo) {
+                release(tagName: $tag) { isDraft isPrerelease }
+              }
+            }' --jq '.data.repository.release | .isDraft == false and .isPrerelease == false')
+          next="$base"
+          if [ "$published" = true ]; then
+            IFS=. read -r major minor patch <<<"$base"
+            next="$major.$minor.$((patch + 1))"
+          fi
 
           # Counter is scoped to the base: it increments while the base stays
           # put and restarts at 1 as soon as a stable release moves it (0.17.1-3

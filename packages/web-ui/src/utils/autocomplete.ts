@@ -71,7 +71,7 @@ export function needsKeywordCaseRetrigger(
 
 // Lightweight column cache with TTL and size limits
 interface CachedColumns {
-    data: Array<{label: string; detail: string; isPk?: boolean}>;
+    data: Array<{label: string; detail: string; isPk?: boolean; isInvisible?: boolean}>;
     timestamp: number;
     ttl: number;
 }
@@ -228,6 +228,7 @@ export const getTableColumns = async (
             label: c.name,
             detail: c.data_type,
             ...(c.is_pk ? {isPk: true} : {}),
+            ...(c.is_invisible ? {isInvisible: true} : {}),
         }));
 
         // Cache with a short TTL for empty results (structurally empty table/view) so we

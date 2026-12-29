@@ -22,7 +22,7 @@ pnpm typecheck:web-e2e
 
 if [[ "${TABULARIS_E2E_SKIP_BUILD:-0}" != "1" ]]; then
   pnpm --filter @tabularis/web-ui build
-  cargo build --manifest-path src-tauri/Cargo.toml
+  cargo build --manifest-path src-tauri/Cargo.toml --no-default-features --bin tabularis
 fi
 
 if [[ -z "${PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH:-}" && -x /usr/bin/chromium ]]; then
