@@ -373,7 +373,7 @@ describe('update navigation', () => {
             const search = screen.getByRole('searchbox');
             fireEvent.change(search, {target: {value: 'Interprete'}});
             fireEvent.keyDown(search, {key: 'Enter'});
-            expect(screen.getByText('Loading...')).toBeVisible();
+            expect(screen.getByText(i18n.t('common.loading'))).toBeVisible();
             const input = await screen.findByPlaceholderText(
                 i18n.t('settings.plugins.pluginSettings.interpreterPlaceholder'),
             );

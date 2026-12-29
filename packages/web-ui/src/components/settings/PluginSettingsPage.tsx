@@ -36,6 +36,7 @@ interface PluginSettingsPageProps {
 }
 
 export function PluginSettingsPage({pluginId, onReady}: PluginSettingsPageProps) {
+    const {t} = useTranslation();
     const client = useTabularisClient();
     const {allDrivers} = useDrivers();
     const [manifest, setManifest] = useState<PluginManifest | undefined>(() =>
