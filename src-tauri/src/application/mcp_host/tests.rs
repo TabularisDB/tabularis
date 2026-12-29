@@ -137,6 +137,32 @@ args = ["--mcp"]
 }
 
 #[test]
+fn detects_and_validates_grok_toml_config() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let config_path = temp_dir.path().join("config.toml");
+
+    fs::write(
+        &config_path,
+        r#"
+[mcp_servers.tabularis]
+command = "/Applications/Tabularis.app/tabularis"
+args = ["--mcp"]
+"#,
+    )
+    .unwrap();
+    assert!(is_client_installed("grok", &config_path));
+
+    for invalid in [
+        "[mcp_servers]\nother = 'tabularis'",
+        "[mcp_servers]\ntabularis = \"/app/tabularis\"",
+        "[mcp_servers.tabularis",
+    ] {
+        fs::write(&config_path, invalid).unwrap();
+        assert!(!is_client_installed("grok", &config_path), "{invalid}");
+    }
+}
+
+#[test]
 fn detects_codex_single_quoted_and_inline_tables() {
     let temp_dir = tempfile::tempdir().unwrap();
     let config_path = temp_dir.path().join("config.toml");
@@ -213,6 +239,7 @@ fn missing_config_files_are_not_installed() {
     let missing_path = temp_dir.path().join("missing");
 
     assert!(!is_client_installed("codex", &missing_path));
+    assert!(!is_client_installed("grok", &missing_path));
     assert!(!is_client_installed("claude_code", &missing_path));
 }
 
