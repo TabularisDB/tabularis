@@ -2170,6 +2170,7 @@
     "selectColumn": "Selecionar Coluna",
     "deselectColumn": "Desmarcar Coluna",
     "freezeThroughColumn": "Congelar até esta coluna",
+    "showAsDateTime": "Mostrar como data/hora",
     "unfreezeColumns": "Descongelar colunas",
     "freezeThroughRow": "Congelar até esta linha",
     "unfreezeRows": "Descongelar linhas",
@@ -3150,6 +3151,7 @@
       "includedInReport": "Incluído no relatório",
       "excludedFromReport": "Excluído do relatório",
       "reportOutdated": "Desatualizado",
+      "refreshOutdatedResult": "Execute esta célula novamente para usar as entradas atuais.",
       "reportNoOutput": "Sem resultados ainda. Execute o notebook para carregar.",
       "reportEmpty": "Nenhuma célula está incluída neste relatório.",
       "scalarRef": {

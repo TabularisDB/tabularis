@@ -2204,6 +2204,7 @@
     "selectColumn": "تحديد العمود",
     "deselectColumn": "إلغاء تحديد العمود",
     "freezeThroughColumn": "تثبيت حتى هذا العمود",
+    "showAsDateTime": "إظهار كتاريخ/وقت",
     "unfreezeColumns": "إلغاء تثبيت الأعمدة",
     "freezeThroughRow": "تثبيت حتى هذا الصف",
     "unfreezeRows": "إلغاء تثبيت الصفوف",
@@ -3223,6 +3224,7 @@
       "includedInReport": "مضمَّنة في التقرير",
       "excludedFromReport": "مستبعدة من التقرير",
       "reportOutdated": "قديمة",
+      "refreshOutdatedResult": "أعد تشغيل هذه الخلية لاستخدام المدخلات الحالية.",
       "reportNoOutput": "لا توجد مخرجات بعد. شغِّل الدفتر لتحميل النتائج.",
       "reportEmpty": "لا توجد خلايا مضمَّنة في هذا التقرير.",
       "scalarRef": {
