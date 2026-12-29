@@ -91,8 +91,9 @@ Advertise **only** capabilities backed by working handlers. Never turn on
 until their RPC contract is implemented.
 
 Watch flags that default to `true` when omitted: `manage_tables`,
-`connection_string`, `table_export`, and `table_import`. Set them to `false`
-explicitly when unsupported.
+`alter_primary_key`, `connection_string`, `server_session_cancel` (when
+`server_sessions` is enabled), `table_export`, and `table_import`. Set them to
+`false` explicitly when unsupported.
 
 ### Write support
 
