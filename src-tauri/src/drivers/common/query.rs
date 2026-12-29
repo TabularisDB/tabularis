@@ -426,10 +426,11 @@ pub struct ScanRules {
     /// A negative `LIMIT` count means no limit (SQLite only; MySQL and
     /// PostgreSQL reject it, and that error must reach the user).
     pub negative_limit_unbounded: bool,
-    /// `[...]` quotes a name, up to the first `]`, and `?` or `?NNN` is a
-    /// parameter that ends the word before it (SQLite only; in PostgreSQL `[`
-    /// is an array subscript and `?` an operator, and MySQL has no bracket
-    /// quoting).
+    /// `[...]` quotes a name, up to the first `]`; `?` or `?NNN` is a
+    /// parameter that ends the word before it; and a parameter's Tcl-style
+    /// suffix, as in `$name(text)`, is part of the parameter (SQLite only; in
+    /// PostgreSQL `[` is an array subscript and `?` an operator, and MySQL
+    /// has no bracket quoting).
     pub sqlite_syntax: bool,
 }
 
@@ -524,14 +525,55 @@ fn sqlite_bracket_end(chars: &[(usize, char)], start: usize) -> usize {
         .map_or(chars.len(), |offset| start + offset + 2)
 }
 
+/// If a SQLite parameter with a Tcl-style suffix, such as `$name(text)`,
+/// starts at `chars[i]`, the index just past its `)`. The name follows `$`,
+/// `:`, `@` or `#` and may hold `::`. The suffix runs to the first `)` and
+/// holds no whitespace; its text is the parameter's own, not SQL. A `$`
+/// inside a word opens nothing (`a$b` is a name).
+fn sqlite_parameter_suffix_end(chars: &[(usize, char)], i: usize) -> Option<usize> {
+    let is_name_char =
+        |ch: char| ch.is_ascii_alphanumeric() || ch == '_' || ch == '$' || !ch.is_ascii();
+    let first = chars.get(i)?.1;
+    if !matches!(first, '$' | ':' | '@' | '#') {
+        return None;
+    }
+    if first == '$' && i > 0 && is_name_char(chars[i - 1].1) {
+        return None;
+    }
+    let mut j = i + 1;
+    let mut name_chars = 0;
+    while let Some(&(_, ch)) = chars.get(j) {
+        if is_name_char(ch) {
+            name_chars += 1;
+            j += 1;
+        } else if ch == ':' && chars.get(j + 1).is_some_and(|&(_, next)| next == ':') {
+            j += 2;
+        } else {
+            break;
+        }
+    }
+    if name_chars == 0 || chars.get(j).map(|&(_, ch)| ch) != Some('(') {
+        return None;
+    }
+    let mut end = j + 1;
+    while let Some(&(_, ch)) = chars.get(end) {
+        match ch {
+            ')' => return Some(end + 1),
+            ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r' => return None,
+            _ => end += 1,
+        }
+    }
+    None
+}
+
 /// Simple SQL tokenizer that respects:
 /// - Single-quoted strings ('...')
 /// - Double-quoted identifiers ("...")
 /// - Backtick-quoted identifiers (`...`)
 /// - PostgreSQL dollar-quoted strings (`$$...$$`) for drivers without `#`
 ///   comments
-/// - SQLite's bracket-quoted identifiers (`[...]`) and `?` / `?NNN`
-///   parameters, with `rules.sqlite_syntax`
+/// - SQLite's bracket-quoted identifiers (`[...]`), `?` / `?NNN` parameters
+///   and parameter suffixes (`$name(...)`), with `rules.sqlite_syntax`
 /// - Parenthesized groups (treated as single tokens)
 /// - Whitespace as delimiter
 ///
@@ -559,6 +601,19 @@ fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
         if let Some(end) = comment_end(&chars, i, rules) {
             i = end;
             continue;
+        }
+
+        // A bracket, quote or parenthesis inside `$name(...)` is the
+        // parameter's own text.
+        if rules.sqlite_syntax {
+            if let Some(end) = sqlite_parameter_suffix_end(&chars, i) {
+                tokens.push((
+                    chars[i..end].iter().map(|&(_, ch)| ch).collect(),
+                    start_byte,
+                ));
+                i = end;
+                continue;
+            }
         }
 
         if rules.sqlite_syntax && matches!(c, '[' | '?') {
@@ -620,11 +675,16 @@ fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
                     }
                 }
                 let ch = chars[i].1;
-                if rules.sqlite_syntax && ch == '[' {
-                    let end = sqlite_bracket_end(&chars, i);
-                    token.extend(chars[i..end].iter().map(|&(_, ch)| ch));
-                    i = end;
-                    continue;
+                if rules.sqlite_syntax {
+                    let end = match ch {
+                        '[' => Some(sqlite_bracket_end(&chars, i)),
+                        _ => sqlite_parameter_suffix_end(&chars, i),
+                    };
+                    if let Some(end) = end {
+                        token.extend(chars[i..end].iter().map(|&(_, ch)| ch));
+                        i = end;
+                        continue;
+                    }
                 }
                 token.push(ch);
                 if ch == '(' {
@@ -675,7 +735,9 @@ fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
                 || ch == '\''
                 || ch == '"'
                 || ch == '`'
-                || (rules.sqlite_syntax && matches!(ch, '[' | '?'))
+                || (rules.sqlite_syntax
+                    && (matches!(ch, '[' | '?')
+                        || sqlite_parameter_suffix_end(&chars, i).is_some()))
                 || comment_end(&chars, i, rules).is_some()
             {
                 break;
@@ -1167,10 +1229,16 @@ fn scan_trailing_comment(sql: &str, rules: ScanRules) -> (Option<usize>, bool) {
 
                 candidate = None;
                 // A quote or a comment marker inside `[...]` is part of the
-                // name.
-                if rules.sqlite_syntax && ch == '[' {
-                    i = sqlite_bracket_end(&chars, i);
-                    continue;
+                // name, and inside `$name(...)` part of the parameter.
+                if rules.sqlite_syntax {
+                    let end = match ch {
+                        '[' => Some(sqlite_bracket_end(&chars, i)),
+                        _ => sqlite_parameter_suffix_end(&chars, i),
+                    };
+                    if let Some(end) = end {
+                        i = end;
+                        continue;
+                    }
                 }
                 escapes = string_escapes(&chars, i, rules, escape_string_end);
                 state = match ch {
