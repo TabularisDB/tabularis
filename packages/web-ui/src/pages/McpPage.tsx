@@ -7,8 +7,8 @@ import {
     AnthropicIcon,
     AntigravityIcon,
     CursorIcon,
+    DevinIcon,
     OpenAIIcon,
-    WindsurfIcon,
 } from '@/components/icons/ClientIcons';
 import {AiActivityPanel} from '@/components/settings/AiActivityPanel';
 import {McpSafetySection} from '@/components/modals/mcp/McpSafetySection';
@@ -30,7 +30,7 @@ const ClientIcon = ({clientId, size = 20}: {clientId: string; size?: number}) =>
         case 'cursor':
             return <CursorIcon size={size} className="text-primary" />;
         case 'windsurf':
-            return <WindsurfIcon size={size} className="text-primary" />;
+            return <DevinIcon size={size} className="text-primary" />;
         case 'antigravity':
             return <AntigravityIcon size={size} />;
         case 'codex':
