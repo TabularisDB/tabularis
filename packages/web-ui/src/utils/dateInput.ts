@@ -3,8 +3,7 @@
  */
 
 // SQL date/datetime type names that should use the DateInput component
-const DATE_TYPES = new Set([
-    'date',
+const DATETIME_TYPES = new Set([
     'datetime',
     'timestamp',
     'timestamptz',
@@ -13,21 +12,20 @@ const DATE_TYPES = new Set([
     'timestamp with local time zone',
 ]);
 
-const TIME_TYPES = new Set(['time', 'timetz', 'time with time zone']);
+const TIME_TYPES = new Set(['time', 'timetz', 'time with time zone', 'time without time zone']);
 
 export type DateInputMode = 'date' | 'datetime' | 'time';
 
 /**
  * Returns the DateInput mode for a given SQL data type, or null if not a date/time type.
+ * Accepts optional fractional-seconds precision (e.g. `datetime(3)`, `timestamp(6) with time zone`).
  */
 export function getDateInputMode(dataType: string): DateInputMode | null {
     const lower = dataType.toLowerCase().trim();
-    if (DATE_TYPES.has(lower)) {
-        // datetime / timestamp include time component
-        if (lower !== 'date') return 'datetime';
-        return 'date';
-    }
-    if (TIME_TYPES.has(lower)) return 'time';
+    if (lower === 'date') return 'date';
+    const normalized = lower.replace(/^([a-z]+)\s*\(\s*\d+\s*\)/, '$1').replace(/\s+/g, ' ');
+    if (DATETIME_TYPES.has(normalized)) return 'datetime';
+    if (TIME_TYPES.has(normalized)) return 'time';
     return null;
 }
 
@@ -115,14 +113,14 @@ export function parseDateTime(value: string): ParsedDateTime {
         };
     }
 
-    // Match: HH:MM:SS (time only)
-    const timeMatch = value.match(/^(\d{2}):(\d{2}):(\d{2})/);
+    // Match: HH:MM:SS or HH:MM (time only)
+    const timeMatch = value.match(/^(\d{2}):(\d{2})(?::(\d{2}))?/);
     if (timeMatch) {
         return {
             ...fallback,
             hours: parseInt(timeMatch[1], 10),
             minutes: parseInt(timeMatch[2], 10),
-            seconds: parseInt(timeMatch[3], 10),
+            seconds: parseInt(timeMatch[3] ?? '0', 10),
         };
     }
 
@@ -154,7 +152,7 @@ export function daysInMonth(month: number, year: number): number {
 
 // A date and time up to its last field. The lookahead leaves malformed times out.
 const DATETIME_FIELDS = /^\d{4}-\d{2}-\d{2}([T ])\d{2}:\d{2}(?::\d{2})?(?![\d:])/;
-const TIME_FIELDS = /^\d{2}:\d{2}:\d{2}(?![\d:])/;
+const TIME_FIELDS = /^\d{2}:\d{2}(?::\d{2})?(?![\d:])/;
 
 /**
  * Changes some components of a date/datetime string and keeps what the

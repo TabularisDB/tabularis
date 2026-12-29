@@ -1,4 +1,5 @@
 use crate::application::import_row_modes::{self, Batch, RowMode};
+use crate::drivers::common::quote_identifier;
 use crate::drivers::sql_syntax::{quote_string_literal, BooleanLiterals, LiteralStyle, SqlSyntax};
 use crate::models::TableColumn;
 use crate::{drivers::driver_trait::DatabaseDriver, models::ColumnDefinition};
@@ -243,10 +244,6 @@ fn cell_literal(
 /// (MySQL rejects double-quoted identifiers without ANSI_QUOTES).
 fn import_identifier_quote(drv: &dyn DatabaseDriver) -> &str {
     drv.manifest().capabilities.identifier_quote.as_str()
-}
-
-fn quote_identifier(name: &str, quote: &str) -> String {
-    format!("{quote}{}{quote}", name.replace(quote, &quote.repeat(2)))
 }
 
 fn table_ref(table_name: &str, schema: Option<&str>, quote: &str) -> String {
