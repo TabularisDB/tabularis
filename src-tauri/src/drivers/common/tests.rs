@@ -1045,7 +1045,7 @@ fn test_returns_result_set_reads_a_sqlite_parameter_suffix_as_one_token() {
 fn test_build_paginated_query_pages_a_parameter_with_nothing_to_misread() {
     // `a$b` is a name, so `a$b(1)` is a function call. A parameter with no
     // suffix, or with plain text in it, already pages.
-    for expression in ["a$b(1)", "$x", "$x(a)", ":x", "@x"] {
+    for expression in ["a$b(1)", "$x", "$x(a)", ":x", "@x", "$a::b", "$a::b(c)"] {
         let q = format!("SELECT n, {expression} AS v FROM t ORDER BY n LIMIT 15");
         assert_eq!(
             build_paginated_query_for(&q, 10, 2, SQLITE),
@@ -1055,6 +1055,18 @@ fn test_build_paginated_query_pages_a_parameter_with_nothing_to_misread() {
     }
     // The word inside a suffix is not the clause.
     assert!(!returns_result_set("UPDATE t SET x = $a(RETURNING)"));
+}
+
+#[test]
+fn test_build_paginated_query_reads_a_long_sqlite_parameter_name() {
+    // A name with many `::` parts is read once, however long it is.
+    let parameter = format!("$a{}", "::b".repeat(2_000));
+    let q = format!("SELECT n, {parameter} AS v FROM t ORDER BY n LIMIT 15");
+    assert_eq!(
+        build_paginated_query_for(&q, 10, 2, SQLITE),
+        format!("SELECT n, {parameter} AS v FROM t ORDER BY n LIMIT 5 OFFSET 10")
+    );
+    assert!(!has_unread_row_limit(&q, SQLITE));
 }
 
 #[test]

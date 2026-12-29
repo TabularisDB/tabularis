@@ -525,12 +525,13 @@ fn sqlite_bracket_end(chars: &[(usize, char)], start: usize) -> usize {
         .map_or(chars.len(), |offset| start + offset + 2)
 }
 
-/// If a SQLite parameter with a Tcl-style suffix, such as `$name(text)`,
-/// starts at `chars[i]`, the index just past its `)`. The name follows `$`,
-/// `:`, `@` or `#` and may hold `::`. The suffix runs to the first `)` and
-/// holds no whitespace; its text is the parameter's own, not SQL. A `$`
-/// inside a word opens nothing (`a$b` is a name).
-fn sqlite_parameter_suffix_end(chars: &[(usize, char)], i: usize) -> Option<usize> {
+/// If a SQLite named parameter starts at `chars[i]`, the index just past its
+/// name and, when it has a Tcl-style suffix as in `$name(text)`, the index
+/// just past the suffix's `)`. The name follows `$`, `:`, `@` or `#` and may
+/// hold `::`. The suffix runs to the first `)` and holds no whitespace; its
+/// text is the parameter's own, not SQL. A `$` inside a word opens nothing
+/// (`a$b` is a name).
+fn sqlite_parameter_end(chars: &[(usize, char)], i: usize) -> Option<(usize, Option<usize>)> {
     let is_name_char =
         |ch: char| ch.is_ascii_alphanumeric() || ch == '_' || ch == '$' || !ch.is_ascii();
     let first = chars.get(i)?.1;
@@ -552,18 +553,21 @@ fn sqlite_parameter_suffix_end(chars: &[(usize, char)], i: usize) -> Option<usiz
             break;
         }
     }
-    if name_chars == 0 || chars.get(j).map(|&(_, ch)| ch) != Some('(') {
+    if name_chars == 0 {
         return None;
+    }
+    if chars.get(j).map(|&(_, ch)| ch) != Some('(') {
+        return Some((j, None));
     }
     let mut end = j + 1;
     while let Some(&(_, ch)) = chars.get(end) {
         match ch {
-            ')' => return Some(end + 1),
-            ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r' => return None,
+            ')' => return Some((j, Some(end + 1))),
+            ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r' => break,
             _ => end += 1,
         }
     }
-    None
+    Some((j, None))
 }
 
 /// Simple SQL tokenizer that respects:
@@ -606,7 +610,7 @@ fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
         // A bracket, quote or parenthesis inside `$name(...)` is the
         // parameter's own text.
         if rules.sqlite_syntax {
-            if let Some(end) = sqlite_parameter_suffix_end(&chars, i) {
+            if let Some((_, Some(end))) = sqlite_parameter_end(&chars, i) {
                 tokens.push((
                     chars[i..end].iter().map(|&(_, ch)| ch).collect(),
                     start_byte,
@@ -678,7 +682,8 @@ fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
                 if rules.sqlite_syntax {
                     let end = match ch {
                         '[' => Some(sqlite_bracket_end(&chars, i)),
-                        _ => sqlite_parameter_suffix_end(&chars, i),
+                        _ => sqlite_parameter_end(&chars, i)
+                            .map(|(name_end, suffix_end)| suffix_end.unwrap_or(name_end)),
                     };
                     if let Some(end) = end {
                         token.extend(chars[i..end].iter().map(|&(_, ch)| ch));
@@ -735,12 +740,24 @@ fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
                 || ch == '\''
                 || ch == '"'
                 || ch == '`'
-                || (rules.sqlite_syntax
-                    && (matches!(ch, '[' | '?')
-                        || sqlite_parameter_suffix_end(&chars, i).is_some()))
+                || (rules.sqlite_syntax && matches!(ch, '[' | '?'))
                 || comment_end(&chars, i, rules).is_some()
             {
                 break;
+            }
+            if rules.sqlite_syntax {
+                match sqlite_parameter_end(&chars, i) {
+                    // With a suffix it is a token of its own.
+                    Some((_, Some(_))) => break,
+                    // Without one its name stays in the word, taken in one
+                    // step so that it is read once.
+                    Some((name_end, None)) => {
+                        token.extend(chars[i..name_end].iter().map(|&(_, ch)| ch));
+                        i = name_end;
+                        continue;
+                    }
+                    None => {}
+                }
             }
             token.push(ch);
             i += 1;
@@ -1233,7 +1250,8 @@ fn scan_trailing_comment(sql: &str, rules: ScanRules) -> (Option<usize>, bool) {
                 if rules.sqlite_syntax {
                     let end = match ch {
                         '[' => Some(sqlite_bracket_end(&chars, i)),
-                        _ => sqlite_parameter_suffix_end(&chars, i),
+                        _ => sqlite_parameter_end(&chars, i)
+                            .map(|(name_end, suffix_end)| suffix_end.unwrap_or(name_end)),
                     };
                     if let Some(end) = end {
                         i = end;
