@@ -31,6 +31,24 @@ fn lists_codex_as_command_client() {
 }
 
 #[test]
+fn lists_grok_as_command_client() {
+    let clients = get_all_clients();
+    let grok = clients
+        .iter()
+        .find(|client| client.id == "grok")
+        .expect("Grok Build should be listed as an MCP client");
+
+    assert_eq!(grok.name, "Grok Build");
+    assert_eq!(grok.client_type, "command");
+    assert!(
+        grok.config_path
+            .as_ref()
+            .is_some_and(|path| path.ends_with(".grok/config.toml")),
+        "Grok Build config path should point to ~/.grok/config.toml"
+    );
+}
+
+#[test]
 fn lists_cursor_as_grok_build_file_client() {
     let clients = get_all_clients();
     let cursor = clients
@@ -54,6 +72,14 @@ fn builds_codex_manual_command() {
     assert_eq!(
         build_manual_command("codex", "/Applications/Tabularis.app/tabularis").as_deref(),
         Some("codex mcp add tabularis -- /Applications/Tabularis.app/tabularis --mcp")
+    );
+}
+
+#[test]
+fn builds_grok_manual_command() {
+    assert_eq!(
+        build_manual_command("grok", "/Applications/Tabularis.app/tabularis").as_deref(),
+        Some("grok mcp add tabularis -- /Applications/Tabularis.app/tabularis --mcp")
     );
 }
 
