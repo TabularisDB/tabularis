@@ -33,15 +33,18 @@ Tabularis MCP tools are available.
    - If Tabularis MCP is available and the user named a connection, call
      `list_connections` to match the exact `connection_id` (stop and ask if
      missing or ambiguous; never infer a production target).
-   - Check the connection's `database` selection before passing `database` to
-     `list_tables`, `describe_table`, or an estimated-plan tool:
-     - When `database` lists specific databases, only use a listed database and
-       pass it explicitly (ask if unclear; stop if unavailable).
-     - Omit `database` for file-based, folder-based, single-database, or
+   - Check the connection's driver type and `database` selection before passing
+     `database` to `list_tables`, `describe_table`, or an estimated-plan tool:
+     - **First, omit `database`** for file-based (such as SQLite, even when
+       `list_connections` lists a file name), folder-based, single-database, or
        URI-scoped connections (passing a `database` override on those returns
-       `-32602`). Because `list_connections` does not expose whether an empty
-       `database` list is "All databases" or a URI-selected database, confirm
-       with the user when uncertain and omit `database` for URI-scoped profiles.
+       `-32602`).
+     - Otherwise, for multi-database connections: when `database` lists
+       specific databases, use only a listed database and pass it explicitly
+       (ask if unclear; stop if unavailable). Because `list_connections` does
+       not expose whether an empty `database` list is "All databases" or a
+       URI-selected database, confirm with the user when uncertain and omit
+       `database` for URI-scoped profiles.
    - Call `list_tables` and `describe_table` for only the referenced tables to
      inspect column types, nullability, keys, and **existing indexes** (leading
      columns, column order, uniqueness, and whether an index is partial or an
@@ -106,11 +109,13 @@ For each proposed query rewrite:
   index/predicate analysis) and how the user can verify it safely outside the
   review (for example, comparing estimated plans in Visual EXPLAIN with
   **ANALYZE off**, or benchmarking separately on a non-production copy).
-- If the user later explicitly asks to run a query or apply DDL, follow
-  `tabularis-database` if installed; otherwise stop and require explicit
-  confirmation on the exact target and SQL before submitting anything via MCP,
-  wait if Tabularis requests approval, and stop on any read-only block, denial,
-  or timeout without retrying or bypassing it.
+- If the user later explicitly asks to run a query or apply DDL outside this
+  review, keep `EXPLAIN ANALYZE` excluded here (offer estimate-only `EXPLAIN`
+  or Visual EXPLAIN with **ANALYZE off** instead). For other explicitly
+  requested queries or DDL, follow `tabularis-database` if installed; otherwise
+  stop and require explicit confirmation on the exact target and SQL before
+  submitting anything via MCP, wait if Tabularis requests approval, and stop on
+  any read-only block, denial, or timeout without retrying or bypassing it.
 
 Reference documentation:
 [tabularis.dev/wiki/visual-explain](https://tabularis.dev/wiki/visual-explain)
