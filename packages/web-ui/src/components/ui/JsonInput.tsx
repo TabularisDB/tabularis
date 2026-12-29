@@ -13,7 +13,13 @@ import {
 } from 'lucide-react';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {getJsonViewerSessionHost} from '@/platform/secondaryWindowSessions';
-import {formatJsonForEditor, parseJsonEditorValue, validateJson} from '@/utils/json';
+import {
+    formatJsonForEditor,
+    jsonTextLosesDigits,
+    parseJsonEditorValue,
+    reformatJsonText,
+    validateJson,
+} from '@/utils/json';
 import {CellCodeEditor} from './CellCodeEditor';
 import {CellDiffEditor} from './CellDiffEditor';
 import {JsonTreeView} from './JsonTreeView';
@@ -103,11 +109,10 @@ export const JsonInput: React.FC<JsonInputProps> = ({
     const handleFormat = useCallback(() => {
         if (text.trim() === '') return;
         try {
-            const parsed = JSON.parse(text);
-            const formatted = JSON.stringify(parsed, null, 2);
+            const formatted = reformatJsonText(text, 2);
             setText(formatted);
             setError(null);
-            onChange(parsed);
+            onChange(parseJsonEditorValue(formatted));
         } catch {
             // already shown via error state
         }
@@ -121,6 +126,9 @@ export const JsonInput: React.FC<JsonInputProps> = ({
             return null;
         }
     }, [error, text]);
+
+    // The tree holds numbers as JavaScript numbers, so an edit there would round them.
+    const treeLosesDigits = useMemo(() => !error && jsonTextLosesDigits(text), [error, text]);
 
     const originalText = useMemo(
         () => (originalValue !== undefined ? formatJsonForEditor(originalValue) : null),
@@ -138,11 +146,7 @@ export const JsonInput: React.FC<JsonInputProps> = ({
 
     const expandValue = useMemo<unknown>(() => {
         if (!error && text.trim() !== '') {
-            try {
-                return JSON.parse(text);
-            } catch {
-                return value;
-            }
+            return parseJsonEditorValue(text);
         }
         return value;
     }, [error, text, value]);
@@ -243,7 +247,7 @@ export const JsonInput: React.FC<JsonInputProps> = ({
                         <JsonTreeView
                             value={treeValue}
                             onChange={handleTreeChange}
-                            readOnly={readOnly}
+                            readOnly={readOnly || treeLosesDigits}
                             fillHeight={fillHeight}
                         />
                     </div>

@@ -182,10 +182,11 @@ export function DataGridCell({
     const booleanValue = isBooleanCell ? parseBooleanValue(displayValue) : undefined;
     const booleanDisabled = !!(
         readonlyProp ||
-        !ctx.tableName ||
+        !(ctx.tableName || ctx.joinEdit) ||
         isPendingDelete ||
         (!isInsertion && !pkColumns?.length) ||
-        ctx.generatedColumns?.has(colName.toLowerCase())
+        ctx.generatedColumns?.has(colName.toLowerCase()) ||
+        ctx.joinEdit?.isCellLocked(rowIndex, colName)
     );
     const rawCellValue = cellValue;
     const isJsonCell = isJsonCellTarget(colTypeForCell, rawCellValue) && !isPendingDelete;
@@ -627,7 +628,9 @@ export function DataGridCell({
                                             rowIndex,
                                             isInsertion,
                                             mergedRow.tempId,
-                                            readonlyProp ?? false,
+                                            (readonlyProp ?? false) ||
+                                                (ctx.joinEdit?.isCellLocked(rowIndex, colName) ??
+                                                    false),
                                         );
                                     }}
                                 />
@@ -780,6 +783,7 @@ export function DataGridExpansionRow({
         pendingChanges,
         parentViewportWidth,
         readonly: readonlyProp,
+        joinEdit,
         setExpandedCell,
         onPendingChange,
         onPendingInsertionChange,
@@ -797,6 +801,9 @@ export function DataGridExpansionRow({
         }
         return mergedRow.rowData?.[expandedCell.colIndex];
     })();
+    // A cell a join result can't write is inspectable, not editable.
+    const expansionReadOnly =
+        (readonlyProp ?? false) || (joinEdit?.isCellLocked(rowIndex, expColName) ?? false);
     const expansionOriginalValue =
         mergedRow?.type === 'existing' ? mergedRow?.rowData?.[expandedCell.colIndex] : undefined;
     const persistExpansionSave = (next: unknown) => {
@@ -827,7 +834,7 @@ export function DataGridExpansionRow({
                         <JsonExpansionEditor
                             value={pendingExpansionValue}
                             originalValue={expansionOriginalValue}
-                            readOnly={readonlyProp ?? false}
+                            readOnly={expansionReadOnly}
                             onCancel={() => setExpandedCell(null)}
                             onSave={persistExpansionSave}
                         />
@@ -835,7 +842,7 @@ export function DataGridExpansionRow({
                         <TextExpansionEditor
                             value={pendingExpansionValue}
                             originalValue={expansionOriginalValue}
-                            readOnly={readonlyProp ?? false}
+                            readOnly={expansionReadOnly}
                             onCancel={() => setExpandedCell(null)}
                             onSave={persistExpansionSave}
                         />

@@ -94,6 +94,15 @@ export function GeneralTab() {
                         onChange={(v) => updateSetting('groupSidebarConnectionsByFolder', v)}
                     />
                 </SettingRow>
+                <SettingRow
+                    label={t('settings.christmasMode')}
+                    description={t('settings.christmasModeDesc')}
+                >
+                    <SettingToggle
+                        checked={settings.christmasMode !== false}
+                        onChange={(v) => updateSetting('christmasMode', v)}
+                    />
+                </SettingRow>
             </SettingSection>
 
             <SettingSection title={t('settings.dataEditor')}>

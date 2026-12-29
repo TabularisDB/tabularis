@@ -122,6 +122,24 @@ async fn assert_keys(
     );
 }
 
+/// Both query paths name the referenced database only when it isn't the table's own.
+async fn assert_ref_schema(
+    params: &ConnectionParams,
+    table_name: &str,
+    schema: Option<&str>,
+    expected: Option<&str>,
+) {
+    let keys = mysql::get_foreign_keys(params, table_name, schema)
+        .await
+        .expect("foreign-key discovery failed");
+    let batch = mysql::get_all_foreign_keys_batch(params, schema)
+        .await
+        .expect("batch foreign-key discovery failed");
+    for key in keys.iter().chain(&batch[table_name]) {
+        assert_eq!(key.ref_schema.as_deref(), expected, "table={table_name:?}");
+    }
+}
+
 /// The CAST(... AS SIGNED) reads from #939: numeric precision/scale through both
 /// column queries, and each column's position in a composite key through both
 /// foreign-key queries.
@@ -346,6 +364,8 @@ async fn exercise_foreign_keys(
                 )],
             )
             .await;
+            assert_ref_schema(&selected, "cross_ref", None, Some(second.as_str())).await;
+            assert_ref_schema(&selected, "self_ref", None, None).await;
             assert_keys(
                 &selected,
                 unusual_table,

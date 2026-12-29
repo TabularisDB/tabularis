@@ -23,6 +23,8 @@ import {useSettings} from '@/hooks/useSettings';
 import {useAlert} from '@/hooks/useAlert';
 import type {AiProvider} from '@/contexts/SettingsContext';
 import type {AiKeyStatus} from '@/types/ai';
+import {AI_CONNECTION_SETTING, usesSavedConnection} from '@/utils/aiProviders';
+import {AI_PROMPT_TYPES} from '@/utils/settingsSearch';
 import {getProviderLabel} from '@/utils/settingsUI';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
@@ -30,6 +32,7 @@ import {Select} from '@/components/ui/Select';
 import {SettingSection, SettingRow, SettingToggle} from './SettingControls';
 import {ProxyOverrideEditor} from './ProxyFields';
 import {ChatGptSettings} from './ChatGptSettings';
+import {AiConnectionField} from './AiConnectionField';
 import {AiProviderCatalog} from './AiProviderCatalog';
 import {
     defaultProxyOverride,
@@ -40,7 +43,11 @@ import {
 import {OpenAIIcon} from '@/components/icons/ClientIcons';
 import {AiProviderIcon} from '@/components/icons/AiProviderIcon';
 
-export function AiTab() {
+interface AiTabProps {
+    onModelReady?: () => void | (() => void);
+}
+
+export function AiTab({onModelReady}: AiTabProps) {
     const {t} = useTranslation();
     const client = useTabularisClient();
     const platform = usePlatformCapabilities();
@@ -59,7 +66,16 @@ export function AiTab() {
         refresh: refreshProviders,
     } = useAiProviders();
     const selectedProvider = providers.find((provider) => provider.id === settings.aiProvider);
-    const requiresKey = selectedProvider?.ai_assistant.authentication === 'api-key';
+    useEffect(() => {
+        if (selectedProvider) return onModelReady?.();
+    }, [selectedProvider, onModelReady]);
+
+    const usesConnection = usesSavedConnection(selectedProvider);
+    const requiresKey =
+        selectedProvider?.ai_assistant.authentication === 'api-key' && !usesConnection;
+    const providerLabel =
+        selectedProvider?.name ??
+        (settings.aiProvider ? getProviderLabel(settings.aiProvider) : '');
     const providerChoices = useMemo(
         () => [
             ...(platform.negotiation.environment === 'tauri'
@@ -77,7 +93,9 @@ export function AiTab() {
                 label: provider.name,
                 icon: <AiProviderIcon src={provider.icon} size={26} />,
                 builtin: provider.builtin,
-                authentication: provider.ai_assistant.authentication,
+                authentication: usesSavedConnection(provider)
+                    ? 'connection'
+                    : provider.ai_assistant.authentication,
             })),
         ],
         [providers, platform.negotiation.environment],
@@ -99,12 +117,16 @@ export function AiTab() {
         'system' | 'explain' | 'cellname' | 'tabrename' | 'explainplan' | null
     >(null);
 
+    const latestModelLoad = useRef(0);
     const loadModels = useCallback(
         async (force: boolean = false) => {
+            const load = ++latestModelLoad.current;
             try {
                 const models = await client.call('get_ai_models', {
                     forceRefresh: force,
                 });
+                // A slower, older answer may belong to the previous connection.
+                if (load !== latestModelLoad.current) return;
                 setAvailableModels(models);
                 if (force) {
                     showAlert(t('settings.ai.refreshSuccess'), {
@@ -114,6 +136,7 @@ export function AiTab() {
                 }
             } catch (e) {
                 console.error('Failed to load AI models', e);
+                if (load !== latestModelLoad.current) return;
                 showAlert(t('settings.ai.refreshError') + ': ' + String(e), {
                     title: t('common.error'),
                     kind: 'error',
@@ -123,7 +146,9 @@ export function AiTab() {
         [client, t, showAlert],
     );
 
+    const latestKeyCheck = useRef(0);
     const checkKeys = useCallback(async () => {
+        const check = ++latestKeyCheck.current;
         try {
             const statuses = await Promise.all(
                 providers.map(
@@ -136,7 +161,7 @@ export function AiTab() {
                         ] as const,
                 ),
             );
-            setAiKeyStatus(Object.fromEntries(statuses));
+            if (check === latestKeyCheck.current) setAiKeyStatus(Object.fromEntries(statuses));
         } catch (e) {
             console.error('Failed to check keys', e);
         }
@@ -158,6 +183,25 @@ export function AiTab() {
             .then(setExplainplanPrompt)
             .catch(console.error);
     }, [checkKeys, client, loadModels]);
+
+    const savePluginSetting = (provider: string, key: string, value: unknown) =>
+        updateSetting('plugins', {
+            ...settings.plugins,
+            [provider]: {
+                ...settings.plugins?.[provider],
+                settings: {...settings.plugins?.[provider]?.settings, [key]: value},
+            },
+        });
+
+    const handleConnectionChange = async (provider: string, connectionId: string) => {
+        try {
+            await savePluginSetting(provider, AI_CONNECTION_SETTING, connectionId);
+            await checkKeys();
+            await loadModels();
+        } catch (e) {
+            showAlert(String(e), {title: t('common.error'), kind: 'error'});
+        }
+    };
 
     const handleSaveKey = async (provider: string) => {
         if (!keyInput.trim()) return;
@@ -258,6 +302,7 @@ export function AiTab() {
 
             <div className="mb-5 space-y-3">
                 <Link
+                    data-setting={t('settings.ai.manageProviders')}
                     to="?tab=plugins&kind=ai-assistant"
                     className="inline-flex items-center gap-2 text-sm text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                 >
@@ -367,7 +412,9 @@ export function AiTab() {
                                                     ? 'settings.ai.planAccess'
                                                     : p.authentication === 'none'
                                                       ? 'settings.ai.localAccess'
-                                                      : 'settings.ai.keyAccess',
+                                                      : p.authentication === 'connection'
+                                                        ? 'settings.ai.connectionAccess'
+                                                        : 'settings.ai.keyAccess',
                                             )}
                                         </span>
                                     </span>
@@ -421,7 +468,7 @@ export function AiTab() {
                 {/* Provider configuration */}
                 {settings.aiProvider && (settings.aiProvider === 'chatgpt' || selectedProvider) && (
                     <SettingSection
-                        title={selectedProvider?.name ?? getProviderLabel(settings.aiProvider)}
+                        title={providerLabel}
                         icon={
                             <SlidersHorizontal
                                 size={14}
@@ -450,8 +497,10 @@ export function AiTab() {
                                             )}
                                         </>
                                     ) : (
-                                        requiresKey &&
-                                        !selectedProvider?.ai_assistant.optional_api_key && (
+                                        (usesConnection ||
+                                            (requiresKey &&
+                                                !selectedProvider?.ai_assistant
+                                                    .optional_api_key)) && (
                                             <span className="text-muted text-xs bg-surface-secondary px-2 py-0.5 rounded-full border border-default">
                                                 {t('settings.ai.notConfigured')}
                                             </span>
@@ -463,6 +512,24 @@ export function AiTab() {
                             {settings.aiProvider === 'chatgpt' &&
                                 platform.negotiation.environment === 'tauri' && <ChatGptSettings />}
 
+                            {selectedProvider && usesConnection && (
+                                <AiConnectionField
+                                    provider={selectedProvider}
+                                    value={String(
+                                        settings.plugins?.[selectedProvider.id]?.settings?.[
+                                            AI_CONNECTION_SETTING
+                                        ] ?? '',
+                                    )}
+                                    ready={aiKeyStatus[selectedProvider.id]?.configured ?? false}
+                                    onChange={(connectionId) =>
+                                        void handleConnectionChange(
+                                            selectedProvider.id,
+                                            connectionId,
+                                        )
+                                    }
+                                />
+                            )}
+
                             {/* API Key */}
                             {requiresKey && (
                                 <div className="space-y-2 py-3">
@@ -471,7 +538,7 @@ export function AiTab() {
                                         className="block text-sm font-medium text-primary"
                                     >
                                         {t('settings.ai.apiKey', {
-                                            provider: getProviderLabel(settings.aiProvider),
+                                            provider: providerLabel,
                                         })}
                                     </label>
 
@@ -557,9 +624,7 @@ export function AiTab() {
                                                         type={showKey ? 'text' : 'password'}
                                                         value={keyInput}
                                                         placeholder={t('settings.ai.enterKey', {
-                                                            provider: getProviderLabel(
-                                                                settings.aiProvider,
-                                                            ),
+                                                            provider: providerLabel,
                                                         })}
                                                         className="w-full bg-base border border-strong rounded-lg pl-3 pr-10 py-2 text-primary text-sm focus:outline-none focus:border-focus transition-colors"
                                                         onChange={(e) =>
@@ -624,17 +689,7 @@ export function AiTab() {
                                     definition.default ??
                                     '';
                                 const save = (next: unknown) =>
-                                    updateSetting('plugins', {
-                                        ...settings.plugins,
-                                        [selectedProvider.id]: {
-                                            ...settings.plugins?.[selectedProvider.id],
-                                            settings: {
-                                                ...settings.plugins?.[selectedProvider.id]
-                                                    ?.settings,
-                                                [definition.key]: next,
-                                            },
-                                        },
-                                    });
+                                    savePluginSetting(selectedProvider.id, definition.key, next);
                                 return (
                                     <div key={definition.key} className="space-y-1 py-3">
                                         <label
@@ -688,7 +743,10 @@ export function AiTab() {
 
                             {/* Model selection */}
                             {settings.aiProvider !== 'chatgpt' && (
-                                <div className="border-t border-default space-y-2 py-5">
+                                <div
+                                    data-setting="settings.ai.defaultModel"
+                                    className="border-t border-default space-y-2 py-5"
+                                >
                                     <label
                                         htmlFor={`${fieldId}-model`}
                                         className="block text-sm font-medium text-primary"
@@ -751,9 +809,7 @@ export function AiTab() {
                                                                 i18nKey="settings.ai.modelNotFound"
                                                                 values={{
                                                                     model: settings.aiModel,
-                                                                    provider: getProviderLabel(
-                                                                        settings.aiProvider,
-                                                                    ),
+                                                                    provider: providerLabel,
                                                                 }}
                                                                 components={{
                                                                     strong: (
@@ -828,9 +884,7 @@ export function AiTab() {
                     description={t('settings.ai.promptHelp')}
                 >
                     <div className="mt-3 divide-y divide-default rounded-xl border border-default bg-elevated overflow-hidden">
-                        {(
-                            ['system', 'explain', 'cellname', 'tabrename', 'explainplan'] as const
-                        ).map((type) => {
+                        {AI_PROMPT_TYPES.map((type) => {
                             const isOpen = promptSectionOpen === type;
                             const promptMap = {
                                 system: systemPrompt,
@@ -849,7 +903,11 @@ export function AiTab() {
                             const prompt = promptMap[type];
                             const setPrompt = setPromptMap[type];
                             return (
-                                <div key={type} className="overflow-hidden">
+                                <div
+                                    key={type}
+                                    data-setting={`settings.ai.${type}Prompt`}
+                                    className="overflow-hidden"
+                                >
                                     <button
                                         type="button"
                                         aria-expanded={isOpen}

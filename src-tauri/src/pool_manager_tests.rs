@@ -550,6 +550,22 @@ mod tests {
     }
 
     #[test]
+    fn mysql_pool_key_changes_when_auto_iam_token_changes() {
+        let mut token_a = mysql_params("required");
+        token_a.use_iam_auth = Some(true);
+        token_a.iam_auto_generate_token = Some(true);
+        token_a.password = Some("token-a".to_string());
+
+        let mut token_b = token_a.clone();
+        token_b.password = Some("token-b".to_string());
+
+        assert_ne!(
+            build_connection_key(&token_a, Some("conn-1")),
+            build_connection_key(&token_b, Some("conn-1"))
+        );
+    }
+
+    #[test]
     fn detects_pipes_as_concat_unsupported_error() {
         // Vitess/PlanetScale reject sqlx's forced sql_mode; the message that
         // triggers the auto-fallback retry.

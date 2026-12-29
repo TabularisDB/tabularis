@@ -12,6 +12,9 @@
 //! Tunnels are not tied to the runtime: a system `ssh -N -L` child outlives
 //! the process whichever way it ends, so both paths stop them explicitly, as
 //! the desktop app does on exit.
+//!
+//! Background queries are asked to stop first, on both paths, so that the
+//! database doesn't go on with them (see `background_queries::stop_all`).
 
 /// Stop the SSH, Kubernetes and SSM tunnels and the proxy forwards opened for
 /// connections, so none outlives the server, including tunnels that are still
@@ -20,6 +23,7 @@ pub(super) fn stop_tunnels() {
     crate::ssh_tunnel::stop_all_tunnels();
     crate::k8s_tunnel::stop_all_tunnels();
     crate::ssm_tunnel::stop_all_tunnels();
+    crate::docker_relay::stop_all_relays();
     crate::tunnel_processes::stop_all();
     crate::proxy::stop_all_forwards();
 }
@@ -51,6 +55,8 @@ pub(super) fn stop_plugins_on_termination_signal() {
                     "[MCP] Received signal {}, stopping tunnels and plugin drivers",
                     kind.as_raw_value()
                 );
+                // Before the tunnels: the database is asked to stop through them.
+                super::background_queries::stop_all().await;
                 stop_tunnels();
                 crate::drivers::registry::terminate_external_drivers().await;
                 std::process::exit(128 + kind.as_raw_value());

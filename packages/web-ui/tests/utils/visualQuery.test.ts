@@ -497,6 +497,118 @@ describe('visualQuery utils', () => {
             expect(result).toContain('INNER JOIN posts t2 ON t2.user_id = t1.id');
         });
 
+        it('should join on every connection between two tables', () => {
+            const nodes: QueryNode[] = [
+                {id: 'n1', data: {label: 'order_lines', columns: [], selectedColumns: {}}},
+                {id: 'n2', data: {label: 'shipments', columns: [], selectedColumns: {}}},
+            ];
+            const edges: QueryEdge[] = [
+                {
+                    id: 'e1',
+                    source: 'n1',
+                    target: 'n2',
+                    sourceHandle: 'order_id',
+                    targetHandle: 'order_id',
+                    data: {joinType: 'LEFT'},
+                },
+                {
+                    id: 'e2',
+                    source: 'n2',
+                    target: 'n1',
+                    sourceHandle: 'line_no',
+                    targetHandle: 'line_no',
+                },
+            ];
+
+            expect(generateFromClause(nodes, edges, {n1: 't1', n2: 't2'})).toBe(
+                '\nFROM\n  order_lines t1' +
+                    '\nLEFT JOIN shipments t2 ON t1.order_id = t2.order_id AND t2.line_no = t1.line_no',
+            );
+        });
+
+        it('should keep the connection that closes a circle of tables', () => {
+            const nodes: QueryNode[] = [
+                {id: 'n1', data: {label: 'users', columns: [], selectedColumns: {}}},
+                {id: 'n2', data: {label: 'orders', columns: [], selectedColumns: {}}},
+                {id: 'n3', data: {label: 'addresses', columns: [], selectedColumns: {}}},
+            ];
+            const edge = (
+                id: string,
+                source: string,
+                target: string,
+                from: string,
+                to: string,
+            ) => ({
+                id,
+                source,
+                target,
+                sourceHandle: from,
+                targetHandle: to,
+            });
+            const edges: QueryEdge[] = [
+                edge('e1', 'n1', 'n2', 'id', 'user_id'),
+                edge('e2', 'n2', 'n3', 'address_id', 'id'),
+                edge('e3', 'n3', 'n1', 'user_id', 'id'),
+            ];
+
+            expect(generateFromClause(nodes, edges, {n1: 't1', n2: 't2', n3: 't3'})).toBe(
+                '\nFROM\n  users t1' +
+                    '\nINNER JOIN orders t2 ON t1.id = t2.user_id' +
+                    '\nINNER JOIN addresses t3 ON t2.address_id = t3.id AND t3.user_id = t1.id',
+            );
+        });
+
+        it('should join tables that are not connected to the first one', () => {
+            const nodes: QueryNode[] = ['settings', 'users', 'posts'].map((label, index) => ({
+                id: `n${index + 1}`,
+                data: {label, columns: [], selectedColumns: {}},
+            }));
+            const edges: QueryEdge[] = [
+                {
+                    id: 'e1',
+                    source: 'n2',
+                    target: 'n3',
+                    sourceHandle: 'id',
+                    targetHandle: 'user_id',
+                },
+            ];
+
+            expect(generateFromClause(nodes, edges, {n1: 't1', n2: 't2', n3: 't3'})).toBe(
+                '\nFROM\n  settings t1,\n  users t2\nINNER JOIN posts t3 ON t2.id = t3.user_id',
+            );
+        });
+
+        it('should not write a condition for a CROSS join', () => {
+            const nodes: QueryNode[] = ['settings', 'users', 'posts'].map((label, index) => ({
+                id: `n${index + 1}`,
+                data: {label, columns: [], selectedColumns: {}},
+            }));
+            const cross: QueryEdge = {
+                id: 'e1',
+                source: 'n2',
+                target: 'n3',
+                sourceHandle: 'id',
+                targetHandle: 'user_id',
+                data: {joinType: 'CROSS'},
+            };
+            const aliases = {n1: 't1', n2: 't2', n3: 't3'};
+
+            expect(generateFromClause(nodes, [cross], aliases)).toBe(
+                '\nFROM\n  settings t1,\n  users t2\nCROSS JOIN posts t3',
+            );
+
+            const left: QueryEdge = {
+                ...cross,
+                id: 'e2',
+                sourceHandle: 'org_id',
+                targetHandle: 'org_id',
+                data: {joinType: 'LEFT'},
+            };
+            expect(generateFromClause(nodes, [cross, left], aliases)).toBe(
+                '\nFROM\n  settings t1,\n  users t2\nLEFT JOIN posts t3 ON t2.org_id = t3.org_id',
+            );
+        });
+
         it('should handle unconnected tables with cross join', () => {
             const nodes: QueryNode[] = [
                 {id: 'n1', data: {label: 'users', columns: [], selectedColumns: {}}},

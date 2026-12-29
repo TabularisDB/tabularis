@@ -324,7 +324,9 @@ function MarkdownEditor({
             )}
 
             <div className="border-t border-default bg-elevated px-3 py-1 flex items-center justify-between gap-2 text-[11px] text-muted">
-                <span className="truncate">{t('editor.notebook.scalarRef.syntaxHint')}</span>
+                <span className="truncate">
+                    {t('editor.notebook.scalarRef.syntaxHint', {skipInterpolation: true})}
+                </span>
                 <button
                     type="button"
                     onClick={() => setShowHelp((prev) => !prev)}
@@ -341,7 +343,7 @@ function MarkdownEditor({
                 <div className="border-t border-default bg-surface-secondary px-3 py-2 text-xs text-secondary space-y-1">
                     <p>{t('editor.notebook.scalarRef.helpDescription')}</p>
                     <p className="font-mono text-[11px] text-primary">
-                        {t('editor.notebook.scalarRef.helpExample')}
+                        {t('editor.notebook.scalarRef.helpExample', {skipInterpolation: true})}
                     </p>
                 </div>
             )}

@@ -2,7 +2,7 @@ import {formatCellValue} from './dataGrid';
 import {writeActiveClipboard} from '@/platform/activeCapabilities';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import {quoteIdentifier} from './identifiers';
-import {quoteSqlString, sqlBooleanLiteral, stringEscapeStyle} from './sqlLiteral';
+import {quoteSqlStringAnyMode, sqlBooleanLiteral} from './sqlLiteral';
 import {escapeHtml} from './escape';
 
 /** Driver whose dialect the copied SQL literals follow. */
@@ -294,10 +294,7 @@ function sqlValue(cell: unknown, driver?: CopyDriver): string {
     if (typeof cell === 'boolean') return sqlBooleanLiteral(cell, driver);
     if (typeof cell === 'number') return String(cell);
     const str = typeof cell === 'object' ? JSON.stringify(cell) : String(cell);
-    // A backslash-escape syntax (GoogleSQL) has no doubled-quote escape;
-    // every other driver, MySQL included, keeps the standard form.
-    if (stringEscapeStyle(driver) === 'backslash') return quoteSqlString(str, driver);
-    return `'${str.replace(/'/g, "''")}'`;
+    return quoteSqlStringAnyMode(str, driver);
 }
 
 function rowToSqlInsert(

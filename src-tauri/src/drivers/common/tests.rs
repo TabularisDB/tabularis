@@ -1,7 +1,7 @@
 use crate::drivers::driver_trait::{DriverCapabilities, SqlDialect};
 
 use super::{
-    build_paginated_query, build_paginated_query_for, calculate_query_timing,
+    build_count_query, build_paginated_query, build_paginated_query_for, calculate_query_timing,
     calculate_query_timing_from_start, check_explainable_statement,
     check_explainable_statement_for_dialect, decode_blob_wire_format, encode_blob,
     encode_blob_full, full_type_if_distinct, has_unread_row_limit, i64_to_json,
@@ -1766,6 +1766,16 @@ mod routine_builders {
     }
 
     #[test]
+    fn a_bracket_quote_closes_with_its_own_character() {
+        assert_eq!(quote_qualified("fn", Some("dbo"), "["), "[dbo].[fn]");
+        assert_eq!(quote_qualified("a[b]c", None, "["), "[a[b]]c]");
+        assert_eq!(
+            generic_drop_routine_sql("p", "PROCEDURE", Some("dbo"), "["),
+            "DROP PROCEDURE [dbo].[p]"
+        );
+    }
+
+    #[test]
     fn generic_call_and_drop() {
         let sql = generic_routine_call_sql("p", "PROCEDURE", &[arg(Some("x"), false)], None, "\"");
         assert_eq!(sql, "CALL \"p\"('x');");
@@ -2213,4 +2223,51 @@ fn check_explainable_statement_uses_the_driver_capabilities() {
     // No dialect: every lexer profile, so the strictest reading wins.
     let unknown = DriverCapabilities::default();
     assert!(check_explainable_statement("SELECT 1; DELETE FROM t", &unknown).is_err());
+}
+
+fn count_body(query: &str) -> String {
+    let count = build_count_query(query);
+    let body = count
+        .strip_prefix("SELECT COUNT(*) FROM (")
+        .and_then(|rest| rest.strip_suffix("\n) as count_wrapper"))
+        .expect("count wrapper");
+    body.to_string()
+}
+
+#[test]
+fn build_count_query_keeps_the_closing_paren_out_of_a_trailing_comment() {
+    // A trailing comment stays, but the `)` is on the next line.
+    for query in [
+        "SELECT * FROM orders -- recent first",
+        "SELECT * FROM orders # recent",
+        "SELECT * FROM orders -- note (a)",
+        "SELECT * FROM orders --note",
+        "SELECT * FROM orders /* newest ) */",
+        "WITH recent AS (\n  SELECT * FROM orders -- last week\n)\nSELECT * FROM recent",
+    ] {
+        assert_eq!(count_body(query), query, "{query:?}");
+    }
+}
+
+#[test]
+fn build_count_query_drops_the_trailing_terminator() {
+    assert_eq!(count_body("SELECT 1;"), "SELECT 1");
+    assert_eq!(count_body("  SELECT 1;;\n"), "SELECT 1");
+    assert_eq!(count_body("SELECT 1 ;"), "SELECT 1 ");
+}
+
+#[test]
+fn build_count_query_leaves_quoted_and_nested_text_alone() {
+    // Each one counted before the `)` moved, so only the newline may change.
+    for query in [
+        "SELECT $$a; -- b$$ AS s",
+        "SELECT * FROM t /* a /* b */ ; -- */",
+        "SELECT 'x\\', '; -- ' AS y FROM t",
+    ] {
+        assert_eq!(
+            build_count_query(query),
+            format!("SELECT COUNT(*) FROM ({query}\n) as count_wrapper"),
+            "{query:?}"
+        );
+    }
 }

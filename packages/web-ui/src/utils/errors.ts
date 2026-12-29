@@ -1,8 +1,10 @@
 import i18n from 'i18next';
-import {MANAGED_CONNECTION_DENIED_CODE} from '@/api/session';
+import {MANAGED_CONNECTION_DENIED_CODE, TENANT_ACCESS_DENIED_CODE} from '@/api/session';
 
 const MANAGED_DENIED_FALLBACK =
     'This connection is managed by an administrator and cannot be changed here.';
+const TENANT_ACCESS_DENIED_FALLBACK =
+    'Access to this connection or database was revoked or is not permitted for your account.';
 
 /** True for the backend's managed-mode denial, whatever message it carried. */
 export function isManagedConnectionDenied(err: unknown): boolean {
@@ -11,6 +13,16 @@ export function isManagedConnectionDenied(err: unknown): boolean {
         err !== null &&
         'code' in err &&
         (err as Record<string, unknown>).code === MANAGED_CONNECTION_DENIED_CODE
+    );
+}
+
+/** True for the backend's tenant-scope access denial, whatever message it carried. */
+export function isTenantAccessDenied(err: unknown): boolean {
+    return (
+        typeof err === 'object' &&
+        err !== null &&
+        'code' in err &&
+        (err as Record<string, unknown>).code === TENANT_ACCESS_DENIED_CODE
     );
 }
 
@@ -26,6 +38,12 @@ export function toErrorMessage(err: unknown): string {
         return (
             i18n.t('managed.denied', {defaultValue: MANAGED_DENIED_FALLBACK}) ||
             MANAGED_DENIED_FALLBACK
+        );
+    }
+    if (isTenantAccessDenied(err)) {
+        return (
+            i18n.t('tenant.accessDenied', {defaultValue: TENANT_ACCESS_DENIED_FALLBACK}) ||
+            TENANT_ACCESS_DENIED_FALLBACK
         );
     }
     if (typeof err === 'string') return err;

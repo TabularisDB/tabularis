@@ -457,6 +457,12 @@ describe('formatRowsForExport', () => {
         ]);
     });
 
+    it('writes MySQL text with a backslash as a hex literal in the SQL export', () => {
+        expect(formatRowsForExport([['a\\b']], ['v'], 'sql-insert', ',', 't', 'mysql')).toBe(
+            "INSERT INTO `t` (`v`) VALUES (_utf8mb4 X'615c62');",
+        );
+    });
+
     it('produces an empty file when the selected-row export has no rows', () => {
         expect(formatRowsForExport([], ['id', 'name'], 'ndjson')).toBe('');
     });

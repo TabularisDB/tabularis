@@ -19,10 +19,13 @@ import type {TableColumn, ForeignKey, Index} from '@/types/schema';
 import type {ContextMenuData} from '@/types/sidebar';
 import type {DriverCapabilities} from '@/types/plugins';
 import type {DecorationResult} from '@/types/pluginDecorations';
+import {usePluginDecorations} from '@/hooks/usePluginDecorations';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {onActivationKey} from '@/utils/keyboardEvents';
 import {useExplorerExpanded} from '@/hooks/useExplorerExpanded';
 import {expansionKey} from '@/utils/explorerExpansion';
+
+const EMPTY_COLUMNS: readonly TableColumn[] = [];
 
 interface SidebarTableItemProps {
     table: {name: string; comment?: string | null};
@@ -177,6 +180,15 @@ const SidebarTableItemImpl = ({
     };
 
     const groupedIndexes = React.useMemo(() => groupIndexes(indexes), [indexes]);
+    const columnDecorations = usePluginDecorations({
+        slot: 'explorer.column.decoration',
+        connectionId,
+        driver,
+        database,
+        schema,
+        tableName: table.name,
+        columns: isExpanded && expandColumns ? columns : EMPTY_COLUMNS,
+    });
 
     const keys = groupedIndexes.filter((i) => i.is_primary || i.is_unique);
     const indexesList = groupedIndexes;
@@ -316,6 +328,7 @@ const SidebarTableItemImpl = ({
                                                 onEdit={(c) => onEditColumn(table.name, c)}
                                                 schema={schema}
                                                 database={database}
+                                                decoration={columnDecorations.get(col.name)}
                                             />
                                         ))}
                                     </div>

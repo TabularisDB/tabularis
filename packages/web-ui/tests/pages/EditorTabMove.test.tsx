@@ -166,8 +166,10 @@ const tabs = [
     baseTab({id: 'last', title: 'Last'}),
 ];
 
+const tabEl = (title: string) => screen.getByRole('button', {name: `${title} (testdb / public)`});
+
 const openTabMenu = (title: string) => {
-    fireEvent.contextMenu(screen.getByRole('button', {name: title}));
+    fireEvent.contextMenu(tabEl(title));
     return {
         moveLeft: screen.getByRole('button', {name: 'editor.moveTabLeft'}),
         moveRight: screen.getByRole('button', {name: 'editor.moveTabRight'}),
@@ -238,11 +240,11 @@ describe('Editor tab pinning (#1304)', () => {
     it('pins and unpins a tab from its context menu', () => {
         render(<Harness initialTabs={pinnedTabs} />);
 
-        fireEvent.contextMenu(screen.getByRole('button', {name: 'Scratch'}));
+        fireEvent.contextMenu(tabEl('Scratch'));
         fireEvent.click(screen.getByRole('button', {name: 'editor.pinTab'}));
         expect(mocks.setTabPinned).toHaveBeenCalledExactlyOnceWith('scratch', true);
 
-        fireEvent.contextMenu(screen.getByRole('button', {name: 'Sessions'}));
+        fireEvent.contextMenu(tabEl('Sessions'));
         fireEvent.click(screen.getByRole('button', {name: 'editor.unpinTab'}));
         expect(mocks.setTabPinned).toHaveBeenLastCalledWith('sessions', false);
     });
@@ -250,12 +252,10 @@ describe('Editor tab pinning (#1304)', () => {
     it('describes a pinned tab as pinned to screen readers', () => {
         render(<Harness initialTabs={pinnedTabs} />);
 
-        expect(screen.getByRole('button', {name: 'Sessions'})).toHaveAccessibleDescription(
+        expect(tabEl('Sessions')).toHaveAccessibleDescription(
             expect.stringContaining('editor.pinnedTab'),
         );
-        expect(screen.getByRole('button', {name: 'Scratch'})).not.toHaveAttribute(
-            'aria-describedby',
-        );
+        expect(tabEl('Scratch')).not.toHaveAttribute('aria-describedby');
     });
 
     it('does not move the first unpinned tab in front of a pinned tab', () => {
@@ -269,7 +269,7 @@ describe('Editor tab pinning (#1304)', () => {
     it("closes other tabs without asking about a pinned tab's unsaved file, which stays open", () => {
         render(<Harness initialTabs={pinnedTabs} />);
 
-        fireEvent.contextMenu(screen.getByRole('button', {name: 'Report'}));
+        fireEvent.contextMenu(tabEl('Report'));
         fireEvent.click(screen.getByRole('button', {name: 'editor.closeOthers'}));
 
         expect(mocks.closeOtherTabs).toHaveBeenCalledExactlyOnceWith('report');

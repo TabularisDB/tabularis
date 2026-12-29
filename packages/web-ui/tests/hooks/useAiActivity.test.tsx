@@ -6,7 +6,12 @@ import {listen, type EventCallback} from '@tauri-apps/api/event';
 import {TabularisClient} from '@/api/client';
 import {TauriTransport} from '@/api/transports/tauriTransport';
 import {TabularisClientProvider} from '@/contexts/TabularisClientProvider';
-import {clearAiActivity, useAiActivityEvents, usePendingApprovals} from '@/hooks/useAiActivity';
+import {
+    clearAiActivity,
+    undoAiWrite,
+    useAiActivityEvents,
+    usePendingApprovals,
+} from '@/hooks/useAiActivity';
 import type {PendingApproval} from '@/types/ai';
 
 vi.mock('@tauri-apps/api/event', () => ({
@@ -156,6 +161,12 @@ describe('useAiActivity', () => {
         });
 
         expect(result.current.pending).toEqual([]);
+    });
+
+    it('undoes a write through the typed client', async () => {
+        invokeMock.mockResolvedValue({status: 'undone', rows: 2});
+        await expect(undoAiWrite(client, 'event-1')).resolves.toEqual({status: 'undone', rows: 2});
+        expect(invokeMock).toHaveBeenCalledWith('undo_ai_write', {eventId: 'event-1'});
     });
 
     it('clears activity through the typed client', async () => {
