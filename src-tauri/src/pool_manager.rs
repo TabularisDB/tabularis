@@ -1624,21 +1624,31 @@ pub async fn close_pools_for_connection_id_within(
     tokio::time::timeout(limit, close).await.is_ok()
 }
 
-/// Closes only the MySQL pools for `connection_id` whose key carries the
-/// SHA-256 digest of `token`. Used when an auto-generated RDS IAM token is
-/// refreshed so expired-token pools do not linger without disturbing other
-/// web sessions that hold their own tokens for the same connection.
+/// Closes only the MySQL pools for `connection_id` in the exact `tenant_hash`
+/// partition (`Some(hash)` for a tenant scope, `None` for desktop/instance
+/// scope) whose key carries the SHA-256 digest of `token`. Used when an
+/// auto-generated RDS IAM token is refreshed so expired-token pools do not
+/// linger without disturbing other tenants or web sessions that hold their own
+/// tokens for the same connection.
 ///
 /// Returns the number of pools removed from the registry.
-pub async fn close_mysql_pools_for_iam_token(connection_id: &str, token: &str) -> usize {
+pub async fn close_mysql_pools_for_iam_token(
+    connection_id: &str,
+    token: &str,
+    tenant_hash: Option<&str>,
+) -> usize {
     if token.is_empty() {
         return 0;
     }
     let prefix = connection_pool_prefix("mysql", connection_id);
     let digest = Sha256::digest(token.as_bytes());
     let token_suffix = format!(":iam_token:{digest:x}");
-    let matches_key =
-        |key: &str| matches_connection_pool_key(key, &prefix, None) && key.ends_with(&token_suffix);
+    let matches_key = |key: &str| {
+        let (key_tenant, _) = strip_tenant_prefix(key);
+        key_tenant == tenant_hash
+            && matches_connection_pool_key(key, &prefix, tenant_hash)
+            && key.ends_with(&token_suffix)
+    };
 
     let removed: Vec<(String, PoolEntry<MySql>)> = {
         let mut reg = MYSQL_POOLS.write().await;

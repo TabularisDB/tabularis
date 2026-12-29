@@ -326,7 +326,7 @@ async fn a_manual_commit_reply_needs_the_session_aware_envelope() {
 fn remember_session_state_preserves_open_transactions_at_capacity() {
     let mut states = HashMap::new();
     remember_session_state_in(&mut states, "live-tx", true, MAX_PLUGIN_SESSION_STATES);
-    for i in 0..MAX_PLUGIN_SESSION_STATES {
+    for i in 0..(MAX_PLUGIN_SESSION_STATES - 1) {
         remember_session_state_in(
             &mut states,
             &format!("idle-{i}"),

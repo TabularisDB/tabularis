@@ -689,11 +689,22 @@ struct GrantState {
     next_epoch: u64,
     /// Per-grant-key generation counter (defaults to `1`).
     epochs: BTreeMap<AccessGrantKey, u64>,
+    /// Active web sessions registered when issued, mapping `session_id` to
+    /// its expiry instant. Atomically cleared by `cancel_tasks_for_session` so
+    /// capacity eviction in `invalidated_sessions` can still fail closed for
+    /// any non-active session without disrupting live sessions.
+    active_sessions: HashMap<Uuid, Instant>,
     /// Sessions invalidated via logout, expiry, or principal/group rotation.
     /// Checked under the `state` lock alongside grant admission so an RPC or
     /// recovery task that registers after `cancel_tasks_for_session` swept
     /// `tasks` is denied before it can reach a driver.
     invalidated_sessions: HashMap<Uuid, Instant>,
+    /// Latest retention expiry (`recorded_at + INVALIDATED_SESSION_RETENTION`)
+    /// of any unexpired invalidation marker evicted due to
+    /// `MAX_INVALIDATED_SESSIONS` capacity pressure. While `now < until`, any
+    /// session not present (and unexpired) in `active_sessions` is treated as
+    /// invalidated (fail-closed).
+    evicted_invalidation_until: Option<Instant>,
 }
 
 impl GrantState {
@@ -702,31 +713,86 @@ impl GrantState {
             grants,
             next_epoch: 1,
             epochs: BTreeMap::new(),
+            active_sessions: HashMap::new(),
             invalidated_sessions: HashMap::new(),
+            evicted_invalidation_until: None,
         }
     }
 
+    fn register_active_session_at(&mut self, session_id: Uuid, expires_at: Instant, now: Instant) {
+        self.active_sessions.retain(|_, exp| *exp > now);
+        if self.invalidated_sessions.contains_key(&session_id) || expires_at <= now {
+            return;
+        }
+        self.active_sessions.insert(session_id, expires_at);
+    }
+
     fn record_invalidated_session(&mut self, session_id: Uuid, now: Instant) {
+        self.record_invalidated_session_with_limit(session_id, now, MAX_INVALIDATED_SESSIONS);
+    }
+
+    fn record_invalidated_session_with_limit(
+        &mut self,
+        session_id: Uuid,
+        now: Instant,
+        max_entries: usize,
+    ) {
+        self.active_sessions.remove(&session_id);
         self.invalidated_sessions.retain(|_, recorded_at| {
             now.saturating_duration_since(*recorded_at) < INVALIDATED_SESSION_RETENTION
         });
-        if self.invalidated_sessions.len() >= MAX_INVALIDATED_SESSIONS
+        if self
+            .evicted_invalidation_until
+            .is_some_and(|until| until <= now)
+        {
+            self.evicted_invalidation_until = None;
+        }
+        if max_entries == 0 {
+            let until = now + INVALIDATED_SESSION_RETENTION;
+            self.evicted_invalidation_until = Some(
+                self.evicted_invalidation_until
+                    .map_or(until, |cur| cur.max(until)),
+            );
+            return;
+        }
+        if self.invalidated_sessions.len() >= max_entries
             && !self.invalidated_sessions.contains_key(&session_id)
         {
-            if let Some(oldest_id) = self
+            if let Some((oldest_id, oldest_recorded_at)) = self
                 .invalidated_sessions
                 .iter()
                 .min_by_key(|(_, recorded_at)| **recorded_at)
-                .map(|(id, _)| *id)
+                .map(|(id, recorded_at)| (*id, *recorded_at))
             {
                 self.invalidated_sessions.remove(&oldest_id);
+                let evicted_until = oldest_recorded_at + INVALIDATED_SESSION_RETENTION;
+                self.evicted_invalidation_until = Some(
+                    self.evicted_invalidation_until
+                        .map_or(evicted_until, |cur| cur.max(evicted_until)),
+                );
             }
         }
         self.invalidated_sessions.insert(session_id, now);
     }
 
     fn is_session_invalidated(&self, session_id: Uuid) -> bool {
-        self.invalidated_sessions.contains_key(&session_id)
+        self.is_session_invalidated_at(session_id, Instant::now())
+    }
+
+    fn is_session_invalidated_at(&self, session_id: Uuid, now: Instant) -> bool {
+        if self.invalidated_sessions.contains_key(&session_id) {
+            return true;
+        }
+        if self
+            .evicted_invalidation_until
+            .is_some_and(|until| until > now)
+        {
+            return !self
+                .active_sessions
+                .get(&session_id)
+                .is_some_and(|expires_at| *expires_at > now);
+        }
+        false
     }
 
     fn bump_epoch(&mut self, key: AccessGrantKey) -> u64 {
@@ -1005,14 +1071,86 @@ impl AccessGrantStore {
         })
     }
 
+    /// Record a freshly issued web session as active until `expires_at` so
+    /// capacity eviction in `invalidated_sessions` can fail closed for any
+    /// unknown/evicted session without disrupting live sessions.
+    pub fn register_active_session(&self, session_id: Uuid, expires_at: Instant) {
+        let mut state = self.inner.state.write().unwrap_or_else(|e| e.into_inner());
+        state.register_active_session_at(session_id, expires_at, Instant::now());
+    }
+
     /// Returns `true` when `session_id` has been invalidated by logout, expiry,
-    /// or proxy principal/group rotation.
+    /// or proxy principal/group rotation (or when an unexpired invalidation
+    /// marker was evicted at capacity and `session_id` is not proven active).
     pub fn is_session_invalidated(&self, session_id: Uuid) -> bool {
         self.inner
             .state
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .is_session_invalidated(session_id)
+    }
+
+    /// Returns `true` when any tracked in-flight task belongs to `tenant_id`
+    /// and targets `connection_id`.
+    pub(crate) fn has_active_task_for_tenant_connection(
+        &self,
+        tenant_id: &str,
+        connection_id: &str,
+    ) -> bool {
+        let tasks = self.inner.tasks.lock().unwrap_or_else(|e| e.into_inner());
+        tasks.values().any(|task| {
+            !task.is_cancelled()
+                && task.principal.tenant_id == tenant_id
+                && task
+                    .connection_epochs
+                    .iter()
+                    .any(|(cid, _)| cid == connection_id)
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn register_active_session_at(
+        &self,
+        session_id: Uuid,
+        expires_at: Instant,
+        now: Instant,
+    ) {
+        let mut state = self.inner.state.write().unwrap_or_else(|e| e.into_inner());
+        state.register_active_session_at(session_id, expires_at, now);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_session_invalidated_at(&self, session_id: Uuid, now: Instant) -> bool {
+        self.inner
+            .state
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_session_invalidated_at(session_id, now)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cancel_tasks_for_session_with_limit_at(
+        &self,
+        session_id: Uuid,
+        now: Instant,
+        max_entries: usize,
+    ) {
+        let handles: Vec<AbortHandle> = {
+            let mut state = self.inner.state.write().unwrap_or_else(|e| e.into_inner());
+            state.record_invalidated_session_with_limit(session_id, now, max_entries);
+            let tasks = self.inner.tasks.lock().unwrap_or_else(|e| e.into_inner());
+            tasks
+                .values()
+                .filter(|task| task.session_id == session_id)
+                .map(|task| {
+                    task.cancelled.store(true, Ordering::Release);
+                    task.abort_handle.clone()
+                })
+                .collect()
+        };
+        for handle in handles {
+            handle.abort();
+        }
     }
 
     /// Record `session_id` as invalidated and cancel/abort every tracked RPC or

@@ -522,6 +522,14 @@ impl LocalSessionSecurity {
         self.lock_state().sessions.remove(&session.token_hash);
     }
 
+    pub fn is_session_active(&self, session: &AuthenticatedSession) -> bool {
+        let now = Instant::now();
+        self.lock_state()
+            .sessions
+            .get(&session.token_hash)
+            .is_some_and(|record| record.expires_at > now)
+    }
+
     /// Verify a read-only asset capability against an active session and plugin.
     pub(crate) fn verify_sandbox_ticket(
         &self,

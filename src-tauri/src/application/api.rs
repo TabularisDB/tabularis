@@ -478,16 +478,40 @@ impl ApplicationApi for RuntimeApplicationApi {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .remove(&session_id);
-        self.state
-            .web_active_connections
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .remove(&session_id);
-        self.state
-            .web_session_tenants
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .remove(&session_id);
+        let (removed_tenant, orphaned_connections, still_owned_in_tenant) = {
+            let mut active = self
+                .state
+                .web_active_connections
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let mut tenants = self
+                .state
+                .web_session_tenants
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let removed_connections = active.remove(&session_id).unwrap_or_default();
+            let removed_tenant = tenants.remove(&session_id);
+            let mut still_owned = std::collections::HashSet::new();
+            if let Some(ref tenant_id) = removed_tenant {
+                for (other_sid, conns) in active.iter() {
+                    if tenants.get(other_sid).map(String::as_str) == Some(tenant_id.as_str()) {
+                        still_owned.extend(conns.iter().cloned());
+                    }
+                }
+            }
+            let orphaned: Vec<String> = removed_connections
+                .into_iter()
+                .filter(|cid| !still_owned.contains(cid))
+                .collect();
+            (removed_tenant, orphaned, still_owned)
+        };
+        super::missing_database::clear_live_selections_for_session(
+            &self.runtime,
+            session_id,
+            removed_tenant.as_deref(),
+            &orphaned_connections,
+            &still_owned_in_tenant,
+        );
         self.state
             .web_approval_owners
             .lock()

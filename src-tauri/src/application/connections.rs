@@ -2595,19 +2595,20 @@ async fn list_databases(
             let runtime_for_token = runtime.clone();
             let mut params_for_token = request.params.clone();
             let name = display_name.clone();
-            request.params = tokio::task::spawn_blocking(move || {
-                crate::rds_iam_auth::apply_active_session_token(
-                    &runtime_for_token,
-                    session_id,
-                    &conn_id,
-                    &name,
-                    &mut params_for_token,
-                    true,
-                )?;
-                Ok::<_, String>(params_for_token)
-            })
-            .await
-            .map_err(|error| error.to_string())??;
+            request.params =
+                crate::application::access_control::spawn_blocking_in_tenant_scope(move || {
+                    crate::rds_iam_auth::apply_active_session_token(
+                        &runtime_for_token,
+                        session_id,
+                        &conn_id,
+                        &name,
+                        &mut params_for_token,
+                        true,
+                    )?;
+                    Ok::<_, String>(params_for_token)
+                })
+                .await
+                .map_err(|error| error.to_string())??;
         } else {
             let runtime_for_token = runtime.clone();
             let params_for_token = request.params.clone();
@@ -2938,9 +2939,19 @@ async fn test_connection_inner(
             crate::rds_iam_auth::PublishOutcome::Published { displaced_token } => {
                 if let Some(old_token) = displaced_token.filter(|old| old != &token) {
                     let conn_id = conn_id.to_string();
+                    let tenant_hash =
+                        crate::application::access_control::current_tenant_cache_scope().map(
+                            |tenant_id| {
+                                crate::application::access_control::tenant_scope_hash(&tenant_id)
+                            },
+                        );
                     crate::async_rt::spawn(async move {
-                        crate::pool_manager::close_mysql_pools_for_iam_token(&conn_id, &old_token)
-                            .await;
+                        crate::pool_manager::close_mysql_pools_for_iam_token(
+                            &conn_id,
+                            &old_token,
+                            tenant_hash.as_deref(),
+                        )
+                        .await;
                     });
                 }
             }

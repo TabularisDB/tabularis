@@ -740,14 +740,16 @@ async fn tenant_recovery_cancelled_across_revocation_and_session_rotation_cannot
                 .unwrap();
             detach_all_pools_for_tenant_connection("tenant-a", &conn_revoke).await;
             let _ = publish_hook.release.send(());
-            for handle in outcome.abort_handles {
-                handle.abort();
-            }
 
-            tokio::time::timeout(std::time::Duration::from_secs(5), recovery_done)
-                .await
-                .expect("recovery task should finish after revocation")
-                .expect("recovery completion sender dropped");
+            match tokio::time::timeout(std::time::Duration::from_secs(5), recovery_done).await {
+                Ok(result) => result.expect("recovery completion sender dropped"),
+                Err(_) => {
+                    for handle in outcome.abort_handles {
+                        handle.abort();
+                    }
+                    panic!("recovery task should finish after revocation");
+                }
+            }
 
             assert!(
                 !has_pool(&db2_params, Some(&conn_revoke)).await,
@@ -857,4 +859,165 @@ async fn tenant_recovery_cancelled_across_revocation_and_session_rotation_cannot
     for cid in [&conn_revoke, &conn_rotate, &conn_invalidated] {
         close_pools_for_connection_id("sqlite", cid).await;
     }
+}
+
+#[tokio::test]
+async fn tenant_live_selections_preserve_active_sessions_at_capacity_and_evict_inactive() {
+    use crate::application::access_control::scope_tenant_cache;
+    use crate::application::api::{ApplicationApi, RuntimeApplicationApi};
+
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime_in(temp.path());
+    let state = std::sync::Arc::new(crate::runtime::state::ApplicationState::default());
+    let saved = DatabaseSelection::Multiple(vec!["gone_db".into(), "kept_db".into()]);
+    let conn_id = format!("live-cap-{}", ulid::Ulid::new());
+
+    let tenant_active_1 = format!("tenant-active-1-{}", ulid::Ulid::new());
+    let tenant_inactive = format!("tenant-inactive-{}", ulid::Ulid::new());
+    let tenant_active_2 = format!("tenant-active-2-{}", ulid::Ulid::new());
+    let tenant_active_3 = format!("tenant-active-3-{}", ulid::Ulid::new());
+
+    let sess_active_1 = Uuid::new_v4();
+    let sess_inactive = Uuid::new_v4();
+    let sess_active_2 = Uuid::new_v4();
+    let sess_active_3 = Uuid::new_v4();
+
+    // Register tenant-active-1 as having an open connection on `conn_id`.
+    scope_tenant_cache(Some(tenant_active_1.clone()), async {
+        crate::application::connections::register_active_connection(
+            &runtime,
+            Some(&state),
+            Some(sess_active_1),
+            conn_id.clone(),
+        )
+        .await;
+        let outcome = prune_tenant_live_selection_with_limit(
+            &runtime,
+            &state,
+            Some(sess_active_1),
+            &conn_id,
+            &saved,
+            "gone_db",
+            false,
+            2,
+        );
+        assert!(matches!(outcome, RemovedDatabase::Applied { .. }));
+    })
+    .await;
+
+    // Prune for tenant-inactive, then invalidate its session (without clear_session
+    // so the entry remains in LIVE_SELECTIONS as a stale inactive candidate).
+    scope_tenant_cache(Some(tenant_inactive.clone()), async {
+        let outcome = prune_tenant_live_selection_with_limit(
+            &runtime,
+            &state,
+            Some(sess_inactive),
+            &conn_id,
+            &saved,
+            "gone_db",
+            false,
+            2,
+        );
+        assert!(matches!(outcome, RemovedDatabase::Applied { .. }));
+    })
+    .await;
+    state.access_grants.cancel_tasks_for_session(sess_inactive);
+
+    // At capacity (2): inserting tenant-active-2 MUST evict `tenant-inactive`
+    // while keeping `tenant-active-1` intact.
+    scope_tenant_cache(Some(tenant_active_2.clone()), async {
+        let outcome = prune_tenant_live_selection_with_limit(
+            &runtime,
+            &state,
+            Some(sess_active_2),
+            &conn_id,
+            &saved,
+            "gone_db",
+            false,
+            2,
+        );
+        assert!(matches!(outcome, RemovedDatabase::Applied { .. }));
+    })
+    .await;
+
+    let mut sel_inactive = saved.clone();
+    scope_tenant_cache(Some(tenant_inactive.clone()), async {
+        apply_live_selection_raw(&runtime, &conn_id, &mut sel_inactive);
+    })
+    .await;
+    assert_eq!(
+        sel_inactive, saved,
+        "inactive tenant selection should be evicted at capacity"
+    );
+
+    // Now BOTH existing entries (tenant-active-1 and tenant-active-2) are active.
+    // Inserting tenant-active-3 MUST NOT silently evict either active selection.
+    scope_tenant_cache(Some(tenant_active_3.clone()), async {
+        let outcome = prune_tenant_live_selection_with_limit(
+            &runtime,
+            &state,
+            Some(sess_active_3),
+            &conn_id,
+            &saved,
+            "gone_db",
+            false,
+            2,
+        );
+        assert!(matches!(outcome, RemovedDatabase::Applied { .. }));
+    })
+    .await;
+
+    for tid in [&tenant_active_1, &tenant_active_2, &tenant_active_3] {
+        let mut sel = saved.clone();
+        scope_tenant_cache(Some(tid.clone()), async {
+            apply_live_selection_raw(&runtime, &conn_id, &mut sel);
+        })
+        .await;
+        assert_eq!(
+            sel,
+            DatabaseSelection::Single("kept_db".into()),
+            "active tenant {tid} must not revert to saved selection at capacity"
+        );
+    }
+
+    // Calling `clear_session` removes a session's selection only when no other
+    // session in that tenant still owns the connection.
+    let api = RuntimeApplicationApi::new(runtime.clone(), state.clone());
+    let sess_active_1_peer = Uuid::new_v4();
+    scope_tenant_cache(Some(tenant_active_1.clone()), async {
+        crate::application::connections::register_active_connection(
+            &runtime,
+            Some(&state),
+            Some(sess_active_1_peer),
+            conn_id.clone(),
+        )
+        .await;
+    })
+    .await;
+
+    api.clear_session(sess_active_1);
+    let mut sel_after_first = saved.clone();
+    scope_tenant_cache(Some(tenant_active_1.clone()), async {
+        apply_live_selection_raw(&runtime, &conn_id, &mut sel_after_first);
+    })
+    .await;
+    assert_eq!(
+        sel_after_first,
+        DatabaseSelection::Single("kept_db".into()),
+        "peer session in the same tenant must keep the pruned selection"
+    );
+
+    api.clear_session(sess_active_1_peer);
+    let mut sel_after_last = saved.clone();
+    scope_tenant_cache(Some(tenant_active_1.clone()), async {
+        apply_live_selection_raw(&runtime, &conn_id, &mut sel_after_last);
+    })
+    .await;
+    assert_eq!(
+        sel_after_last, saved,
+        "clearing the last session in a tenant must clean up its live selection"
+    );
+
+    api.clear_session(sess_active_2);
+    api.clear_session(sess_active_3);
 }

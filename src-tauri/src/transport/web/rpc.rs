@@ -1760,6 +1760,10 @@ impl RpcDispatcher {
         }
     }
 
+    pub(crate) fn access_grants(&self) -> Option<Arc<crate::application::AccessGrantStore>> {
+        self.application.access_grants()
+    }
+
     pub fn clear_session(&self, session_id: uuid::Uuid) {
         if let Some(grant_store) = self.application.access_grants() {
             grant_store.cancel_tasks_for_session(session_id);

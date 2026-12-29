@@ -1429,4 +1429,78 @@ mod bounded_close_tests {
         })
         .await;
     }
+
+    #[tokio::test]
+    async fn close_mysql_pools_for_iam_token_is_scoped_to_tenant_partition() {
+        use crate::application::access_control::{scope_tenant_cache, tenant_scope_hash};
+        use crate::pool_manager::{
+            close_mysql_pools_for_iam_token, close_pools_for_connection_id,
+            register_lazy_mysql_pool_for_session_test,
+        };
+
+        let conn_id = format!("mysql-iam-scope-{}", ulid::Ulid::new());
+        let shared_token = "shared-iam-token-digest-value";
+        let params = ConnectionParams {
+            driver: "mysql".to_string(),
+            host: Some("127.0.0.1".to_string()),
+            port: Some(3306),
+            username: Some("iam_user".to_string()),
+            password: Some(shared_token.to_string()),
+            database: DatabaseSelection::Single("app_db".to_string()),
+            ssl_mode: Some("required".to_string()),
+            use_iam_auth: Some(true),
+            iam_auto_generate_token: Some(true),
+            connection_id: Some(conn_id.clone()),
+            ..Default::default()
+        };
+
+        // Register identical-token pools for Tenant A, Tenant B, and unscoped instance mode.
+        let _pool_a = scope_tenant_cache(Some("tenant-iam-a".to_string()), async {
+            register_lazy_mysql_pool_for_session_test(&params, Some(&conn_id), &[]).await
+        })
+        .await;
+        let _pool_b = scope_tenant_cache(Some("tenant-iam-b".to_string()), async {
+            register_lazy_mysql_pool_for_session_test(&params, Some(&conn_id), &[]).await
+        })
+        .await;
+        let _pool_unscoped =
+            register_lazy_mysql_pool_for_session_test(&params, Some(&conn_id), &[]).await;
+
+        // Retiring Tenant A's IAM token must ONLY close Tenant A's pool.
+        let hash_a = tenant_scope_hash("tenant-iam-a");
+        let retired_a =
+            close_mysql_pools_for_iam_token(&conn_id, shared_token, Some(&hash_a)).await;
+        assert_eq!(retired_a, 1);
+
+        scope_tenant_cache(Some("tenant-iam-a".to_string()), async {
+            assert!(!has_pool(&params, Some(&conn_id)).await);
+        })
+        .await;
+        scope_tenant_cache(Some("tenant-iam-b".to_string()), async {
+            assert!(
+                has_pool(&params, Some(&conn_id)).await,
+                "Tenant A IAM token retirement must not close Tenant B's pool"
+            );
+        })
+        .await;
+        assert!(
+            has_pool(&params, Some(&conn_id)).await,
+            "Tenant A IAM token retirement must not close unscoped pool"
+        );
+
+        // Retiring with `None` (desktop/instance scope) must ONLY close the unscoped pool
+        // and leave Tenant B's pool untouched.
+        let retired_unscoped = close_mysql_pools_for_iam_token(&conn_id, shared_token, None).await;
+        assert_eq!(retired_unscoped, 1);
+        assert!(!has_pool(&params, Some(&conn_id)).await);
+        scope_tenant_cache(Some("tenant-iam-b".to_string()), async {
+            assert!(
+                has_pool(&params, Some(&conn_id)).await,
+                "Unscoped IAM token retirement must not close Tenant B's pool"
+            );
+        })
+        .await;
+
+        close_pools_for_connection_id("mysql", &conn_id).await;
+    }
 }

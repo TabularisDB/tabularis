@@ -12,7 +12,7 @@ use super::connections::{
 use crate::models::DatabaseSelection;
 use crate::runtime::{state::ApplicationState, RuntimeContext};
 use once_cell::sync::Lazy;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
@@ -20,7 +20,9 @@ const MAX_TENANT_LIVE_SELECTIONS: usize = 256;
 
 struct LiveSelectionEntry {
     selection: DatabaseSelection,
-    tenant_scoped: bool,
+    tenant_id: Option<String>,
+    connection_id: String,
+    owner_sessions: HashSet<Uuid>,
     last_access: u64,
 }
 
@@ -71,13 +73,103 @@ fn live_selection_key_for_tenant(
     key
 }
 
-fn live_selection_key(runtime: &RuntimeContext, connection_id: &str) -> (String, bool) {
+fn live_selection_key(runtime: &RuntimeContext, connection_id: &str) -> (String, Option<String>) {
     let tenant = crate::application::access_control::current_tenant_cache_scope();
-    let scoped = tenant.is_some();
-    (
-        live_selection_key_for_tenant(runtime, tenant.as_deref(), connection_id),
-        scoped,
-    )
+    let key = live_selection_key_for_tenant(runtime, tenant.as_deref(), connection_id);
+    (key, tenant)
+}
+
+fn current_owner_session(session_id: Option<Uuid>) -> Option<Uuid> {
+    session_id.or_else(|| {
+        crate::application::access_control::current_tenant_auth().and_then(|auth| auth.session_id)
+    })
+}
+
+/// Evict at most one least-recently-used *inactive* tenant selection when
+/// `LIVE_SELECTIONS` has reached `max_entries`. Active tenant selections are
+/// authoritative session state and are never silently evicted back to the
+/// saved database list.
+fn evict_inactive_tenant_selection_if_at_capacity(
+    state: &ApplicationState,
+    incoming_key: &str,
+    max_entries: usize,
+) {
+    let mut candidates: Vec<(String, String, String, Vec<Uuid>, u64)> = {
+        let store = live_selections();
+        if store.entries.contains_key(incoming_key) {
+            return;
+        }
+        let tenant_count = store
+            .entries
+            .values()
+            .filter(|e| e.tenant_id.is_some())
+            .count();
+        if tenant_count < max_entries {
+            return;
+        }
+        store
+            .entries
+            .iter()
+            .filter_map(|(k, e)| {
+                e.tenant_id.as_ref().map(|tid| {
+                    (
+                        k.clone(),
+                        tid.clone(),
+                        e.connection_id.clone(),
+                        e.owner_sessions.iter().copied().collect(),
+                        e.last_access,
+                    )
+                })
+            })
+            .collect()
+    };
+    candidates.sort_by_key(|(_, _, _, _, last_access)| *last_access);
+
+    let active_tenant_connections: HashSet<(String, String)> = {
+        let sessions = state
+            .web_active_connections
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let session_tenants = state
+            .web_session_tenants
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut active = HashSet::new();
+        for (sid, conns) in sessions.iter() {
+            if let Some(tid) = session_tenants.get(sid) {
+                for cid in conns {
+                    active.insert((tid.clone(), cid.clone()));
+                }
+            }
+        }
+        active
+    };
+
+    let victim = candidates
+        .into_iter()
+        .find(|(_, tid, cid, owners, _)| {
+            let owned_by_active_conn =
+                active_tenant_connections.contains(&(tid.clone(), cid.clone()));
+            let has_active_task = state
+                .access_grants
+                .has_active_task_for_tenant_connection(tid, cid);
+            let has_live_owner = owners
+                .iter()
+                .any(|sid| !state.access_grants.is_session_invalidated(*sid));
+            !owned_by_active_conn && !has_active_task && !has_live_owner
+        })
+        .map(|(key, _, _, _, last_access)| (key, last_access));
+
+    if let Some((victim_key, victim_last_access)) = victim {
+        let mut store = live_selections();
+        if store
+            .entries
+            .get(&victim_key)
+            .is_some_and(|entry| entry.last_access == victim_last_access)
+        {
+            store.entries.remove(&victim_key);
+        }
+    }
 }
 
 pub(crate) fn remember_live_selection(
@@ -85,31 +177,35 @@ pub(crate) fn remember_live_selection(
     connection_id: &str,
     selection: DatabaseSelection,
 ) {
-    let (key, tenant_scoped) = live_selection_key(runtime, connection_id);
+    let (key, tenant_id) = live_selection_key(runtime, connection_id);
+    let owner = current_owner_session(None);
     let mut store = live_selections();
-    if tenant_scoped && !store.entries.contains_key(&key) {
-        let tenant_count = store.entries.values().filter(|e| e.tenant_scoped).count();
-        if tenant_count >= MAX_TENANT_LIVE_SELECTIONS {
-            if let Some(victim) = store
-                .entries
-                .iter()
-                .filter(|(_, e)| e.tenant_scoped)
-                .min_by_key(|(_, e)| e.last_access)
-                .map(|(k, _)| k.clone())
-            {
-                store.entries.remove(&victim);
+    let seq = store.tick();
+    match store.entries.get_mut(&key) {
+        Some(entry) => {
+            entry.selection = selection;
+            entry.last_access = seq;
+            if let Some(sid) = owner {
+                entry.owner_sessions.insert(sid);
             }
         }
+        None => {
+            let mut owner_sessions = HashSet::new();
+            if let Some(sid) = owner {
+                owner_sessions.insert(sid);
+            }
+            store.entries.insert(
+                key,
+                LiveSelectionEntry {
+                    selection,
+                    tenant_id,
+                    connection_id: connection_id.to_string(),
+                    owner_sessions,
+                    last_access: seq,
+                },
+            );
+        }
     }
-    let seq = store.tick();
-    store.entries.insert(
-        key,
-        LiveSelectionEntry {
-            selection,
-            tenant_scoped,
-            last_access: seq,
-        },
-    );
 }
 
 pub(crate) fn clear_live_selection(runtime: &RuntimeContext, connection_id: &str) {
@@ -124,6 +220,44 @@ pub(crate) fn clear_live_selection_for_tenant(
 ) {
     let key = live_selection_key_for_tenant(runtime, Some(tenant_id), connection_id);
     live_selections().entries.remove(&key);
+}
+
+/// Remove `session_id` from tenant live-selection ownership and drop entries
+/// that no longer have any active owning session in that tenant.
+pub(crate) fn clear_live_selections_for_session(
+    runtime: &RuntimeContext,
+    session_id: Uuid,
+    tenant_id: Option<&str>,
+    orphaned_connections: &[String],
+    still_owned_in_tenant: &HashSet<String>,
+) {
+    let file_prefix = format!("{}\n", runtime.paths.connections_file().to_string_lossy());
+    let mut store = live_selections();
+    store.entries.retain(|key, entry| {
+        if !key.starts_with(&file_prefix) {
+            return true;
+        }
+        let Some(entry_tenant) = entry.tenant_id.as_deref() else {
+            return true;
+        };
+        let removed_owner = entry.owner_sessions.remove(&session_id);
+        let same_tenant = tenant_id == Some(entry_tenant);
+        if removed_owner
+            && entry.owner_sessions.is_empty()
+            && !(same_tenant && still_owned_in_tenant.contains(&entry.connection_id))
+        {
+            return false;
+        }
+        if same_tenant
+            && entry.owner_sessions.is_empty()
+            && orphaned_connections
+                .iter()
+                .any(|cid| cid == &entry.connection_id)
+        {
+            return false;
+        }
+        true
+    });
 }
 
 pub(crate) fn clear_all_live_selections_for_connection(
@@ -155,15 +289,22 @@ pub(crate) fn restore_live_selection_if_absent(
     connection_id: &str,
     selection: DatabaseSelection,
 ) {
-    let (key, tenant_scoped) = live_selection_key(runtime, connection_id);
+    let (key, tenant_id) = live_selection_key(runtime, connection_id);
+    let owner = current_owner_session(None);
     let mut store = live_selections();
     if !store.entries.contains_key(&key) {
         let seq = store.tick();
+        let mut owner_sessions = HashSet::new();
+        if let Some(sid) = owner {
+            owner_sessions.insert(sid);
+        }
         store.entries.insert(
             key,
             LiveSelectionEntry {
                 selection,
-                tenant_scoped,
+                tenant_id,
+                connection_id: connection_id.to_string(),
+                owner_sessions,
                 last_access: seq,
             },
         );
@@ -298,16 +439,45 @@ pub(crate) fn apply_live_selection(
 /// the live-selections lock so concurrent prunes cannot lose updates.
 fn prune_tenant_live_selection(
     runtime: &RuntimeContext,
+    state: &ApplicationState,
+    session_id: Option<Uuid>,
     connection_id: &str,
     saved_selection: &DatabaseSelection,
     missing: &str,
     is_schema_based: bool,
 ) -> RemovedDatabase {
+    prune_tenant_live_selection_with_limit(
+        runtime,
+        state,
+        session_id,
+        connection_id,
+        saved_selection,
+        missing,
+        is_schema_based,
+        MAX_TENANT_LIVE_SELECTIONS,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prune_tenant_live_selection_with_limit(
+    runtime: &RuntimeContext,
+    state: &ApplicationState,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+    saved_selection: &DatabaseSelection,
+    missing: &str,
+    is_schema_based: bool,
+    max_entries: usize,
+) -> RemovedDatabase {
     let missing = missing.trim();
     if missing.is_empty() {
         return RemovedDatabase::AlreadyAbsent;
     }
-    let (key, tenant_scoped) = live_selection_key(runtime, connection_id);
+    let (key, tenant_id) = live_selection_key(runtime, connection_id);
+    let owner = current_owner_session(session_id);
+    if tenant_id.is_some() {
+        evict_inactive_tenant_selection_if_at_capacity(state, &key, max_entries);
+    }
     let mut store = live_selections();
     let current = store
         .entries
@@ -330,28 +500,31 @@ fn prune_tenant_live_selection(
     let next_selection =
         crate::application::connections::database_selection_from_names(remaining, is_schema_based);
     let seq = store.tick();
-    if tenant_scoped && !store.entries.contains_key(&key) {
-        let tenant_count = store.entries.values().filter(|e| e.tenant_scoped).count();
-        if tenant_count >= MAX_TENANT_LIVE_SELECTIONS {
-            if let Some(victim) = store
-                .entries
-                .iter()
-                .filter(|(_, e)| e.tenant_scoped)
-                .min_by_key(|(_, e)| e.last_access)
-                .map(|(k, _)| k.clone())
-            {
-                store.entries.remove(&victim);
+    match store.entries.get_mut(&key) {
+        Some(entry) => {
+            entry.selection = next_selection;
+            entry.last_access = seq;
+            if let Some(sid) = owner {
+                entry.owner_sessions.insert(sid);
             }
         }
+        None => {
+            let mut owner_sessions = HashSet::new();
+            if let Some(sid) = owner {
+                owner_sessions.insert(sid);
+            }
+            store.entries.insert(
+                key,
+                LiveSelectionEntry {
+                    selection: next_selection,
+                    tenant_id,
+                    connection_id: connection_id.to_string(),
+                    owner_sessions,
+                    last_access: seq,
+                },
+            );
+        }
     }
-    store.entries.insert(
-        key,
-        LiveSelectionEntry {
-            selection: next_selection,
-            tenant_scoped,
-            last_access: seq,
-        },
-    );
     RemovedDatabase::Applied {
         removed_was_primary,
         persisted: false,
@@ -551,6 +724,8 @@ pub async fn note_missing_database(
                         .unwrap_or(false);
                 match prune_tenant_live_selection(
                     runtime,
+                    state,
+                    session_id,
                     connection_id,
                     &saved.params.database,
                     database,

@@ -646,3 +646,76 @@ fn group_grant_rejects_user_id_field_and_duplicate_subject_fields() {
     assert!(serde_json::from_str::<AccessGrant>(both_fields).is_err());
     assert!(serde_json::from_str::<AccessGrantKey>(both_fields).is_err());
 }
+
+#[tokio::test]
+async fn invalidated_session_stays_denied_after_capacity_eviction_while_active_sessions_survive() {
+    let store = AccessGrantStore::empty();
+    let now = Instant::now();
+    let ttl = Duration::from_secs(60 * 60);
+
+    let delayed_revoked = Uuid::new_v4();
+    let live_session = Uuid::new_v4();
+    let unregistered_session = Uuid::new_v4();
+    let alice = AuthenticatedPrincipal::new("tenant-a", "alice").unwrap();
+
+    store.register_active_session_at(delayed_revoked, now + ttl, now);
+    store.register_active_session_at(live_session, now + ttl, now);
+
+    // Delayed RPC's session logs out / rotates first.
+    store.cancel_tasks_for_session_with_limit_at(delayed_revoked, now, 4);
+    assert!(store.is_session_invalidated_at(delayed_revoked, now));
+
+    // Subsequent invalidations exceed the map capacity, forcing eviction of
+    // `delayed_revoked` before its retention window elapses.
+    for offset in 1..=8 {
+        let churn = Uuid::new_v4();
+        let t = now + Duration::from_secs(offset);
+        store.register_active_session_at(churn, t + ttl, t);
+        store.cancel_tasks_for_session_with_limit_at(churn, t, 4);
+    }
+
+    let check_time = now + Duration::from_secs(10);
+    assert!(
+        store.is_session_invalidated_at(delayed_revoked, check_time),
+        "evicted invalidation marker must stay fail-closed while within retention"
+    );
+    assert!(
+        store.is_session_invalidated_at(unregistered_session, check_time),
+        "untracked session must fail closed during capacity overflow"
+    );
+    assert!(
+        !store.is_session_invalidated_at(live_session, check_time),
+        "active non-revoked session must remain allowed during capacity overflow"
+    );
+
+    // Verify `register_task` itself rejects the evicted invalidated session and
+    // accepts the still-live session.
+    let dummy_handle = tokio::spawn(async {}).abort_handle();
+    assert!(
+        store
+            .register_task(
+                delayed_revoked,
+                alice.clone(),
+                vec!["conn-1".into()],
+                dummy_handle.clone(),
+            )
+            .is_none(),
+        "delayed RPC for evicted invalidated session must be refused at registration"
+    );
+    let reg = store.register_task(live_session, alice, vec!["conn-1".into()], dummy_handle);
+    assert!(
+        reg.is_some(),
+        "live registered session must still register tasks during overflow"
+    );
+    drop(reg);
+
+    // Once the active session expires, it is also denied while overflow holds.
+    assert!(
+        store.is_session_invalidated_at(live_session, now + ttl + Duration::from_secs(1)),
+        "expired active session must be denied during overflow"
+    );
+
+    // Once the retention window has elapsed past all evicted markers, overflow clears.
+    let after_retention = now + INVALIDATED_SESSION_RETENTION + Duration::from_secs(30);
+    assert!(!store.is_session_invalidated_at(unregistered_session, after_retention));
+}

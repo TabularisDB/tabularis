@@ -869,6 +869,15 @@ async fn rpc(
 ) -> Response {
     let session_id = session.event_scope();
     let request_id_text = request_id.0.clone();
+    if !state.security.is_session_active(&session) {
+        audit_event(
+            "rpc",
+            &request_id_text,
+            Some(session_id),
+            "outcome=denied reason=session_inactive",
+        );
+        return status_response(StatusCode::UNAUTHORIZED);
+    }
     let principal = session.principal().cloned();
     let response = state
         .rpc
@@ -1457,10 +1466,10 @@ async fn logout(
     Extension(request_id): Extension<RequestId>,
 ) -> Response {
     let session_id = session.event_scope();
-    state.events.remove_session(session_id);
-    state.rpc.clear_session(session.event_scope());
-    state.transfers.cleanup_session(session.event_scope());
     state.security.logout(&session);
+    state.events.remove_session(session_id);
+    state.rpc.clear_session(session_id);
+    state.transfers.cleanup_session(session_id);
     audit_event("logout", &request_id.0, Some(session_id), "outcome=success");
     let mut response = StatusCode::NO_CONTENT.into_response();
     response
@@ -1645,6 +1654,10 @@ async fn security_gate(
                             .security
                             .authenticate(&issued.cookie_value)
                             .expect("a newly issued proxy session is active");
+                        if let Some(grant_store) = state.rpc.access_grants() {
+                            grant_store
+                                .register_active_session(session.event_scope(), session.expires_at);
+                        }
                         audit_event(
                             "authentication",
                             request_id,
