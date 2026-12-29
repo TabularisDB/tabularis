@@ -115,6 +115,7 @@ interface DialectLexOptions {
     hashComments: boolean;
     lineCommentRequiresSpace: boolean;
     eStrings?: boolean;
+    dollarQuotes?: boolean;
     unterminatedNestedAsComment?: boolean;
 }
 
@@ -145,6 +146,22 @@ const POSTGRES_LEX_OPTIONS: DialectLexOptions = {
     bracketIdentifiers: false,
     eStrings: true,
 };
+
+// PostgreSQL read with its dollar-quoted strings (`$$...$$`, `$tag$...$tag$`).
+// A dollar-aware profile is always checked beside the profile it comes from,
+// never in its place. A dangerous statement is one that any profile flags and
+// a read is one that every profile accepts, so the extra reading can only add
+// a confirmation. That holds even where it disagrees with the engine, with a
+// plugin's declared syntax or with the statement splitter, whose statements
+// the production guard receives joined back together.
+const POSTGRES_DOLLAR_LEX_OPTIONS: DialectLexOptions = {
+    ...POSTGRES_LEX_OPTIONS,
+    dollarQuotes: true,
+};
+
+function withDollarQuotes(profiles: readonly DialectLexOptions[]): readonly DialectLexOptions[] {
+    return [...profiles, ...profiles.map((profile) => ({...profile, dollarQuotes: true}))];
+}
 
 const SQLITE_LEX_OPTIONS: DialectLexOptions = {
     backslashEscapes: false,
@@ -180,6 +197,7 @@ const DANGEROUS_DIALECT_LEX_OPTIONS: readonly DialectLexOptions[] = [
         bracketIdentifiers: true,
         eStrings: true,
     },
+    POSTGRES_DOLLAR_LEX_OPTIONS,
 ];
 
 // Read-only checks keep both inline-`#` and operator-`#` profiles when the
@@ -207,6 +225,7 @@ const READ_ONLY_DIALECT_LEX_OPTIONS: readonly DialectLexOptions[] = [
         eStrings: true,
         unterminatedNestedAsComment: true,
     },
+    {...POSTGRES_DOLLAR_LEX_OPTIONS, unterminatedNestedAsComment: true},
 ];
 
 function applyReadOnlyOption(
@@ -243,17 +262,16 @@ function profilesFromSqlSyntax(syntax: SqlSyntax): readonly DialectLexOptions[] 
 
     // MySQL/MariaDB servers may run with NO_BACKSLASH_ESCAPES enabled; check
     // both escaping modes unless the syntax forces strictly backslash-only.
-    if (
+    const profiles =
         (syntax.dialect === 'mysql' || syntax.stringEscape === 'mysql') &&
         syntax.stringEscape !== 'backslash'
-    ) {
-        return [
-            {...base, backslashEscapes: true},
-            {...base, backslashEscapes: false},
-        ];
-    }
+            ? [
+                  {...base, backslashEscapes: true},
+                  {...base, backslashEscapes: false},
+              ]
+            : [base];
 
-    return [base];
+    return options.dollarQuoting ? withDollarQuotes(profiles) : profiles;
 }
 
 function lexProfilesForDialect(
@@ -275,7 +293,10 @@ function lexProfilesForDialect(
         return applyReadOnlyOption([MYSQL_LEX_OPTIONS, MYSQL_STANDARD_LEX_OPTIONS], forReadOnly);
     }
     if (normalized === 'postgres' || normalized === 'postgresql') {
-        return applyReadOnlyOption([POSTGRES_LEX_OPTIONS], forReadOnly);
+        return applyReadOnlyOption(
+            [POSTGRES_LEX_OPTIONS, POSTGRES_DOLLAR_LEX_OPTIONS],
+            forReadOnly,
+        );
     }
     if (normalized === 'sqlite' || normalized === 'sqlite3') {
         return applyReadOnlyOption([SQLITE_LEX_OPTIONS], forReadOnly);
@@ -348,6 +369,26 @@ function scanQuotedTokenEnd(
     return -1;
 }
 
+// A character of a PostgreSQL identifier. A `$` right after one belongs to the
+// name (`a$$b`), so it cannot open a dollar-quoted string.
+const IDENTIFIER_CHAR_RE = /[A-Za-z0-9_$\u0080-\uffff]/;
+
+// `$$` or `$tag$`. A tag starts with a letter or `_`, so `$1` is a parameter.
+const DOLLAR_QUOTE_RE = /\$(?:[A-Za-z_\u0080-\uffff][A-Za-z0-9_\u0080-\uffff]*)?\$/y;
+
+// End of the dollar-quoted string that opens at `start`, or -1 when none opens
+// there. Its body has no escapes and ends at the same delimiter; one that is
+// never closed runs to the end of the text. Same rule as `strip_with_profile`
+// in `src-tauri/src/ai_activity.rs`.
+function scanDollarQuotedEnd(sql: string, start: number): number {
+    if (start > 0 && IDENTIFIER_CHAR_RE.test(sql[start - 1])) return -1;
+    DOLLAR_QUOTE_RE.lastIndex = start;
+    const delimiter = DOLLAR_QUOTE_RE.exec(sql)?.[0];
+    if (delimiter === undefined) return -1;
+    const close = sql.indexOf(delimiter, start + delimiter.length);
+    return close === -1 ? sql.length : close + delimiter.length;
+}
+
 // Tokenizes comments and quoted literals left-to-right in a single pass so `--`
 // or `#` inside a string never strips the rest of the line, and `'..."` inside
 // a comment or `[bracket]` identifier never breaks subsequent string scanning.
@@ -415,6 +456,13 @@ const stripCommentsAndLiterals = (sql: string, opts: DialectLexOptions): string 
             const end = scanQuotedTokenEnd(sql, i, '`', false);
             if (end !== -1) {
                 emitReplacement(end, '``');
+            } else {
+                i++;
+            }
+        } else if (opts.dollarQuotes && ch === '$') {
+            const end = scanDollarQuotedEnd(sql, i);
+            if (end !== -1) {
+                emitReplacement(end, "''");
             } else {
                 i++;
             }

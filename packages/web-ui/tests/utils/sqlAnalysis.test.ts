@@ -6,7 +6,19 @@ import {
     classifyDangerousQuery,
     isDangerousQuery,
     isReadOnlyQuery,
+    type SqlAnalysisDialect,
 } from '@/utils/sqlAnalysis';
+
+// Inputs that name PostgreSQL, and inputs that leave the dialect unknown.
+// `Generic` is how an unrecognized plugin dialect can arrive from the backend.
+const POSTGRES_INPUTS = ['postgres', 'postgresql', {sql_dialect: 'postgres'}] as const;
+const UNKNOWN_INPUTS = [
+    undefined,
+    'generic',
+    {sql_dialect: 'generic'},
+    {sql_dialect: 'Generic'},
+    {sql_dialect: undefined},
+] as const;
 
 describe('sqlAnalysis utils', () => {
     describe('parseTablesFromQuery', () => {
@@ -589,6 +601,145 @@ WHERE id = 1`;
             expect(isDangerousQuery('DELETE FROM users')).toBe(true);
             expect(isDangerousQuery('SELECT * FROM users')).toBe(false);
         });
+
+        // PostgreSQL reads `$$...$$` and `$tag$...$tag$` as string constants.
+        // The dollar-aware reading runs beside the readings the check already
+        // had, so it can only add a confirmation. Unless a comment says
+        // otherwise, each statement was run on PostgreSQL 16.
+        describe('dollar-quoted strings', () => {
+            const kinds = (sql: string, dialects: readonly unknown[]) =>
+                dialects.map((dialect) =>
+                    classifyDangerousQuery(sql, dialect as SqlAnalysisDialect),
+                );
+            const everyInput = (kind: 'no-where' | null, dialects: readonly unknown[]) =>
+                dialects.map(() => kind);
+
+            it.each([
+                ['an untagged string', 'UPDATE notes SET body = $$see where it went$$'],
+                ['a tagged string', 'UPDATE notes SET body = $msg$see where it went$msg$'],
+                ['a string tagged $_$', 'UPDATE notes SET body = $_$see where it went$_$'],
+                [
+                    'a string of a DELETE',
+                    'DELETE FROM notes RETURNING id, $$removed where stale$$ AS reason',
+                ],
+                [
+                    'a tagged string that holds $$',
+                    'UPDATE notes SET body = $q$ x $$ where $$ y $q$',
+                ],
+                [
+                    'a string in a writing CTE body',
+                    'WITH gone AS (DELETE FROM notes RETURNING id, $$where$$ AS why) SELECT count(*) FROM gone',
+                ],
+                [
+                    'a string behind EXPLAIN ANALYZE',
+                    'EXPLAIN ANALYZE UPDATE notes SET body = $$see where it went$$',
+                ],
+            ])('asks on PostgreSQL when the only where is inside %s', (_what, sql) => {
+                expect(kinds(sql, POSTGRES_INPUTS)).toEqual(
+                    everyInput('no-where', POSTGRES_INPUTS),
+                );
+            });
+
+            it('keeps its answers without the word, and with a real WHERE', () => {
+                for (const [sql, kind] of [
+                    ["UPDATE notes SET body = 'see where it went'", 'no-where'],
+                    ['UPDATE notes SET body = $$see it went$$', 'no-where'],
+                    ['UPDATE notes SET body = $$x$$ WHERE id = 1', null],
+                ] as const) {
+                    expect(kinds(sql, POSTGRES_INPUTS)).toEqual(everyInput(kind, POSTGRES_INPUTS));
+                }
+            });
+
+            it('reads a string that is never closed to the end of the text', () => {
+                // PostgreSQL rejects both: "unterminated dollar-quoted string".
+                // A tag closes only on the same spelling, so `$a$` does not end `$A$`.
+                for (const sql of [
+                    'UPDATE notes SET body = $$ oops WHERE id = 1',
+                    'UPDATE notes SET body = $A$ x $a$ WHERE id = 1',
+                ]) {
+                    expect(kinds(sql, POSTGRES_INPUTS)).toEqual(
+                        everyInput('no-where', POSTGRES_INPUTS),
+                    );
+                }
+            });
+
+            it('reads E strings and dollar-quoted strings side by side', () => {
+                for (const [sql, kind] of [
+                    ["UPDATE notes SET body = $$E'where$$", 'no-where'],
+                    ["UPDATE notes SET body = E'a\\'$$ where $$'", 'no-where'],
+                    ["UPDATE notes SET body = E'it\\'s $$' WHERE id = 1", null],
+                ] as const) {
+                    expect(kinds(sql, POSTGRES_INPUTS)).toEqual(everyInput(kind, POSTGRES_INPUTS));
+                }
+            });
+
+            it('does not open a string at a $ inside a name', () => {
+                // `a$$` and `b$$` are column names in PostgreSQL, and `price$$usd`
+                // is one in MySQL 8.4 too.
+                expect(kinds('UPDATE totals SET a$$ = 1 WHERE b$$ = 5', POSTGRES_INPUTS)).toEqual(
+                    everyInput(null, POSTGRES_INPUTS),
+                );
+                const names = 'UPDATE prices SET price$$usd = 5 WHERE id = 1';
+                expect(kinds(names, [...POSTGRES_INPUTS, 'mysql'])).toEqual([
+                    null,
+                    null,
+                    null,
+                    null,
+                ]);
+            });
+
+            it('asks on an unknown dialect too, the same for a string and for capabilities', () => {
+                expect(
+                    kinds('UPDATE notes SET body = $$see where it went$$', UNKNOWN_INPUTS),
+                ).toEqual(everyInput('no-where', UNKNOWN_INPUTS));
+            });
+
+            it('follows the dollar quoting of a declared syntax', () => {
+                const sql = 'UPDATE notes SET body = $$see where it went$$';
+                expect(
+                    classifyDangerousQuery(sql, {
+                        sql_dialect: 'generic',
+                        sql_syntax: {dollar_quoting: true},
+                    }),
+                ).toBe('no-where');
+                expect(
+                    classifyDangerousQuery(sql, {
+                        sql_dialect: 'mysql',
+                        sql_syntax: {extends: 'postgres'},
+                    }),
+                ).toBe('no-where');
+                // Declared off: the dialect has no such strings, so the text is code.
+                expect(
+                    classifyDangerousQuery(sql, {
+                        sql_dialect: 'postgres',
+                        sql_syntax: {dollar_quoting: false},
+                    }),
+                ).toBeNull();
+            });
+
+            it('keeps the reading without dollar quotes beside the new one', () => {
+                // This statement has a WHERE on PostgreSQL. Read without dollar
+                // quotes, the quote in `it's` opens a string that swallows it,
+                // and that reading still asks.
+                const sql = "UPDATE notes SET body = $$it's$$ WHERE id = 1 AND body <> 'x'";
+                expect(kinds(sql, POSTGRES_INPUTS)).toEqual(
+                    everyInput('no-where', POSTGRES_INPUTS),
+                );
+                expect(kinds(sql, UNKNOWN_INPUTS)).toEqual(everyInput('no-where', UNKNOWN_INPUTS));
+            });
+
+            it('leaves dialects without dollar quoting as they were', () => {
+                // Classifier only: these engines have no dollar-quoted strings,
+                // and MySQL 8.4 rejects this statement.
+                expect(
+                    kinds('UPDATE notes SET body = $$see where it went$$', [
+                        'mysql',
+                        'sqlite',
+                        'mssql',
+                    ]),
+                ).toEqual([null, null, null]);
+            });
+        });
     });
 });
 
@@ -876,5 +1027,38 @@ describe('isReadOnlyQuery', () => {
                 sql_dialect: 'postgres',
             }),
         ).toBe('no-where');
+    });
+
+    // The read-only check has the same dollar-aware reading beside the ones it
+    // already had: every reading has to see a read, so it can only add a write.
+    describe('dollar-quoted strings', () => {
+        const verdicts = (sql: string, dialects: readonly unknown[]) =>
+            dialects.map((dialect) => isReadOnlyQuery(sql, dialect as SqlAnalysisDialect));
+
+        it.each([
+            ['PostgreSQL', POSTGRES_INPUTS],
+            ['an unknown dialect', UNKNOWN_INPUTS],
+        ])('sees a SELECT ... INTO behind a quote inside one on %s', (_name, dialects) => {
+            // PostgreSQL 16 creates the table: `$$'$$` is a one-character string
+            // and the last quote sits in a comment.
+            const sql = "SELECT $$'$$ AS q INTO backup FROM notes -- '";
+            expect(verdicts(sql, dialects)).toEqual(dialects.map(() => false));
+        });
+
+        it('never drops a write verdict it already gave', () => {
+            // The production guard gets the statements of a batch joined back
+            // together. PostgreSQL takes `$€$` for a tag and the statement
+            // splitter does not, so the DELETE is a statement of its own there.
+            const batch = ['SELECT $€$ nothing to see', 'DELETE FROM notes', 'done $€$'].join(
+                '\n;\n',
+            );
+            // Only text on PostgreSQL, and still asked about: the reading
+            // without dollar quotes is kept.
+            const text = 'SELECT $$ insert into $$';
+            for (const sql of [batch, text]) {
+                expect(verdicts(sql, POSTGRES_INPUTS)).toEqual(POSTGRES_INPUTS.map(() => false));
+                expect(verdicts(sql, UNKNOWN_INPUTS)).toEqual(UNKNOWN_INPUTS.map(() => false));
+            }
+        });
     });
 });

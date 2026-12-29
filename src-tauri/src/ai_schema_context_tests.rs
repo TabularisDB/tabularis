@@ -64,6 +64,7 @@ fn uses_double_quotes_when_driver_quote_is_empty() {
     };
 
     assert_eq!(format_for_prompt(&context, "", None), "Table: \"events\"");
+    assert_eq!(format_for_prompt(&context, "[", None), "Table: [events]");
 }
 
 fn customer_reference_prompt(ref_schema: Option<&str>, schema: Option<&str>) -> String {
