@@ -127,7 +127,7 @@ fn concurrent_dial_start_preserves_pending_parent_hop_error() {
 
     // Parent hop records A's forwarding failure.
     let reason_a = unreachable_target("bastion2:22", "connect failed: Connection refused");
-    note_forward_error_for_generation(parent_port, parent_gen, Some(reason_a.clone()));
+    note_forward_error_for_generation(parent_port, parent_gen, reason_a.clone());
 
     // Dial B starts through the same parent port before A reads its failure.
     let dial_b_seq = current_forward_error_seq(parent_port);
@@ -142,6 +142,101 @@ fn concurrent_dial_start_preserves_pending_parent_hop_error() {
     clear_forward_error_for_generation(parent_port, parent_gen);
 }
 
+#[cfg(unix)]
+#[test]
+fn sibling_dial_success_preserves_pending_forward_error_and_later_snapshot_skips_it() {
+    use std::io::{Read, Write};
+
+    // Minimal SOCKS5 server: fails the first CONNECT, succeeds on the second.
+    let socks_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let socks_port = socks_listener.local_addr().unwrap().port();
+    let socks_server = thread::spawn(move || {
+        for succeed in [false, true] {
+            let (mut sock, _) = socks_listener.accept().unwrap();
+            let mut greeting = [0u8; 3];
+            sock.read_exact(&mut greeting).unwrap();
+            sock.write_all(&[0x05, 0x00]).unwrap();
+
+            let mut req_head = [0u8; 5];
+            sock.read_exact(&mut req_head).unwrap();
+            let host_len = usize::from(req_head[4]);
+            let mut tail = vec![0u8; host_len + 2];
+            sock.read_exact(&mut tail).unwrap();
+
+            if succeed {
+                sock.write_all(&[0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+                    .unwrap();
+                sock.write_all(b"pong").unwrap();
+            } else {
+                sock.write_all(&[0x05, 0x04, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+                    .unwrap();
+            }
+        }
+    });
+
+    let local_port = free_local_port().unwrap();
+    let generation = next_generation();
+    let child = Command::new("sleep").arg("30").spawn().unwrap();
+    let child_arc = Arc::new(Mutex::new(child));
+    let address = Arc::new(crate::ssh_docker::DockerAddress::new());
+    let target = crate::ssh_docker::WatchTarget::Docker(crate::ssh_docker::DockerTarget {
+        container: Some("db".to_string()),
+        compose_project: None,
+        compose_service: None,
+        network: None,
+        port: 5432,
+    });
+    address.feed(&target, "ok true bridge=127.0.0.1");
+
+    spawn_docker_listener(
+        local_port,
+        generation,
+        socks_port,
+        address,
+        child_arc.clone(),
+    )
+    .unwrap();
+
+    // Dial A snapshots sequence before failing on the first SOCKS5 CONNECT.
+    let dial_a_seq = current_forward_error_seq(local_port);
+    let mut failed_stream = TcpStream::connect(("127.0.0.1", local_port)).unwrap();
+    let mut buf = Vec::new();
+    let _ = failed_stream.read_to_end(&mut buf);
+    drop(failed_stream);
+
+    // Wait for the failed dial's error to be recorded.
+    let recorded_a =
+        read_forward_error_since_within(local_port, dial_a_seq, Duration::from_secs(2))
+            .expect("failed dial should record a forward error");
+    assert!(
+        recorded_a.contains("127.0.0.1:5432"),
+        "unexpected error: {recorded_a}"
+    );
+
+    // A concurrent sibling dial succeeds through the same listener.
+    let mut sibling_stream = TcpStream::connect(("127.0.0.1", local_port)).unwrap();
+    let mut reply = String::new();
+    sibling_stream.read_to_string(&mut reply).unwrap();
+    assert_eq!(reply, "pong");
+
+    // Sibling success must NOT erase A's pending error.
+    assert_eq!(
+        read_forward_error_since(local_port, dial_a_seq),
+        Some(recorded_a)
+    );
+
+    // A later probe snapshotting after A's error does not see the older error.
+    let later_probe_seq = current_forward_error_seq(local_port);
+    assert_eq!(read_forward_error_since(local_port, later_probe_seq), None);
+
+    clear_forward_error_for_generation(local_port, generation);
+    if let Ok(mut c) = child_arc.lock() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+    socks_server.join().unwrap();
+}
+
 #[test]
 fn stopping_old_tunnel_generation_does_not_clear_reused_port_error() {
     let shared_port = free_local_port().unwrap();
@@ -152,14 +247,14 @@ fn stopping_old_tunnel_generation_does_not_clear_reused_port_error() {
     let new_tunnel = SshTunnel::russh_for_test(shared_port, true, None);
     register_forward_error_owner(shared_port, new_tunnel.generation);
     let new_reason = unreachable_target("db.internal:5432", "Connection refused");
-    note_forward_error_for_generation(shared_port, new_tunnel.generation, Some(new_reason.clone()));
+    note_forward_error_for_generation(shared_port, new_tunnel.generation, new_reason.clone());
 
     // Stopping the old cached tunnel (or a late write from it) must not affect the new one.
     old_tunnel.stop();
     note_forward_error_for_generation(
         shared_port,
         old_tunnel.generation,
-        Some("stale error from old tunnel".to_string()),
+        "stale error from old tunnel".to_string(),
     );
     assert_eq!(read_forward_error_since(shared_port, 0), Some(new_reason));
 
@@ -202,7 +297,7 @@ fn failed_russh_bind_does_not_replace_live_tunnel_forward_error_owner() {
     );
 
     let live_reason = unreachable_target("db.internal:5432", "Connection refused");
-    note_forward_error_for_generation(bound_port, live_gen, Some(live_reason.clone()));
+    note_forward_error_for_generation(bound_port, live_gen, live_reason.clone());
     assert_eq!(read_forward_error_since(bound_port, 0), Some(live_reason));
 
     clear_forward_error_for_generation(bound_port, live_gen);
@@ -230,7 +325,7 @@ fn failed_docker_listener_bind_does_not_replace_live_tunnel_forward_error_owner(
     );
 
     let live_reason = unreachable_target("container:5432", "Connection refused");
-    note_forward_error_for_generation(bound_port, live_gen, Some(live_reason.clone()));
+    note_forward_error_for_generation(bound_port, live_gen, live_reason.clone());
     assert_eq!(read_forward_error_since(bound_port, 0), Some(live_reason));
 
     clear_forward_error_for_generation(bound_port, live_gen);
@@ -242,11 +337,7 @@ fn unregistered_generation_cannot_create_or_overwrite_forward_error_slot() {
     let port = free_local_port().unwrap();
     let unregistered_gen = next_generation();
 
-    note_forward_error_for_generation(
-        port,
-        unregistered_gen,
-        Some("late stderr after stop".to_string()),
-    );
+    note_forward_error_for_generation(port, unregistered_gen, "late stderr after stop".to_string());
     assert_eq!(read_forward_error_since(port, 0), None);
 }
 
@@ -289,7 +380,10 @@ fn summarize_ssh_stderr_truncates_utf8_tail_preserving_fatal_error() {
 fn lossy_line_reader_continues_past_non_utf8_bytes() {
     let raw = b"Latin-1 banner: \xe9\xe8\nPermission denied (publickey).\nchannel 2: open failed: connect failed: Connection refused\n";
     let mut captured = Vec::new();
-    for_each_lossy_line(&raw[..], |line| captured.push(line));
+    for_each_lossy_line(&raw[..], |line, truncated| {
+        assert!(!truncated);
+        captured.push(line);
+    });
     assert_eq!(captured.len(), 3);
     assert!(captured[0].starts_with("Latin-1 banner:"));
     assert_eq!(captured[1], "Permission denied (publickey).");
@@ -309,21 +403,26 @@ fn lossy_line_reader_bounds_overlong_line_and_recovers_after_newline() {
     raw.extend_from_slice(b"Permission denied (publickey).\r\n");
 
     let mut captured = Vec::new();
-    for_each_lossy_line(&raw[..], |line| captured.push(line));
+    for_each_lossy_line(&raw[..], |line, truncated| captured.push((line, truncated)));
     assert_eq!(captured.len(), 2);
-    assert_eq!(captured[0].len(), MAX_CAPTURED_LINE_BYTES);
-    assert!(captured[0].bytes().all(|b| b == b'a'));
-    assert_eq!(captured[1], "Permission denied (publickey).");
+    assert_eq!(captured[0].0.len(), MAX_CAPTURED_LINE_BYTES);
+    assert!(captured[0].0.bytes().all(|b| b == b'a'));
+    assert!(captured[0].1);
+    assert_eq!(
+        captured[1],
+        ("Permission denied (publickey).".to_string(), false)
+    );
 }
 
 #[test]
 fn lossy_line_reader_bounds_overlong_line_without_newline_at_eof() {
     let raw = vec![b'x'; MAX_CAPTURED_LINE_BYTES * 3 + 17];
     let mut captured = Vec::new();
-    for_each_lossy_line(&raw[..], |line| captured.push(line));
+    for_each_lossy_line(&raw[..], |line, truncated| captured.push((line, truncated)));
     assert_eq!(captured.len(), 1);
-    assert_eq!(captured[0].len(), MAX_CAPTURED_LINE_BYTES);
-    assert!(captured[0].bytes().all(|b| b == b'x'));
+    assert_eq!(captured[0].0.len(), MAX_CAPTURED_LINE_BYTES);
+    assert!(captured[0].0.bytes().all(|b| b == b'x'));
+    assert!(captured[0].1);
 }
 
 #[test]
@@ -350,8 +449,88 @@ fn lossy_line_reader_strips_crlf_across_chunks_and_preserves_midline_cr() {
         idx: 0,
     };
     let mut captured = Vec::new();
-    for_each_lossy_line_with_limit(reader, 5, |line| captured.push(line));
-    assert_eq!(captured, vec!["abc", "1234\r", "tail"]);
+    for_each_lossy_line_with_limit(reader, 5, |line, truncated| {
+        captured.push((line, truncated));
+    });
+    assert_eq!(
+        captured,
+        vec![
+            ("abc".to_string(), false),
+            ("1234\r".to_string(), true),
+            ("tail".to_string(), false),
+        ]
+    );
+}
+
+#[test]
+fn truncated_stderr_line_crossing_limit_drops_secret_prefix_and_redacts_complete_lines() {
+    let secret = "secret-token-98765";
+    let mut raw = Vec::new();
+    // Overlong line where "secret-t" sits at the end of the 8 KiB window.
+    raw.extend(std::iter::repeat_n(b'a', MAX_CAPTURED_LINE_BYTES - 8));
+    raw.extend_from_slice(secret.as_bytes());
+    raw.push(b'\n');
+    // Overlong forward-error line with secret crossing the 8 KiB boundary.
+    let fwd_prefix = b"channel 2: open failed: ";
+    raw.extend_from_slice(fwd_prefix);
+    raw.extend(std::iter::repeat_n(
+        b'b',
+        MAX_CAPTURED_LINE_BYTES - fwd_prefix.len() - 8,
+    ));
+    raw.extend_from_slice(secret.as_bytes());
+    raw.push(b'\n');
+    // Normal complete line containing the secret.
+    raw.extend_from_slice(format!("fatal: auth failed for {secret}\n").as_bytes());
+
+    let log = Mutex::new(Vec::new());
+    let mut forward_errors = Vec::new();
+    capture_lossy_lines(&raw[..], &log, |line| {
+        if let Some(err) = parse_forward_error_line(line, "bastion2:22") {
+            forward_errors.push(err);
+        }
+    });
+
+    assert!(
+        forward_errors.is_empty(),
+        "truncated forward error must not be parsed: {forward_errors:?}"
+    );
+    let lines = log.lock().unwrap();
+    let summary = summarize_ssh_stderr(&lines, &[secret]).unwrap();
+    assert!(!summary.contains(secret), "full secret leaked: {summary}");
+    assert!(
+        !summary.contains("secret-t"),
+        "secret prefix leaked: {summary}"
+    );
+    assert_eq!(summary, "fatal: auth failed for [REDACTED]");
+}
+
+#[test]
+fn truncated_stdout_line_crossing_limit_drops_secret_prefix_and_redacts_complete_lines() {
+    let secret = "stdout-secret-4321";
+    let mut raw = Vec::new();
+    // Secret crosses MAX_CAPTURED_LINE_BYTES (8-byte prefix "stdout-s" inside the window).
+    raw.extend(std::iter::repeat_n(b'x', MAX_CAPTURED_LINE_BYTES - 8));
+    raw.extend_from_slice(secret.as_bytes());
+    raw.push(b'\n');
+    // Also test an overlong line with no trailing newline at EOF.
+    raw.extend_from_slice(format!("info: token {secret}\n").as_bytes());
+    raw.extend(std::iter::repeat_n(b'y', MAX_CAPTURED_LINE_BYTES - 8));
+    raw.extend_from_slice(secret.as_bytes());
+
+    let log = Mutex::new(Vec::new());
+    capture_lossy_lines(&raw[..], &log, |_| {});
+
+    let stdout_raw = log.lock().unwrap().join("\n");
+    let stdout_content = redact_ssh_secrets(&stdout_raw, &[secret]);
+    assert!(
+        !stdout_content.contains(secret),
+        "full secret leaked: {stdout_content}"
+    );
+    assert!(
+        !stdout_content.contains("stdout-s"),
+        "secret prefix leaked: {stdout_content}"
+    );
+    assert_eq!(stdout_content, "info: token [REDACTED]");
 }
 
 #[test]
@@ -452,7 +631,7 @@ fn spawn_sh_with_readers(script: &str) -> CapturedChild {
         let log = stdout_log.clone();
         let (tx, rx) = mpsc::sync_channel::<()>(1);
         thread::spawn(move || {
-            for_each_lossy_line(out, |line| push_captured_line(&log, line));
+            capture_lossy_lines(out, &log, |_| {});
             let _ = tx.send(());
         });
         rx
@@ -461,7 +640,7 @@ fn spawn_sh_with_readers(script: &str) -> CapturedChild {
         let log = stderr_log.clone();
         let (tx, rx) = mpsc::sync_channel::<()>(1);
         thread::spawn(move || {
-            for_each_lossy_line(err, |line| push_captured_line(&log, line));
+            capture_lossy_lines(err, &log, |_| {});
             let _ = tx.send(());
         });
         rx
@@ -524,10 +703,7 @@ fn timeout_surfaces_upstream_bastion_forward_error() {
     note_forward_error_for_generation(
         parent_hop_port,
         parent_gen,
-        Some(unreachable_target(
-            "bastion2:22",
-            "connect failed: Name or service not known",
-        )),
+        unreachable_target("bastion2:22", "connect failed: Name or service not known"),
     );
     let captured = spawn_sh_with_readers("sleep 30");
 
@@ -566,10 +742,7 @@ fn premature_exit_surfaces_upstream_forward_error_and_drains_stderr() {
     note_forward_error_for_generation(
         parent_hop_port,
         parent_gen,
-        Some(unreachable_target(
-            "bastion2:22",
-            "connect failed: Connection refused",
-        )),
+        unreachable_target("bastion2:22", "connect failed: Connection refused"),
     );
     let captured = spawn_sh_with_readers(
         "echo 'kex_exchange_identification: Connection closed by remote host (my-secret-pw)' >&2; exit 255",
@@ -602,4 +775,47 @@ fn premature_exit_surfaces_upstream_forward_error_and_drains_stderr() {
     );
     assert!(!err.contains("my-secret-pw"), "secret leaked in: {err}");
     assert!(err.contains("[REDACTED]"), "err was: {err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn premature_exit_drops_truncated_stdout_and_stderr_secret_prefixes() {
+    let unused_port = free_local_port().unwrap();
+    let pad = MAX_CAPTURED_LINE_BYTES - 8;
+    let script = format!(
+        "printf '%{pad}ssecret-token-98765\\n' '' >&2; \
+         echo 'stderr complete secret-token-98765' >&2; \
+         printf '%{pad}ssecret-token-98765\\n' ''; \
+         echo 'stdout complete secret-token-98765'; \
+         exit 255"
+    );
+    let captured = spawn_sh_with_readers(&script);
+
+    let err = wait_for_system_ssh_ready(
+        &captured.child,
+        unused_port,
+        Duration::from_secs(2),
+        None,
+        &captured.stdout_log,
+        &captured.stderr_log,
+        captured.stdout_done,
+        captured.stderr_done,
+        None,
+        &["secret-token-98765"],
+    )
+    .unwrap_err();
+
+    assert!(
+        !err.contains("secret-token-98765"),
+        "full secret leaked: {err}"
+    );
+    assert!(!err.contains("secret-t"), "secret prefix leaked: {err}");
+    assert!(
+        err.contains("stderr complete [REDACTED]"),
+        "missing redacted stderr line: {err}"
+    );
+    assert!(
+        err.contains("stdout complete [REDACTED]"),
+        "missing redacted stdout line: {err}"
+    );
 }

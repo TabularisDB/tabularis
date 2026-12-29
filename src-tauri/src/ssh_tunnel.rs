@@ -15,8 +15,8 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant};
 use stderr::{
-    collect_ssh_secrets, drain_reader, for_each_lossy_line, format_system_ssh_exit_error,
-    format_system_ssh_timeout_error, parse_forward_error_line, push_captured_line,
+    capture_lossy_lines, collect_ssh_secrets, drain_reader, for_each_lossy_line,
+    format_system_ssh_exit_error, format_system_ssh_timeout_error, parse_forward_error_line,
     redact_ssh_secrets, summarize_ssh_stderr, unreachable_target, UPSTREAM_FORWARD_ERROR_WAIT,
 };
 use tokio::io::copy_bidirectional;
@@ -169,9 +169,9 @@ fn register_forward_error_owner(local_port: u16, generation: u64) {
 }
 
 /// Records why the tunnel owned by `generation` on `local_port` could not reach
-/// its target, or clears the error when `error` is `None`. Ignored when `local_port`
-/// is not owned by `generation` (e.g. an unregistered attempt or a stopped tunnel).
-fn note_forward_error_for_generation(local_port: u16, generation: u64, error: Option<String>) {
+/// its target. Ignored when `local_port` is not owned by `generation` (e.g. an
+/// unregistered attempt or a stopped tunnel).
+fn note_forward_error_for_generation(local_port: u16, generation: u64, error: String) {
     let mut errors = FORWARD_ERRORS.lock().unwrap_or_else(|e| e.into_inner());
     let Some(slot) = errors.get_mut(&local_port) else {
         return;
@@ -179,9 +179,9 @@ fn note_forward_error_for_generation(local_port: u16, generation: u64, error: Op
     if slot.owner_generation != generation {
         return;
     }
-    slot.last_error = error.map(|message| ForwardErrorEntry {
+    slot.last_error = Some(ForwardErrorEntry {
         seq: NEXT_FORWARD_ERROR_SEQ.fetch_add(1, Ordering::Relaxed),
-        message,
+        message: error,
     });
 }
 
@@ -199,9 +199,9 @@ fn clear_forward_error_for_generation(local_port: u16, generation: u64) {
 }
 
 /// Captures the latest error sequence recorded for `local_port` without
-/// deleting it, so concurrent dials through the same parent hop keep their own
+/// deleting it, so concurrent dials through the same tunnel keep their own
 /// freshness cursor.
-fn current_forward_error_seq(local_port: u16) -> u64 {
+pub fn current_forward_error_seq(local_port: u16) -> u64 {
     FORWARD_ERRORS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -212,7 +212,7 @@ fn current_forward_error_seq(local_port: u16) -> u64 {
 
 /// Reads the latest forward failure recorded on `local_port` strictly after
 /// `after_seq`, without deleting it for other concurrent dials.
-fn read_forward_error_since(local_port: u16, after_seq: u64) -> Option<String> {
+pub fn read_forward_error_since(local_port: u16, after_seq: u64) -> Option<String> {
     FORWARD_ERRORS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -220,15 +220,6 @@ fn read_forward_error_since(local_port: u16, after_seq: u64) -> Option<String> {
         .and_then(|slot| slot.last_error.as_ref())
         .filter(|entry| entry.seq > after_seq)
         .map(|entry| entry.message.clone())
-}
-
-/// Takes the latest forward failure recorded for the tunnel on `local_port`.
-pub fn take_forward_error(local_port: u16) -> Option<String> {
-    let mut errors = FORWARD_ERRORS.lock().unwrap_or_else(|e| e.into_inner());
-    errors
-        .get_mut(&local_port)
-        .and_then(|slot| slot.last_error.take())
-        .map(|entry| entry.message)
 }
 
 /// Reads a forward error recorded on `local_port` after `after_seq`, polling
@@ -781,19 +772,23 @@ impl SshTunnel {
             let docker_watch = docker.clone().zip(docker_address.clone());
             let (done_tx, done_rx) = mpsc::sync_channel::<()>(1);
             thread::spawn(move || {
-                for_each_lossy_line(stdout, |l| {
-                    #[cfg(debug_assertions)]
-                    eprintln!("[SSH System Out] {}", l);
-
-                    // The watcher writes for the life of the tunnel, so its
-                    // output is consumed here rather than kept in the log.
-                    if let Some((docker, address)) = &docker_watch {
-                        address.feed(docker, &l);
-                        return;
-                    }
-
-                    push_captured_line(&log, l);
-                });
+                // The watcher writes for the life of the tunnel, so its output
+                // is consumed directly rather than kept in the log.
+                if let Some((docker, address)) = docker_watch {
+                    for_each_lossy_line(stdout, |l, truncated| {
+                        if truncated {
+                            return;
+                        }
+                        #[cfg(debug_assertions)]
+                        eprintln!("[SSH System Out] {}", l);
+                        address.feed(&docker, &l);
+                    });
+                } else {
+                    capture_lossy_lines(stdout, &log, |_l| {
+                        #[cfg(debug_assertions)]
+                        eprintln!("[SSH System Out] {}", _l);
+                    });
+                }
                 let _ = done_tx.send(());
             });
             done_rx
@@ -804,18 +799,12 @@ impl SshTunnel {
             let target_desc = target.log_description();
             let (done_tx, done_rx) = mpsc::sync_channel::<()>(1);
             thread::spawn(move || {
-                for_each_lossy_line(stderr, |l| {
+                capture_lossy_lines(stderr, &log, |l| {
                     #[cfg(debug_assertions)]
                     eprintln!("[SSH System Err] {}", l);
-                    if let Some(forward_error) = parse_forward_error_line(&l, &target_desc) {
-                        note_forward_error_for_generation(
-                            local_port,
-                            generation,
-                            Some(forward_error),
-                        );
+                    if let Some(forward_error) = parse_forward_error_line(l, &target_desc) {
+                        note_forward_error_for_generation(local_port, generation, forward_error);
                     }
-
-                    push_captured_line(&log, l);
                 });
                 let _ = done_tx.send(());
             });
@@ -1066,9 +1055,7 @@ impl SshTunnel {
                                         Some(Err(e)) => {
                                             eprintln!("[SSH Tunnel Error] {}", e);
                                             note_forward_error_for_generation(
-                                                local_port,
-                                                generation,
-                                                Some(e),
+                                                local_port, generation, e,
                                             );
                                             return;
                                         }
@@ -1128,10 +1115,7 @@ impl SshTunnel {
                         };
 
                         let channel = match channel_result {
-                            Ok(c) => {
-                                note_forward_error_for_generation(local_port, generation, None);
-                                c
-                            }
+                            Ok(c) => c,
                             Err(e) => {
                                 eprintln!(
                                     "[SSH Tunnel Error] Failed to open SSH channel to {}: {}",
@@ -1140,7 +1124,7 @@ impl SshTunnel {
                                 note_forward_error_for_generation(
                                     local_port,
                                     generation,
-                                    Some(unreachable_target(&target_desc, e)),
+                                    unreachable_target(&target_desc, e),
                                 );
                                 if socks5 {
                                     let _ = crate::ssh_socks5::send_reply(
@@ -1332,7 +1316,7 @@ fn spawn_docker_listener(
                         Some(Ok(address)) => address,
                         Some(Err(e)) => {
                             eprintln!("[SSH Tunnel Error] {}", e);
-                            note_forward_error_for_generation(local_port, generation, Some(e));
+                            note_forward_error_for_generation(local_port, generation, e);
                             return;
                         }
                         None => return,
@@ -1345,7 +1329,6 @@ fn spawn_docker_listener(
                     };
                     match upstream.await {
                         Ok(mut upstream) => {
-                            note_forward_error_for_generation(local_port, generation, None);
                             if let Err(e) = copy_bidirectional(&mut stream, &mut upstream).await {
                                 eprintln!("[SSH Tunnel Error] Forwarding failed: {}", e);
                             }
@@ -1359,7 +1342,7 @@ fn spawn_docker_listener(
                             note_forward_error_for_generation(
                                 local_port,
                                 generation,
-                                Some(unreachable_target(&target, e)),
+                                unreachable_target(&target, e),
                             );
                         }
                     }

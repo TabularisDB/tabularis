@@ -112,12 +112,13 @@ pub(super) fn truncate_utf8_tail(text: &str, max_bytes: usize) -> String {
 
 /// Reads lines lossily until EOF or I/O error with a bounded per-line buffer so
 /// neither non-UTF-8 bytes nor a child writing without newlines can terminate
-/// capture or grow memory unboundedly.
-pub(super) fn for_each_lossy_line<R: std::io::Read, F: FnMut(String)>(reader: R, on_line: F) {
+/// capture or grow memory unboundedly. The boolean argument is `true` when the
+/// line exceeded the per-line byte limit (or was cut short by a read error).
+pub(super) fn for_each_lossy_line<R: std::io::Read, F: FnMut(String, bool)>(reader: R, on_line: F) {
     for_each_lossy_line_with_limit(reader, MAX_CAPTURED_LINE_BYTES, on_line);
 }
 
-pub(super) fn for_each_lossy_line_with_limit<R: std::io::Read, F: FnMut(String)>(
+pub(super) fn for_each_lossy_line_with_limit<R: std::io::Read, F: FnMut(String, bool)>(
     reader: R,
     max_line_bytes: usize,
     mut on_line: F,
@@ -130,7 +131,7 @@ pub(super) fn for_each_lossy_line_with_limit<R: std::io::Read, F: FnMut(String)>
         let chunk = match buf_reader.fill_buf() {
             Ok([]) => {
                 if !line.is_empty() || skipping {
-                    on_line(String::from_utf8_lossy(&line).into_owned());
+                    on_line(String::from_utf8_lossy(&line).into_owned(), skipping);
                 }
                 break;
             }
@@ -138,23 +139,31 @@ pub(super) fn for_each_lossy_line_with_limit<R: std::io::Read, F: FnMut(String)>
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => {
                 if !line.is_empty() || skipping {
-                    on_line(String::from_utf8_lossy(&line).into_owned());
+                    on_line(String::from_utf8_lossy(&line).into_owned(), true);
                 }
                 break;
             }
         };
 
         if let Some(newline_pos) = chunk.iter().position(|&b| b == b'\n') {
+            let content_end = if newline_pos > 0 && chunk[newline_pos - 1] == b'\r' {
+                newline_pos - 1
+            } else {
+                newline_pos
+            };
+            let mut truncated = skipping;
             if !skipping {
                 let remaining = max_line_bytes.saturating_sub(line.len());
-                let take = newline_pos.min(remaining);
+                let take = content_end.min(remaining);
                 line.extend_from_slice(&chunk[..take]);
-                if take == newline_pos && line.last() == Some(&b'\r') {
+                if take < content_end {
+                    truncated = true;
+                } else if newline_pos == 0 && line.last() == Some(&b'\r') {
                     line.pop();
                 }
             }
             buf_reader.consume(newline_pos + 1);
-            on_line(String::from_utf8_lossy(&line).into_owned());
+            on_line(String::from_utf8_lossy(&line).into_owned(), truncated);
             line.clear();
             skipping = false;
         } else {
@@ -170,6 +179,24 @@ pub(super) fn for_each_lossy_line_with_limit<R: std::io::Read, F: FnMut(String)>
             buf_reader.consume(chunk_len);
         }
     }
+}
+
+/// Captures complete lines into `log` and passes them to `on_complete_line`,
+/// dropping any line that was truncated at `MAX_CAPTURED_LINE_BYTES` (or cut
+/// short by a read error) so a secret crossing the boundary can never escape
+/// downstream redaction as a partial prefix.
+pub(super) fn capture_lossy_lines<R: std::io::Read, F: FnMut(&str)>(
+    reader: R,
+    log: &Mutex<Vec<String>>,
+    mut on_complete_line: F,
+) {
+    for_each_lossy_line(reader, |line, truncated| {
+        if truncated {
+            return;
+        }
+        on_complete_line(&line);
+        push_captured_line(log, line);
+    });
 }
 
 fn is_ssh_debug_line(line: &str) -> bool {

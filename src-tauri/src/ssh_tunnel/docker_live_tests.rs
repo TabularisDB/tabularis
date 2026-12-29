@@ -331,10 +331,11 @@ fn docker_live_russh_tunnel_follows_recreated_container() {
 /// Connects once and waits for the tunnel to record why it dropped the
 /// connection, as the connection test reads it after the driver fails.
 fn wait_for_forward_error(port: u16) -> String {
+    let after_seq = current_forward_error_seq(port);
     let _ = read_tag(port);
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        if let Some(error) = take_forward_error(port) {
+        if let Some(error) = read_forward_error_since(port, after_seq) {
             return error;
         }
         assert!(Instant::now() < deadline, "no forward error recorded");

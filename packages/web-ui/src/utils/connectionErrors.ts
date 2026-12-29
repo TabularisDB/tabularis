@@ -72,12 +72,12 @@ export function classifyConnectionError(
         detail,
     });
 
+    // Tunnel-establish timeouts may include captured SSH stderr (login banners
+    // or `-v` debug lines mentioning `keyring`, `publickey`, or `password`), so
+    // classify them as unreachable before scanning for keychain or auth terms.
+    if (SSH_TUNNEL_TIMEOUT.test(raw)) return build('ssh-unreachable');
     if (KEYCHAIN.test(raw)) return build('keychain');
     if (SSH_CONTEXT.test(raw)) {
-        // Tunnel-establish timeouts may include captured SSH stderr (login
-        // banners or `-v` debug lines mentioning `publickey`/`password`), so
-        // classify them as unreachable before scanning for auth keywords.
-        if (SSH_TUNNEL_TIMEOUT.test(raw)) return build('ssh-unreachable');
         if (SSH_AUTH.test(raw)) return build('ssh-auth');
         if (SSH_UNREACHABLE.test(raw)) return build('ssh-unreachable');
         return build('ssh');
