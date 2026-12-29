@@ -77,9 +77,11 @@ Optional cell fields:
 - **Referencing parameters in SQL:** write `@name` or `${name}` directly in SQL
   code (`@@name` is ignored as a server variable). Never wrap a typed `${name}`
   inside quotes (`'${start_date}'` fails at run time — write `>= @start_date`).
-- **Referencing cell results:** use `{{alias}}` (preferred because it survives
-  cell reordering) or 1-based `{{cell_N}}` in SQL, and
-  `{{value:alias.column}}` or `{{value:cell_N.column}}` in Markdown.
+- **Referencing cell results:** in SQL, use `{{alias}}` (preferred because it
+  survives cell reordering) or 1-based `{{cell_N}}`. In Markdown, use
+  `{{value:<cell name>.column}}` (matching the SQL cell's exact unique `name`,
+  e.g. `{{value:Revenue.total}}` — Markdown scalar references resolve `name`,
+  not `alias`) or 1-based `{{value:cell_N.column}}`.
 
 ## Minimal importable example
 
@@ -134,7 +136,8 @@ Optional cell fields:
    may have written — preserve them verbatim and flag them to the user).
 4. **Watch positional references:** if inserting, removing, or reordering cells
    shifts 1-based indices, update affected `{{cell_N}}` and
-   `{{value:cell_N.col}}` references (or warn the user and prefer `alias`).
+   `{{value:cell_N.col}}` references (or warn the user and prefer `alias` in
+   SQL and a unique `name` in Markdown).
 
 ### Targeted edit example
 
