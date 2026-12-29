@@ -638,6 +638,61 @@ async fn update_record_with_expected_detects_conflicts_and_deletions() {
     crate::pool_manager::close_pool(&params).await;
 }
 
+#[tokio::test]
+async fn keyless_rows_match_full_precision_real_values_from_json() {
+    let (params, _file) = setup_test_db().await;
+    let path = params.database.primary().to_string();
+    let pool = SqlitePoolOptions::new()
+        .connect_with(SqliteConnectOptions::new().filename(&path))
+        .await
+        .expect("connect to test DB");
+
+    // Rows that differ only in a REAL value, as in a table without a
+    // primary key, where the grid identifies a row by all of its values.
+    sqlx::query("CREATE TABLE readings (sensor TEXT, value REAL)")
+        .execute(&pool)
+        .await
+        .expect("create readings");
+    let large = 1_766_966_400_123_456_768_f64;
+    for value in [985.690_694_632_869_5, large, 20.5] {
+        sqlx::query("INSERT INTO readings VALUES ('t1', ?)")
+            .bind(value)
+            .execute(&pool)
+            .await
+            .expect("insert reading");
+    }
+
+    // The identity arrives as JSON text, with the shortest decimal the grid
+    // received. It must parse back to the stored double, or `=` finds no row.
+    for value in ["985.6906946328695", "1766966400123456800"] {
+        let identity = |sensor: &str| -> HashMap<String, serde_json::Value> {
+            serde_json::from_str(&format!(r#"{{"sensor":"{sensor}","value":{value}}}"#)).unwrap()
+        };
+        let updated = super::update_record(
+            &params,
+            "readings",
+            &identity("t1"),
+            "sensor",
+            serde_json::json!("t2"),
+            1024,
+        )
+        .await
+        .expect("update by full identity");
+        assert_eq!(updated, 1, "update {value}");
+
+        let deleted = super::delete_record(&params, "readings", &identity("t2"))
+            .await
+            .expect("delete by full identity");
+        assert_eq!(deleted, 1, "delete {value}");
+    }
+
+    let left: Vec<(String, f64)> = sqlx::query_as("SELECT sensor, value FROM readings")
+        .fetch_all(&pool)
+        .await
+        .expect("read readings");
+    assert_eq!(left, vec![("t1".to_string(), 20.5)]);
+}
+
 mod sqlite_push_pk_where_tests {
     use super::*;
 

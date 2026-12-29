@@ -10,7 +10,7 @@ mod tests;
 
 use crate::commands::TransactionalCancelSignal;
 use crate::drivers::cancellable::{Cancellable, CancellableQuery};
-use crate::drivers::common::parse_unsafe_bigint_string;
+use crate::drivers::common::{parse_unsafe_bigint_string, JS_MAX_SAFE_UINT};
 use crate::models::{
     ConnectionParams, ForeignKey, Index, Pagination, QueryResult, RoutineInfo, RoutineParameter,
     TableColumn, TableInfo, TriggerInfo, ViewInfo,
@@ -403,11 +403,12 @@ fn sqlite_push_pk_val(
 ) -> Result<(), String> {
     match val {
         serde_json::Value::Number(n) => {
-            if n.is_i64() {
-                qb.push_bind(n.as_i64());
-            } else {
-                qb.push_bind(n.as_f64());
-            }
+            // Integers past the JS safe range arrive as strings, so a number that
+            // large is a REAL value and must be bound as the double it stands for.
+            match n.as_i64() {
+                Some(i) if i.unsigned_abs() <= JS_MAX_SAFE_UINT => qb.push_bind(i),
+                _ => qb.push_bind(n.as_f64()),
+            };
         }
         serde_json::Value::String(s) => {
             if let Some(n) = parse_unsafe_bigint_string(s) {
