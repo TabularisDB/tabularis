@@ -565,7 +565,7 @@
   },
   "mcp": {
     "title": "MCP 伺服器整合",
-    "subtitle": "將 Tabularis 連線到 Claude Desktop、Cursor 等",
+    "subtitle": "將 Tabularis 連線到 Claude Desktop、Grok Build 等",
     "description": "模型上下文協定（MCP）讓 AI 助理（例如 Claude）連線到您的本機工具。Tabularis 提供一個 MCP 伺服器，讓 AI 能安全地讀取資料庫結構描述並執行查詢。",
     "checking": "檢查設定中...",
     "configPath": "設定檔",

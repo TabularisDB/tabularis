@@ -31,6 +31,25 @@ fn lists_codex_as_command_client() {
 }
 
 #[test]
+fn lists_cursor_as_grok_build_file_client() {
+    let clients = get_all_clients();
+    let cursor = clients
+        .iter()
+        .find(|client| client.id == "cursor")
+        .expect("Cursor should be listed as an MCP client");
+
+    assert_eq!(cursor.name, "Grok Build (Cursor)");
+    assert_eq!(cursor.client_type, "file");
+    assert!(
+        cursor
+            .config_path
+            .as_ref()
+            .is_some_and(|path| path.ends_with(".cursor/mcp.json")),
+        "Grok Build still reads its MCP config from ~/.cursor/mcp.json"
+    );
+}
+
+#[test]
 fn builds_codex_manual_command() {
     assert_eq!(
         build_manual_command("codex", "/Applications/Tabularis.app/tabularis").as_deref(),
