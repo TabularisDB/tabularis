@@ -702,9 +702,8 @@ async fn keyless_rows_match_infinite_real_values_and_the_same_word_as_text() {
         .await
         .expect("connect to test DB");
 
-    // REAL infinities come back to the grid as "Infinity" and "-Infinity".
-    // `any_value` has no type, so it can hold the word or the double, and in
-    // a TEXT column SQLite counts "Inf" as equal to an infinite double.
+    // Infinities reach the grid as "Infinity"; untyped `any_value` holds the
+    // word or the double; a TEXT column counts "Inf" equal to infinity.
     sqlx::query("CREATE TABLE readings (sensor TEXT, value REAL, any_value, label TEXT)")
         .execute(&pool)
         .await
@@ -726,33 +725,39 @@ async fn keyless_rows_match_infinite_real_values_and_the_same_word_as_text() {
             .collect()
     };
 
-    // Each row is found by its own values, also as expected values.
+    // Each row is found by its own values.
     let row1 = identity(["t1", "Infinity", "Infinity", "Infinity"]);
-    let updated = super::update_record_with_expected(
+    let updated = super::update_record(
         &params,
         "readings",
         &row1,
         "sensor",
         serde_json::json!("t2"),
-        Some(&row1),
         1024,
     )
     .await
     .expect("update the +Infinity row");
     assert_eq!(updated, 1);
 
-    let row2 = identity(["t1", "-Infinity", "Infinity", "Infinity"]);
-    let updated = super::update_record(
-        &params,
-        "readings",
-        &row2,
-        "sensor",
-        serde_json::json!("t3"),
-        1024,
-    )
-    .await
-    .expect("update the -Infinity row");
-    assert_eq!(updated, 1);
+    // Row 2's real infinity in `any_value` goes through the expected-value
+    // check, which must also catch a stale value.
+    let mut row2 = identity(["t1", "-Infinity", "Infinity", "Infinity"]);
+    row2.remove("any_value");
+    for (expected, changed) in [("-Infinity", 0), ("Infinity", 1)] {
+        let expected = HashMap::from([("any_value".to_string(), serde_json::json!(expected))]);
+        let updated = super::update_record_with_expected(
+            &params,
+            "readings",
+            &row2,
+            "sensor",
+            serde_json::json!("t3"),
+            Some(&expected),
+            1024,
+        )
+        .await
+        .expect("update the -Infinity row");
+        assert_eq!(updated, changed, "expected {expected:?}");
+    }
 
     // The text "Inf" in a TEXT column is not the word "Infinity".
     let deleted = super::delete_record(
@@ -785,6 +790,53 @@ async fn keyless_rows_match_infinite_real_values_and_the_same_word_as_text() {
             ("t3".to_string(), "Infinity".to_string()),
         ]
     );
+}
+
+#[tokio::test]
+async fn an_infinity_word_matching_both_kinds_of_row_changes_nothing() {
+    let (params, _file) = setup_test_db().await;
+    let path = params.database.primary().to_string();
+    let pool = SqlitePoolOptions::new()
+        .connect_with(SqliteConnectOptions::new().filename(&path))
+        .await
+        .expect("connect to test DB");
+
+    // A REAL primary key can hold the word and the double as two rows.
+    sqlx::query("CREATE TABLE keyed (k REAL PRIMARY KEY, n INTEGER)")
+        .execute(&pool)
+        .await
+        .expect("create keyed");
+    sqlx::query("INSERT INTO keyed VALUES ('Infinity', 1), (9e999, 2)")
+        .execute(&pool)
+        .await
+        .expect("insert keys");
+    let key = HashMap::from([("k".to_string(), serde_json::json!("Infinity"))]);
+
+    let deleted = super::delete_record(&params, "keyed", &key).await;
+    assert!(deleted.unwrap_err().contains("holds both"));
+    let updated =
+        super::update_record(&params, "keyed", &key, "n", serde_json::json!(3), 1024).await;
+    assert!(updated.unwrap_err().contains("holds both"));
+
+    // An expected value that narrows it to one row lets the change through.
+    let expected = HashMap::from([("n".to_string(), serde_json::json!(2))]);
+    let updated = super::update_record_with_expected(
+        &params,
+        "keyed",
+        &key,
+        "n",
+        serde_json::json!(3),
+        Some(&expected),
+        1024,
+    )
+    .await;
+    assert_eq!(updated, Ok(1));
+
+    let left: Vec<(i64,)> = sqlx::query_as("SELECT n FROM keyed ORDER BY n")
+        .fetch_all(&pool)
+        .await
+        .expect("read keyed");
+    assert_eq!(left, vec![(1,), (3,)]);
 }
 
 mod sqlite_push_pk_where_tests {

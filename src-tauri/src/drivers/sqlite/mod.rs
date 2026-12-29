@@ -4,6 +4,7 @@ pub mod types;
 
 mod cancel;
 mod explain;
+mod infinity;
 
 #[cfg(test)]
 mod tests;
@@ -17,6 +18,7 @@ use crate::models::{
 };
 use crate::pool_manager::get_sqlite_pool;
 use extract::extract_value;
+use infinity::{infinity_text, push_infinity_eq};
 use sqlx::{Column, Row};
 
 pub use explain::explain_query;
@@ -425,35 +427,6 @@ fn sqlite_push_pk_val(
     Ok(())
 }
 
-/// A REAL infinity reaches the grid as the text "Infinity" or "-Infinity",
-/// the same text a TEXT cell holding that word has.
-fn sqlite_infinity_text(val: &serde_json::Value) -> Option<f64> {
-    match val.as_str()? {
-        "Infinity" => Some(f64::INFINITY),
-        "-Infinity" => Some(f64::NEG_INFINITY),
-        _ => None,
-    }
-}
-
-/// Matches either the word in a text cell or the stored infinity in a REAL
-/// cell. `typeof` keeps a text cell holding "Inf" from equalling the double.
-fn sqlite_push_infinity_eq(
-    qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
-    col: &str,
-    val: &serde_json::Value,
-    inf: f64,
-    text_collate: &str,
-) {
-    let col = format!("\"{}\"", escape_identifier(col));
-    qb.push(format!("({col} = "));
-    qb.push_bind(val.as_str().unwrap_or_default().to_string());
-    qb.push(format!(
-        "{text_collate} OR (typeof({col}) = 'real' AND {col} = "
-    ));
-    qb.push_bind(inf);
-    qb.push("))");
-}
-
 fn sqlite_push_expected_where(
     qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
     pk_map: &HashMap<String, serde_json::Value>,
@@ -468,8 +441,8 @@ fn sqlite_push_expected_where(
         qb.push(" AND ");
         if val.is_null() {
             qb.push(format!("\"{}\" IS NULL", escape_identifier(col)));
-        } else if let Some(inf) = sqlite_infinity_text(val) {
-            sqlite_push_infinity_eq(qb, col, val, inf, " COLLATE BINARY");
+        } else if let (Some(inf), Some(text)) = (infinity_text(val), val.as_str()) {
+            push_infinity_eq(qb, col, text, inf, " COLLATE BINARY");
         } else {
             qb.push(format!("\"{}\" = ", escape_identifier(col)));
             sqlite_push_pk_val(qb, val)?;
@@ -502,8 +475,8 @@ fn sqlite_push_pk_where(
         // may legitimately carry NULLs — `= NULL` never matches, use IS NULL.
         if val.is_null() {
             qb.push(format!("\"{}\" IS NULL", escape_identifier(col)));
-        } else if let Some(inf) = sqlite_infinity_text(val) {
-            sqlite_push_infinity_eq(qb, col, val, inf, "");
+        } else if let (Some(inf), Some(text)) = (infinity_text(val), val.as_str()) {
+            push_infinity_eq(qb, col, text, inf, "");
         } else {
             qb.push(format!("\"{}\" = ", escape_identifier(col)));
             sqlite_push_pk_val(qb, val)?;
@@ -569,8 +542,7 @@ pub async fn delete_record(
         escape_identifier(table)
     ));
     sqlite_push_pk_where(&mut qb, pk_map)?;
-    let result = qb.build().execute(&pool).await.map_err(|e| e.to_string())?;
-    Ok(result.rows_affected())
+    infinity::execute_guarded(&pool, table, pk_map, None, qb).await
 }
 
 pub async fn update_record(
@@ -656,8 +628,7 @@ pub async fn update_record_with_expected(
         sqlite_push_expected_where(&mut qb, pk_map, expected)?;
     }
 
-    let result = qb.build().execute(&pool).await.map_err(|e| e.to_string())?;
-    Ok(result.rows_affected())
+    infinity::execute_guarded(&pool, table, pk_map, expected_values, qb).await
 }
 
 pub async fn insert_record(
