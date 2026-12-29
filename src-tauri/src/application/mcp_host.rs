@@ -197,6 +197,14 @@ fn get_all_clients() -> Vec<McpClient> {
             client_type: "command",
         },
         McpClient {
+            id: "grok",
+            name: "Grok Build",
+            config_path: base
+                .as_ref()
+                .map(|base| base.home_dir().join(".grok/config.toml")),
+            client_type: "command",
+        },
+        McpClient {
             id: "cursor",
             name: "Grok Build (Cursor)",
             config_path: base
@@ -229,7 +237,7 @@ fn is_client_installed(client_id: &str, path: &Path) -> bool {
     };
 
     match client_id {
-        "codex" => content.parse::<toml::Table>().is_ok_and(|config| {
+        "codex" | "grok" => content.parse::<toml::Table>().is_ok_and(|config| {
             config
                 .get("mcp_servers")
                 .and_then(|servers| servers.get("tabularis"))
@@ -266,6 +274,13 @@ fn build_command_client_invocation(
         )),
         "codex" => Some((
             "codex".to_string(),
+            vec!["mcp", "add", "tabularis", "--", executable, "--mcp"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+        )),
+        "grok" => Some((
+            "grok".to_string(),
             vec!["mcp", "add", "tabularis", "--", executable, "--mcp"]
                 .into_iter()
                 .map(str::to_string)
