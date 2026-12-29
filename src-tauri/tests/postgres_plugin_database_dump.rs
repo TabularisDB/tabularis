@@ -383,7 +383,8 @@ async fn a_cancelled_dump_closes_its_snapshot() {
          INSERT INTO {s}.big SELECT i, repeat('x', 200) FROM generate_series(1, 400000) i",
     );
     let open = "SELECT count(*) FROM pg_stat_activity \
-        WHERE datname = current_database() AND pid <> pg_backend_pid() AND xact_start IS NOT NULL";
+        WHERE datname = current_database() AND pid <> pg_backend_pid() AND xact_start IS NOT NULL \
+        AND backend_type = 'client backend'";
     assert_eq!(app.sql(open), "0");
 
     let file = app.dir.path().join("dump.sql");
@@ -406,8 +407,10 @@ async fn a_cancelled_dump_closes_its_snapshot() {
                 .map(|metadata| metadata.len())
                 .sum::<u64>()
         };
+        let started = std::time::Instant::now();
         while written() < 1_000_000 {
             assert!(!file.exists(), "the dump finished before it was cancelled");
+            assert!(started.elapsed().as_secs() < 60, "the dump wrote nothing");
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
         assert_eq!(app.sql(open), "1", "the dump reads in one transaction");
