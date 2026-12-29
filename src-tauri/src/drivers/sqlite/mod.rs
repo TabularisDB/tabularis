@@ -499,13 +499,15 @@ pub async fn save_blob_column_to_file(
         escape_identifier(table)
     ));
     sqlite_push_pk_where(&mut qb, pk_map)?;
-    let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
-    predicate::reject_ambiguous(&mut conn, table, pk_map, None).await?;
+    // One read transaction, so the row read is from the snapshot checked.
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    predicate::reject_ambiguous(&mut tx, table, pk_map, None).await?;
     let row = qb
         .build()
-        .fetch_one(&mut *conn)
+        .fetch_one(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
+    tx.commit().await.map_err(|e| e.to_string())?;
     let bytes: Vec<u8> = row.try_get(0).map_err(|e| e.to_string())?;
     std::fs::write(file_path, bytes).map_err(|e| e.to_string())
 }
@@ -523,13 +525,15 @@ pub async fn fetch_blob_column_as_data_url(
         escape_identifier(table)
     ));
     sqlite_push_pk_where(&mut qb, pk_map)?;
-    let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
-    predicate::reject_ambiguous(&mut conn, table, pk_map, None).await?;
+    // One read transaction, so the row read is from the snapshot checked.
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    predicate::reject_ambiguous(&mut tx, table, pk_map, None).await?;
     let row = qb
         .build()
-        .fetch_one(&mut *conn)
+        .fetch_one(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
+    tx.commit().await.map_err(|e| e.to_string())?;
     let bytes: Vec<u8> = row.try_get(0).map_err(|e| e.to_string())?;
     Ok(crate::drivers::common::encode_blob_full(&bytes))
 }

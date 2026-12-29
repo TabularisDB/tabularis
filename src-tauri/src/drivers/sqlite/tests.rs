@@ -831,6 +831,29 @@ async fn an_infinity_word_matching_both_kinds_of_row_changes_nothing() {
     let blob = super::fetch_blob_column_as_data_url(&params, "keyed", "v", &key).await;
     assert!(blob.unwrap_err().contains("stored differently"));
 
+    // A twin among the expected values is checked too.
+    sqlx::query("CREATE TABLE notes (k TEXT, v)")
+        .execute(&pool)
+        .await
+        .expect("create notes");
+    sqlx::query("INSERT INTO notes VALUES ('a', 'Infinity'), ('a', 9e999)")
+        .execute(&pool)
+        .await
+        .expect("insert notes");
+    let by_k = HashMap::from([("k".to_string(), serde_json::json!("a"))]);
+    let by_v = HashMap::from([("v".to_string(), serde_json::json!("Infinity"))]);
+    let updated = super::update_record_with_expected(
+        &params,
+        "notes",
+        &by_k,
+        "k",
+        serde_json::json!("b"),
+        Some(&by_v),
+        1024,
+    )
+    .await;
+    assert!(updated.unwrap_err().contains("stored differently"));
+
     // An expected value that narrows it to one row lets the change through.
     let expected = HashMap::from([("n".to_string(), serde_json::json!(2))]);
     let updated = super::update_record_with_expected(
@@ -920,6 +943,11 @@ async fn integer_keys_past_two_to_the_53_change_only_the_requested_row() {
     .await
     .expect("update the integer row");
     assert_eq!(updated, 1);
+    let rows: Vec<(String,)> = sqlx::query_as("SELECT y FROM loose ORDER BY typeof(x)")
+        .fetch_all(&pool)
+        .await
+        .expect("read loose");
+    assert_eq!(rows, vec![("changed".to_string(),), ("same".to_string(),)]);
 }
 
 mod sqlite_push_pk_where_tests {

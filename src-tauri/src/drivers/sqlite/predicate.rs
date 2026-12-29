@@ -60,14 +60,19 @@ pub(super) fn push_twin_eq(
     qb.push("))");
 }
 
-/// Fails when a twin value in `pk_map` matches rows stored both ways.
+/// Fails when a twin value in `pk_map` or `expected` matches rows stored both ways.
 pub(super) async fn reject_ambiguous(
     conn: &mut sqlx::SqliteConnection,
     table: &str,
     pk_map: &HashMap<String, serde_json::Value>,
     expected: Option<&HashMap<String, serde_json::Value>>,
 ) -> Result<(), String> {
-    for (col, val) in pk_map.iter().filter(|(_, v)| real_twin(v).is_some()) {
+    let twins: HashMap<&String, &serde_json::Value> = pk_map
+        .iter()
+        .chain(expected.into_iter().flatten())
+        .filter(|(_, v)| real_twin(v).is_some())
+        .collect();
+    for (col, val) in twins {
         let mut check = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
             "SELECT COUNT(DISTINCT typeof(\"{}\") = 'real') FROM \"{}\" WHERE ",
             escape_identifier(col),
@@ -101,7 +106,10 @@ pub(super) async fn execute_guarded(
     expected: Option<&HashMap<String, serde_json::Value>>,
     mut statement: sqlx::QueryBuilder<'_, sqlx::Sqlite>,
 ) -> Result<u64, String> {
-    if !pk_map.values().any(|v| real_twin(v).is_some()) {
+    let values = pk_map
+        .values()
+        .chain(expected.into_iter().flat_map(|e| e.values()));
+    if !values.into_iter().any(|v| real_twin(v).is_some()) {
         let result = statement.build().execute(pool).await;
         return result.map(|r| r.rows_affected()).map_err(|e| e.to_string());
     }
