@@ -95,8 +95,15 @@ export const generateMermaidErDiagram = (nodes: Node[], edges: Edge[]): string =
 const quoteDbmlIdent = (name: string): string =>
     /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `"${name}"`;
 
-/** A type with a space in it, like `int unsigned`, has to be quoted as a whole. */
-const quoteDbmlType = (type: string): string => (/\s/.test(type) ? `"${type}"` : type);
+/**
+ * DBML reads a bare type only when it is a name with plain arguments, such as
+ * `decimal(10,2)` or `int[]`. Anything else (`int unsigned`, `record<user>`,
+ * an enum with its values) has to be quoted as a whole.
+ */
+const quoteDbmlType = (type: string): string =>
+    /^[A-Za-z_][\w.]*(\([\w,]*\))?(\[\])*$/.test(type)
+        ? type
+        : `"${type.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 
 /**
  * Builds a DBML schema (https://dbml.dbdiagram.io) from the ER diagram data.
