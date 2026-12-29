@@ -237,6 +237,7 @@ import {useTimingLabels} from '@/hooks/useTimingLabels';
 import {useResultChartState} from '@/hooks/useResultChartState';
 import {useHiddenColumns} from '@/hooks/useHiddenColumns';
 import {useColumnOrder} from '@/hooks/useColumnOrder';
+import {useDateTimeColumns} from '@/hooks/useDateTimeColumns';
 import {notifyQueryFinished} from '@/utils/queryNotification';
 import {
     buildSyncPayload,
@@ -1403,7 +1404,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         if (!el || !activeTabId) return;
         const idx = tabs.findIndex((t) => t.id === activeTabId);
         if (idx === -1) return;
-        const tabEl = el.children[idx] as HTMLElement | undefined;
+        const tabEl = el.querySelectorAll('[data-tab-id]')[idx];
         tabEl?.scrollIntoView({behavior: 'smooth', block: 'nearest', inline: 'nearest'});
     }, [activeTabId, tabs]);
 
@@ -1424,7 +1425,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             setActiveTabId(targetTab.id);
             const el = tabScrollRef.current;
             if (!el) return;
-            const tabEl = el.children[targetIndex] as HTMLElement | undefined;
+            const tabEl = el.querySelectorAll('[data-tab-id]')[targetIndex];
             tabEl?.scrollIntoView({
                 behavior: 'smooth',
                 block: 'nearest',
@@ -1629,6 +1630,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // The result column names the grid shows: unique labels for a join result,
     // so a repeated name such as `id` gets its own lock reason.
     const gridColumnNames = joinEdit?.gridColumns ?? activeTab?.result?.columns;
+    // Integer columns shown as date/time in the active tab's grid (#693).
+    const resultDateTimeColumns = useDateTimeColumns(activeTab?.id ?? null, gridColumnNames ?? []);
     const joinColumnLocks = useMemo(() => {
         if (!joinEdit) return undefined;
         const locks = new Map<string, string>();
@@ -9198,6 +9201,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 layoutResetVersion={activeTabLayoutVersion}
                                                 columnOrder={resultColumnOrder.order}
                                                 onColumnOrderChange={resultColumnOrder.setOrder}
+                                                dateTimeColumns={resultDateTimeColumns.dateTime}
+                                                onDateTimeColumnsChange={
+                                                    resultDateTimeColumns.setDateTime
+                                                }
                                             />
                                         </div>
                                     )}

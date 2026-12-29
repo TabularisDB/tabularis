@@ -1,8 +1,9 @@
+mod stderr;
+
 use async_trait::async_trait;
 use russh::client;
 use russh_keys::key;
-use std::collections::{BTreeMap, HashMap};
-use std::io::{BufRead, BufReader};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -13,6 +14,11 @@ use std::sync::{
 };
 use std::thread;
 use std::time::{Duration, Instant};
+use stderr::{
+    capture_lossy_lines, collect_ssh_secrets, drain_reader, for_each_lossy_line,
+    format_system_ssh_exit_error, format_system_ssh_timeout_error, parse_forward_error_line,
+    redact_ssh_secrets, summarize_ssh_stderr, unreachable_target, UPSTREAM_FORWARD_ERROR_WAIT,
+};
 use tokio::io::copy_bidirectional;
 use tokio::runtime::Runtime;
 
@@ -130,32 +136,209 @@ pub struct SshTunnel {
 }
 
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+static NEXT_FORWARD_ERROR_SEQ: AtomicU64 = AtomicU64::new(1);
+
+struct ForwardErrorEntry {
+    seq: u64,
+    message: String,
+}
+
+struct ForwardErrorSlot {
+    /// Tunnel generation that currently owns `local_port`. Late stderr writes
+    /// or `stop()` calls from an earlier generation cannot clobber a newer one.
+    owner_generation: u64,
+    last_error: Option<ForwardErrorEntry>,
+}
 
 /// The latest failure to reach the target through each tunnel, keyed by its
 /// local port. The database client only sees its socket close, so its error
 /// says nothing about why; the connection test adds this reason to it.
-static FORWARD_ERRORS: Mutex<BTreeMap<u16, String>> = Mutex::new(BTreeMap::new());
+static FORWARD_ERRORS: Mutex<BTreeMap<u16, ForwardErrorSlot>> = Mutex::new(BTreeMap::new());
 
-/// Records why the tunnel on `local_port` could not reach its target, or
-/// clears the record when `error` is `None`.
-fn note_forward_error(local_port: u16, error: Option<String>) {
+/// Claims `local_port` for `generation`, dropping any stale error left behind
+/// by a previous tunnel that used the same local port.
+fn register_forward_error_owner(local_port: u16, generation: u64) {
     let mut errors = FORWARD_ERRORS.lock().unwrap_or_else(|e| e.into_inner());
-    match error {
-        Some(error) => errors.insert(local_port, error),
-        None => errors.remove(&local_port),
-    };
+    errors.insert(
+        local_port,
+        ForwardErrorSlot {
+            owner_generation: generation,
+            last_error: None,
+        },
+    );
 }
 
-/// Takes the latest forward failure recorded for the tunnel on `local_port`.
-pub fn take_forward_error(local_port: u16) -> Option<String> {
+/// Records why the tunnel owned by `generation` on `local_port` could not reach
+/// its target. Ignored when `local_port` is not owned by `generation` (e.g. an
+/// unregistered attempt or a stopped tunnel).
+fn note_forward_error_for_generation(local_port: u16, generation: u64, error: String) {
+    let mut errors = FORWARD_ERRORS.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(slot) = errors.get_mut(&local_port) else {
+        return;
+    };
+    if slot.owner_generation != generation {
+        return;
+    }
+    slot.last_error = Some(ForwardErrorEntry {
+        seq: NEXT_FORWARD_ERROR_SEQ.fetch_add(1, Ordering::Relaxed),
+        message: error,
+    });
+}
+
+/// Removes the slot for `local_port` only when `generation` still owns it, so
+/// stopping an exited cached tunnel never clears a newer tunnel's diagnostics
+/// after port reuse.
+fn clear_forward_error_for_generation(local_port: u16, generation: u64) {
+    let mut errors = FORWARD_ERRORS.lock().unwrap_or_else(|e| e.into_inner());
+    if errors
+        .get(&local_port)
+        .is_some_and(|slot| slot.owner_generation == generation)
+    {
+        errors.remove(&local_port);
+    }
+}
+
+/// Captures the latest error sequence recorded for `local_port` without
+/// deleting it, so concurrent dials through the same tunnel keep their own
+/// freshness cursor.
+pub fn current_forward_error_seq(local_port: u16) -> u64 {
     FORWARD_ERRORS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .remove(&local_port)
+        .get(&local_port)
+        .and_then(|slot| slot.last_error.as_ref())
+        .map_or(0, |entry| entry.seq)
 }
 
-fn unreachable_target(target: &str, error: impl std::fmt::Display) -> String {
-    format!("The SSH host could not connect to {}: {}", target, error)
+/// Reads the latest forward failure recorded on `local_port` strictly after
+/// `after_seq`, without deleting it for other concurrent dials.
+pub fn read_forward_error_since(local_port: u16, after_seq: u64) -> Option<String> {
+    FORWARD_ERRORS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&local_port)
+        .and_then(|slot| slot.last_error.as_ref())
+        .filter(|entry| entry.seq > after_seq)
+        .map(|entry| entry.message.clone())
+}
+
+/// Reads a forward error recorded on `local_port` after `after_seq`, polling
+/// briefly for the parent hop's stderr reader thread to finish recording a
+/// concurrent failure.
+fn read_forward_error_since_within(
+    local_port: u16,
+    after_seq: u64,
+    wait: Duration,
+) -> Option<String> {
+    if let Some(error) = read_forward_error_since(local_port, after_seq) {
+        return Some(error);
+    }
+    let deadline = Instant::now() + wait;
+    while Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+        if let Some(error) = read_forward_error_since(local_port, after_seq) {
+            return Some(error);
+        }
+    }
+    None
+}
+
+fn attach_upstream_forward_error(error: String, upstream_forward: Option<(u16, u64)>) -> String {
+    match upstream_forward.and_then(|(port, after_seq)| {
+        read_forward_error_since_within(port, after_seq, UPSTREAM_FORWARD_ERROR_WAIT)
+    }) {
+        Some(reason) => format!("{reason}\n{error}"),
+        None => error,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wait_for_system_ssh_ready(
+    child_arc: &Arc<Mutex<Child>>,
+    ssh_forward_port: u16,
+    timeout: Duration,
+    askpass_server: Option<&crate::askpass::AskpassServer>,
+    stdout_log: &Arc<Mutex<Vec<String>>>,
+    stderr_log: &Arc<Mutex<Vec<String>>>,
+    stdout_done: Option<mpsc::Receiver<()>>,
+    stderr_done: Option<mpsc::Receiver<()>>,
+    upstream_forward: Option<(u16, u64)>,
+    secrets: &[&str],
+) -> Result<(), String> {
+    let mut start = Instant::now();
+
+    while start.elapsed() < timeout {
+        // While the user is answering an askpass prompt (PIN entry,
+        // security-key touch) the clock must not run against them. The
+        // prompt itself is bounded by the askpass response timeout.
+        if askpass_server.is_some_and(|s| s.has_pending()) {
+            start = Instant::now();
+        }
+
+        // Check if process is still alive
+        let exited = {
+            let mut c = child_arc.lock().unwrap();
+            c.try_wait().ok().flatten()
+        };
+        if let Some(status) = exited {
+            drain_reader(stderr_done);
+            drain_reader(stdout_done);
+            let stdout_raw = stdout_log.lock().unwrap().join("\n");
+            let stdout_content = redact_ssh_secrets(&stdout_raw, secrets);
+            let stderr_summary = {
+                let lines = stderr_log.lock().unwrap();
+                summarize_ssh_stderr(&lines, secrets)
+            };
+            let upstream = upstream_forward
+                .and_then(|(port, after_seq)| {
+                    read_forward_error_since_within(port, after_seq, UPSTREAM_FORWARD_ERROR_WAIT)
+                })
+                .map(|msg| redact_ssh_secrets(&msg, secrets));
+            let err_msg = format_system_ssh_exit_error(
+                status,
+                upstream.as_deref(),
+                stderr_summary.as_deref(),
+                &stdout_content,
+            );
+            eprintln!("[SSH Tunnel Error] {}", err_msg);
+            return Err(err_msg);
+        }
+
+        // Try connecting to the local port to see if forwarding is active
+        match TcpStream::connect(format!("127.0.0.1:{}", ssh_forward_port)) {
+            Ok(_) => {
+                eprintln!(
+                    "[SSH Tunnel] Tunnel established successfully on port {}",
+                    ssh_forward_port
+                );
+                return Ok(());
+            }
+            Err(_) => {
+                // Not ready yet, wait a bit
+                thread::sleep(Duration::from_millis(SSH_CONNECT_RETRY_MS));
+            }
+        }
+    }
+
+    // If we timed out, kill and reap the process so its stderr pipe closes and
+    // any diagnostic lines emitted before timeout are drained.
+    if let Ok(mut c) = child_arc.lock() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+    drain_reader(stderr_done);
+    let stderr_summary = {
+        let lines = stderr_log.lock().unwrap();
+        summarize_ssh_stderr(&lines, secrets)
+    };
+    let upstream = upstream_forward
+        .and_then(|(port, after_seq)| {
+            read_forward_error_since_within(port, after_seq, UPSTREAM_FORWARD_ERROR_WAIT)
+        })
+        .map(|msg| redact_ssh_secrets(&msg, secrets));
+    let err_msg = format_system_ssh_timeout_error(upstream.as_deref(), stderr_summary.as_deref());
+    eprintln!("[SSH Tunnel Error] {}", err_msg);
+    Err(err_msg)
 }
 
 fn next_generation() -> u64 {
@@ -176,6 +359,53 @@ fn host_key_alias_arg(ssh_host: &str, ssh_port: u16) -> String {
     }
 }
 
+/// Local ports currently selected by in-flight tunnel opens before their
+/// listener has been bound, preventing concurrent opens for different cache
+/// keys from racing over the same ephemeral port.
+static RESERVED_PORTS: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
+
+struct ReservedLocalPort {
+    port: u16,
+}
+
+impl ReservedLocalPort {
+    fn port(&self) -> u16 {
+        self.port
+    }
+}
+
+impl Drop for ReservedLocalPort {
+    fn drop(&mut self) {
+        let mut reserved = RESERVED_PORTS.lock().unwrap_or_else(|e| e.into_inner());
+        reserved.remove(&self.port);
+    }
+}
+
+fn reserve_local_port() -> Result<ReservedLocalPort, String> {
+    const MAX_ATTEMPTS: usize = 64;
+    let mut held_listeners = Vec::new();
+    for _ in 0..MAX_ATTEMPTS {
+        let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| {
+            let err = format!("Failed to find free local port: {}", e);
+            eprintln!("[SSH Tunnel Error] {}", err);
+            err
+        })?;
+        let port = listener
+            .local_addr()
+            .map(|addr| addr.port())
+            .map_err(|e| format!("Failed to find free local port: {}", e))?;
+        let mut reserved = RESERVED_PORTS.lock().unwrap_or_else(|e| e.into_inner());
+        if reserved.insert(port) {
+            return Ok(ReservedLocalPort { port });
+        }
+        // Keep the listener alive until the loop exits so the OS does not
+        // immediately hand back the same in-flight port on the next attempt.
+        held_listeners.push(listener);
+    }
+    Err("Failed to reserve a distinct free local port".to_string())
+}
+
+#[cfg(test)]
 fn free_local_port() -> Result<u16, String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| {
         let err = format!("Failed to find free local port: {}", e);
@@ -305,10 +535,16 @@ impl SshTunnel {
             ssh_allow_passphrase_prompt
         );
 
-        let local_port = free_local_port()?;
+        let local_port_reservation = reserve_local_port()?;
+        let local_port = local_port_reservation.port();
+        let generation = next_generation();
         eprintln!("[SSH Tunnel] Assigned Local Port: {}", local_port);
-        // A port can be reused: drop a failure left by an earlier tunnel on it.
-        note_forward_error(local_port, None);
+        // When dialing through a local jump-host forward, snapshot the current
+        // sequence instead of clearing the slot so concurrent leaf dials
+        // sharing the parent hop do not erase each other's pending diagnostics.
+        let upstream_forward = tcp_port
+            .filter(|_| tcp_host == Some("127.0.0.1"))
+            .map(|port| (port, current_forward_error_seq(port)));
 
         if use_system_ssh {
             match Self::new_system_ssh(
@@ -321,9 +557,11 @@ impl SshTunnel {
                 ssh_allow_passphrase_prompt,
                 &target,
                 local_port,
+                generation,
                 askpass_server,
                 connect_host,
                 connect_port,
+                upstream_forward,
             ) {
                 Ok(tunnel) => Ok(tunnel),
                 Err(e) if should_fall_back_to_russh(&e, ssh_password, ssh_key_passphrase) => {
@@ -331,6 +569,7 @@ impl SshTunnel {
                         "[SSH Tunnel] In-app askpass unavailable ({}); using russh for the supplied credentials",
                         e
                     );
+                    let russh_generation = next_generation();
                     Self::new_russh(
                         ssh_host,
                         ssh_port,
@@ -340,10 +579,12 @@ impl SshTunnel {
                         ssh_key_passphrase,
                         target.clone(),
                         local_port,
+                        russh_generation,
                         connect_host,
                         connect_port,
                     )
                     .map_err(|err| {
+                        let err = attach_upstream_forward_error(err, upstream_forward);
                         eprintln!("[SSH Tunnel Error] Russh failed: {}", err);
                         err
                     })
@@ -363,16 +604,19 @@ impl SshTunnel {
                 ssh_key_passphrase,
                 target,
                 local_port,
+                generation,
                 connect_host,
                 connect_port,
             )
             .map_err(|e| {
+                let e = attach_upstream_forward_error(e, upstream_forward);
                 eprintln!("[SSH Tunnel Error] Russh failed: {}", e);
                 e
             })
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn new_system_ssh(
         ssh_host: &str,
         ssh_port: u16,
@@ -383,9 +627,11 @@ impl SshTunnel {
         ssh_allow_passphrase_prompt: bool,
         target: &ForwardTarget,
         local_port: u16,
+        generation: u64,
         askpass_server: Option<crate::askpass::AskpassServer>,
         connect_host: &str,
         connect_port: u16,
+        upstream_forward: Option<(u16, u64)>,
     ) -> Result<Self, String> {
         // A Docker target runs its watcher as the remote command, behind a
         // `-D` forward on a second port; the tunnel's own listener on
@@ -397,12 +643,16 @@ impl SshTunnel {
         let docker_address = docker
             .as_ref()
             .map(|_| Arc::new(crate::ssh_docker::DockerAddress::new()));
-        let ssh_forward_port = match docker {
-            Some(_) => free_local_port()?,
-            None => local_port,
+        let (_ssh_forward_port_reservation, ssh_forward_port) = match docker {
+            Some(_) => {
+                let reservation = reserve_local_port()?;
+                let port = reservation.port();
+                (Some(reservation), port)
+            }
+            None => (None, local_port),
         };
 
-        let mut args = Vec::with_capacity(20);
+        let mut args = Vec::with_capacity(22);
 
         #[cfg(debug_assertions)]
         args.push("-v".to_string());
@@ -411,6 +661,8 @@ impl SshTunnel {
             args.push("-N".to_string());
         }
         args.extend(forward_args(target, ssh_forward_port));
+        args.push("-o".to_string());
+        args.push("ExitOnForwardFailure=yes".to_string());
         args.extend(keepalive_args());
 
         let via_proxy_forward = connect_host != ssh_host || connect_port != ssh_port;
@@ -515,116 +767,75 @@ impl SshTunnel {
         let stderr_log = Arc::new(Mutex::new(Vec::with_capacity(LOG_BUFFER_INITIAL_CAPACITY)));
 
         // Spawn threads to capture and log stdout/stderr in real-time
-        if let Some(stdout) = stdout {
+        let stdout_done = stdout.map(|stdout| {
             let log = stdout_log.clone();
             let docker_watch = docker.clone().zip(docker_address.clone());
+            let (done_tx, done_rx) = mpsc::sync_channel::<()>(1);
             thread::spawn(move || {
-                let reader = BufReader::new(stdout);
-                for line in reader.lines() {
-                    if let Ok(l) = line {
+                // The watcher writes for the life of the tunnel, so its output
+                // is consumed directly rather than kept in the log.
+                if let Some((docker, address)) = docker_watch {
+                    for_each_lossy_line(stdout, |l, truncated| {
+                        if truncated {
+                            return;
+                        }
                         #[cfg(debug_assertions)]
                         eprintln!("[SSH System Out] {}", l);
-
-                        // The watcher writes for the life of the tunnel, so its
-                        // output is consumed here rather than kept in the log.
-                        if let Some((docker, address)) = &docker_watch {
-                            address.feed(docker, &l);
-                            continue;
-                        }
-
-                        if let Ok(mut g) = log.lock() {
-                            g.push(l);
-                        }
-                    }
+                        address.feed(&docker, &l);
+                    });
+                } else {
+                    capture_lossy_lines(stdout, &log, |_l| {
+                        #[cfg(debug_assertions)]
+                        eprintln!("[SSH System Out] {}", _l);
+                    });
                 }
+                let _ = done_tx.send(());
             });
-        }
+            done_rx
+        });
 
-        if let Some(stderr) = stderr {
+        let stderr_done = stderr.map(|stderr| {
             let log = stderr_log.clone();
             let target_desc = target.log_description();
+            let (done_tx, done_rx) = mpsc::sync_channel::<()>(1);
             thread::spawn(move || {
-                let reader = BufReader::new(stderr);
-                for line in reader.lines() {
-                    if let Ok(l) = line {
-                        #[cfg(debug_assertions)]
-                        eprintln!("[SSH System Err] {}", l);
-                        // OpenSSH: "channel 2: open failed: connect failed: Connection refused".
-                        if let Some((_, reason)) = l.split_once("open failed: ") {
-                            note_forward_error(
-                                local_port,
-                                Some(unreachable_target(&target_desc, reason)),
-                            );
-                        }
-
-                        if let Ok(mut g) = log.lock() {
-                            g.push(l);
-                        }
+                capture_lossy_lines(stderr, &log, |l| {
+                    #[cfg(debug_assertions)]
+                    eprintln!("[SSH System Err] {}", l);
+                    if let Some(forward_error) = parse_forward_error_line(l, &target_desc) {
+                        note_forward_error_for_generation(local_port, generation, forward_error);
                     }
-                }
+                });
+                let _ = done_tx.send(());
             });
-        }
+            done_rx
+        });
 
-        // Wait for the tunnel to become ready (port listening)
-        let mut start = Instant::now();
-        let timeout = Duration::from_secs(SSH_TUNNEL_TIMEOUT_SECS);
-        let mut ready = false;
-
-        while start.elapsed() < timeout {
-            // While the user is answering an askpass prompt (PIN entry,
-            // security-key touch) the clock must not run against them. The
-            // prompt itself is bounded by the askpass response timeout.
-            if askpass_server.as_ref().is_some_and(|s| s.has_pending()) {
-                start = Instant::now();
-            }
-
-            // Check if process is still alive
-            {
-                let mut c = child_arc.lock().unwrap();
-                if let Ok(Some(status)) = c.try_wait() {
-                    // Collect captured logs
-                    let stdout_content = stdout_log.lock().unwrap().join("\n");
-                    let stderr_content = stderr_log.lock().unwrap().join("\n");
-
-                    let err_msg = format!(
-                        "SSH process exited prematurely with status: {}.\nStderr: {}\nStdout: {}",
-                        status, stderr_content, stdout_content
-                    );
-                    eprintln!("[SSH Tunnel Error] {}", err_msg);
-                    return Err(err_msg);
-                }
-            }
-
-            // Try connecting to the local port to see if forwarding is active
-            match TcpStream::connect(format!("127.0.0.1:{}", ssh_forward_port)) {
-                Ok(_) => {
-                    eprintln!(
-                        "[SSH Tunnel] Tunnel established successfully on port {}",
-                        ssh_forward_port
-                    );
-                    ready = true;
-                    break;
-                }
-                Err(_) => {
-                    // Not ready yet, wait a bit
-                    thread::sleep(Duration::from_millis(SSH_CONNECT_RETRY_MS));
-                }
-            }
-        }
-
-        if !ready {
-            // If we timed out, kill the process
-            if let Ok(mut c) = child_arc.lock() {
-                let _ = c.kill();
-            }
-            return Err("Timed out waiting for SSH tunnel to establish connection.".to_string());
-        }
+        let secrets = collect_ssh_secrets(ssh_password, ssh_key_passphrase);
+        wait_for_system_ssh_ready(
+            &child_arc,
+            ssh_forward_port,
+            Duration::from_secs(SSH_TUNNEL_TIMEOUT_SECS),
+            askpass_server.as_ref(),
+            &stdout_log,
+            &stderr_log,
+            stdout_done,
+            stderr_done,
+            upstream_forward,
+            &secrets,
+        )?;
 
         if let Some(address) = docker_address {
             let started = address
                 .wait_first(Duration::from_secs(WATCH_FIRST_REPORT_SECS))
                 .and_then(|_| {
-                    spawn_docker_listener(local_port, ssh_forward_port, address, child_arc.clone())
+                    spawn_docker_listener(
+                        local_port,
+                        generation,
+                        ssh_forward_port,
+                        address,
+                        child_arc.clone(),
+                    )
                 });
             if let Err(e) = started {
                 if let Ok(mut c) = child_arc.lock() {
@@ -633,18 +844,23 @@ impl SshTunnel {
                 eprintln!("[SSH Tunnel Error] {}", e);
                 return Err(e);
             }
+        } else {
+            // Only claim forward-error ownership once ssh has bound `local_port`
+            // and is ready, so a failed open cannot clobber a live tunnel's slot.
+            register_forward_error_owner(local_port, generation);
         }
 
         starting.started();
         Ok(Self {
             local_port,
             socks5_credentials: None,
-            generation: next_generation(),
+            generation,
             parent_hops: Vec::new(),
             backend: TunnelBackend::SystemSsh(child_arc),
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn new_russh(
         ssh_host: &str,
         ssh_port: u16,
@@ -654,6 +870,7 @@ impl SshTunnel {
         ssh_key_passphrase: Option<&str>,
         target: ForwardTarget,
         local_port: u16,
+        generation: u64,
         connect_host: &str,
         connect_port: u16,
     ) -> Result<Self, String> {
@@ -768,9 +985,13 @@ impl SshTunnel {
                 }
 
                 eprintln!("[SSH Tunnel] Tunnel is ready, sending success signal");
+                // `listener` is bound on `local_port`, so claiming ownership here
+                // cannot replace a live bound tunnel's slot.
+                register_forward_error_owner(local_port, generation);
                 if ready_tx_inner.send(Ok(())).is_err() {
                     // The caller timed out and returned: nobody owns this
                     // tunnel, so close the session instead of forwarding.
+                    clear_forward_error_for_generation(local_port, generation);
                     eprintln!("[SSH Tunnel] Caller gave up waiting, closing the tunnel");
                     return Ok(());
                 }
@@ -833,7 +1054,9 @@ impl SshTunnel {
                                         Some(Ok(address)) => address,
                                         Some(Err(e)) => {
                                             eprintln!("[SSH Tunnel Error] {}", e);
-                                            note_forward_error(local_port, Some(e));
+                                            note_forward_error_for_generation(
+                                                local_port, generation, e,
+                                            );
                                             return;
                                         }
                                         None => return,
@@ -892,18 +1115,16 @@ impl SshTunnel {
                         };
 
                         let channel = match channel_result {
-                            Ok(c) => {
-                                note_forward_error(local_port, None);
-                                c
-                            }
+                            Ok(c) => c,
                             Err(e) => {
                                 eprintln!(
                                     "[SSH Tunnel Error] Failed to open SSH channel to {}: {}",
                                     target_desc, e
                                 );
-                                note_forward_error(
+                                note_forward_error_for_generation(
                                     local_port,
-                                    Some(unreachable_target(&target_desc, e)),
+                                    generation,
+                                    unreachable_target(&target_desc, e),
                                 );
                                 if socks5 {
                                     let _ = crate::ssh_socks5::send_reply(
@@ -951,7 +1172,7 @@ impl SshTunnel {
             Ok(Ok(())) => Ok(Self {
                 local_port,
                 socks5_credentials,
-                generation: next_generation(),
+                generation,
                 parent_hops: Vec::new(),
                 backend: TunnelBackend::Russh(running),
             }),
@@ -959,6 +1180,7 @@ impl SshTunnel {
             Err(_) => {
                 // Stops a watcher that is still starting up.
                 running.store(false, Ordering::Relaxed);
+                clear_forward_error_for_generation(local_port, generation);
                 Err(format!(
                     "Timed out waiting for Russh tunnel to initialize ({}s)",
                     ready_timeout.as_secs()
@@ -980,6 +1202,7 @@ impl SshTunnel {
     }
 
     pub fn stop(&self) {
+        clear_forward_error_for_generation(self.local_port, self.generation);
         match &self.backend {
             TunnelBackend::Russh(running) => {
                 running.store(false, Ordering::Relaxed);
@@ -1054,6 +1277,7 @@ async fn start_docker_watcher(
 /// Stops once the `ssh` process is gone.
 fn spawn_docker_listener(
     local_port: u16,
+    generation: u64,
     socks_port: u16,
     address: Arc<crate::ssh_docker::DockerAddress>,
     child: Arc<Mutex<Child>>,
@@ -1062,6 +1286,9 @@ fn spawn_docker_listener(
         .and_then(|l| l.set_nonblocking(true).map(|_| l))
         .map_err(|e| format!("Failed to bind local port {}: {}", local_port, e))?;
     let runtime = Runtime::new().map_err(|e| format!("Failed to start Tokio runtime: {}", e))?;
+    // `listener` now owns `local_port`, so registering here cannot replace a
+    // live tunnel's diagnostics slot.
+    register_forward_error_owner(local_port, generation);
     thread::spawn(move || {
         runtime.block_on(async move {
             let listener = match tokio::net::TcpListener::from_std(listener) {
@@ -1089,7 +1316,7 @@ fn spawn_docker_listener(
                         Some(Ok(address)) => address,
                         Some(Err(e)) => {
                             eprintln!("[SSH Tunnel Error] {}", e);
-                            note_forward_error(local_port, Some(e));
+                            note_forward_error_for_generation(local_port, generation, e);
                             return;
                         }
                         None => return,
@@ -1102,7 +1329,6 @@ fn spawn_docker_listener(
                     };
                     match upstream.await {
                         Ok(mut upstream) => {
-                            note_forward_error(local_port, None);
                             if let Err(e) = copy_bidirectional(&mut stream, &mut upstream).await {
                                 eprintln!("[SSH Tunnel Error] Forwarding failed: {}", e);
                             }
@@ -1113,7 +1339,11 @@ fn spawn_docker_listener(
                                 ip, port, e
                             );
                             let target = format!("{}:{}", ip, port);
-                            note_forward_error(local_port, Some(unreachable_target(&target, e)));
+                            note_forward_error_for_generation(
+                                local_port,
+                                generation,
+                                unreachable_target(&target, e),
+                            );
                         }
                     }
                 });
@@ -1251,12 +1481,15 @@ fn ssh_exec_with_askpass(
     let use_system_ssh = should_use_system_ssh(ssh_password, ssh_key_file);
     let connect_host = tcp_host.unwrap_or(ssh_host);
     let connect_port = tcp_port.unwrap_or(ssh_port);
+    let upstream_forward = tcp_port
+        .filter(|_| tcp_host == Some("127.0.0.1"))
+        .map(|port| (port, current_forward_error_seq(port)));
     eprintln!(
         "[SSH Test] Testing connection to {}:{} (Connect={}:{}) as {} (UseSystemSSH={}, AllowPrompt={})",
         ssh_host, ssh_port, connect_host, connect_port, ssh_user, use_system_ssh, ssh_allow_passphrase_prompt
     );
 
-    if use_system_ssh {
+    let result = if use_system_ssh {
         match test_ssh_connection_system(
             ssh_host,
             ssh_port,
@@ -1301,7 +1534,8 @@ fn ssh_exec_with_askpass(
             connect_port,
             command,
         )
-    }
+    };
+    result.map_err(|err| attach_upstream_forward_error(err, upstream_forward))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1457,7 +1691,8 @@ fn test_ssh_connection_system(
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let secrets = collect_ssh_secrets(ssh_password, ssh_key_passphrase);
+        let stderr = redact_ssh_secrets(&String::from_utf8_lossy(&output.stderr), &secrets);
         let err = match remote_command {
             // ssh exits with 255 for its own errors; any other code is the
             // remote command's.
@@ -1885,6 +2120,9 @@ pub fn should_use_system_ssh(ssh_password: Option<&str>, ssh_key_file: Option<&s
 
 #[cfg(test)]
 mod docker_live_tests;
+
+#[cfg(test)]
+mod stderr_tests;
 
 #[cfg(test)]
 mod tests {
