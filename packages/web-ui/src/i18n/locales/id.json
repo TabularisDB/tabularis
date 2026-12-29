@@ -3361,6 +3361,7 @@
     "tabCreateTable": "Create Table",
     "tabSelectAll": "Select *",
     "tabSelectFields": "Select [field]",
+    "tabInsert": "Insert",
     "tabUpdate": "Update",
     "tabDelete": "Delete",
     "unknownDialect": "Tidak dapat membuat SQL: dialek database untuk koneksi ini tidak diketahui."
