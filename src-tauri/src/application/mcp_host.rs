@@ -122,6 +122,12 @@ fn install_config_blocking(client_id: &str) -> Result<String, String> {
         .config_path
         .as_ref()
         .ok_or("Could not determine config path for this OS")?;
+    if cfg!(windows) && client.id == "windsurf" && would_skip_windsurf_import(config_path) {
+        return Err(format!(
+            "{} has not been opened yet. Open it once so it can import your Windsurf settings, then try again.",
+            client.name
+        ));
+    }
     write_file_client_config(config_path, &executable)?;
     Ok(client.name.to_string())
 }
@@ -247,6 +253,15 @@ fn devin_config_path(
             .unwrap_or_else(|| home_dir.join(".config"))
     };
     config_dir.join("devin").join("mcp_config.json")
+}
+
+/// On Windows the MCP file lives in Devin Desktop's own data folder (`%APPDATA%\Devin`,
+/// same name ignoring case). Devin offers to import the Windsurf settings on its first
+/// launch only while that folder is missing, so creating it first would lose the import.
+fn would_skip_windsurf_import(devin_config_path: &Path) -> bool {
+    devin_config_path.parent().is_some_and(|devin_dir| {
+        !devin_dir.exists() && devin_dir.with_file_name("Windsurf").is_dir()
+    })
 }
 
 fn is_client_installed(client_id: &str, path: &Path) -> bool {

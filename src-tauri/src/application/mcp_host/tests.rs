@@ -57,12 +57,44 @@ fn lists_windsurf_as_devin_desktop_file_client() {
         .find(|client| client.id == "windsurf")
         .expect("Devin Desktop should be listed under the windsurf id");
 
+    // Only macOS differs from the OS config directory: Devin uses the XDG one there too.
+    let base = BaseDirs::new().unwrap();
+    let config_dir = if cfg!(target_os = "macos") {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| base.home_dir().join(".config"))
+    } else {
+        base.config_dir().to_path_buf()
+    };
+
     assert_eq!(devin.name, "Devin Desktop (Windsurf)");
     assert_eq!(devin.client_type, "file");
-    assert!(devin
-        .config_path
-        .as_ref()
-        .is_some_and(|path| path.ends_with("devin/mcp_config.json")));
+    assert_eq!(
+        devin.config_path,
+        Some(config_dir.join("devin").join("mcp_config.json"))
+    );
+}
+
+#[test]
+fn detects_when_creating_the_devin_folder_would_skip_the_windsurf_import() {
+    let app_data = tempfile::tempdir().unwrap();
+    let devin_dir = app_data.path().join("devin");
+    let config_path = devin_dir.join("mcp_config.json");
+
+    assert!(
+        !would_skip_windsurf_import(&config_path),
+        "nothing to import without Windsurf data"
+    );
+
+    fs::create_dir(app_data.path().join("Windsurf")).unwrap();
+    assert!(would_skip_windsurf_import(&config_path));
+
+    fs::create_dir(&devin_dir).unwrap();
+    assert!(
+        !would_skip_windsurf_import(&config_path),
+        "Devin Desktop has already created its folder"
+    );
 }
 
 #[cfg(not(windows))]
