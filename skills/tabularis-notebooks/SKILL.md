@@ -80,8 +80,11 @@ Optional cell fields:
 - **Referencing cell results:** in SQL, use `{{alias}}` (preferred because it
   survives cell reordering) or 1-based `{{cell_N}}`. In Markdown, use
   `{{value:<cell name>.column}}` (matching the SQL cell's exact unique `name`,
-  e.g. `{{value:Revenue.total}}` — Markdown scalar references resolve `name`,
-  not `alias`) or 1-based `{{value:cell_N.column}}`.
+  e.g. `{{value:Revenue.total}}` — quote names containing `.`, such as
+  `{{value:"Revenue.2026".total}}`; Markdown scalar references resolve `name`,
+  not `alias`) or 1-based `{{value:cell_N.column}}`. Do not rely on a cell
+  named `cell_N` as a name target: `cell_N` always resolves positionally even
+  when quoted.
 
 ## Minimal importable example
 
@@ -136,8 +139,9 @@ Optional cell fields:
    may have written — preserve them verbatim and flag them to the user).
 4. **Watch positional references:** if inserting, removing, or reordering cells
    shifts 1-based indices, update affected `{{cell_N}}` and
-   `{{value:cell_N.col}}` references (or warn the user and prefer `alias` in
-   SQL and a unique `name` in Markdown).
+   `{{value:cell_N.col}}` references (including any cell whose name matches
+   `cell_N`, which always resolves positionally even when quoted; otherwise
+   prefer `alias` in SQL and a unique non-`cell_N` `name` in Markdown).
 
 ### Targeted edit example
 
