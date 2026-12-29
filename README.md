@@ -379,6 +379,26 @@ Every release is documented in [CHANGELOG.md](./CHANGELOG.md).
 - **Interactive Plan Graphs:** Inspect execution plans as navigable node graphs instead of raw text.
 - **Table, Raw, and AI Views:** Switch between exact node metrics, original database output, and optional AI-assisted analysis.
 - **Cross-Database Support:** Works with PostgreSQL, MySQL/MariaDB, and SQLite using the best available `EXPLAIN` format per driver.
+
+#### Query optimization skill for coding agents
+
+Install the [Tabularis query optimization skill](skills/tabularis-query-optimization/SKILL.md) from your project directory for Claude Code, Codex or Cursor. The command installs only this skill, skipping Tabularis's internal contributor skills.
+
+```bash
+npx skills add TabularisDB/tabularis --skill tabularis-query-optimization
+```
+
+Install it alongside `tabularis-database` when you also want authorized live schema and index inspection through Tabularis MCP:
+
+```bash
+npx skills add TabularisDB/tabularis --skill tabularis-database tabularis-query-optimization
+```
+
+The skill diagnoses slow SQL, interprets supplied or estimated plans and compares rewrites and index trade-offs without running the workload, `EXPLAIN ANALYZE` or DDL.
+
+Adapt this example to your connection and query.
+
+> On Demo Store, review the plan for my monthly orders report. Can a date range replace the function on the timestamp? Compare the two versions without running the report or creating indexes.
 - **Faster Optimization Loops:** Spot expensive scans, estimate gaps, join behavior, and optimizer choices without leaving the editor.
 
 ### Data Grid
