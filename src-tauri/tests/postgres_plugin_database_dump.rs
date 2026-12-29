@@ -413,16 +413,19 @@ async fn a_cancelled_dump_closes_its_snapshot() {
         };
         let started = std::time::Instant::now();
         while written() < 1_000_000 {
-            assert!(!file.exists(), "the dump finished before it was cancelled");
             assert!(started.elapsed().as_secs() < 60, "the dump wrote nothing");
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
         assert_eq!(app.sql(open), "1", "the dump reads in one transaction");
         cancel_job(&state, None, JobKind::Dump, "pg").expect("cancel");
     };
-    let (dumped, ()) = tokio::join!(dump, cancel);
+    tokio::pin!(dump);
+    tokio::select! {
+        ended = &mut dump => panic!("the dump ended before it was cancelled: {ended:?}"),
+        () = cancel => {}
+    }
 
-    dumped.expect_err("the dump was cancelled");
+    dump.await.expect_err("the dump was cancelled");
     assert!(!file.exists());
     for _ in 0..100 {
         if app.sql(open) == "0" {
