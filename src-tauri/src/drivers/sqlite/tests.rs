@@ -693,6 +693,100 @@ async fn keyless_rows_match_full_precision_real_values_from_json() {
     assert_eq!(left, vec![("t1".to_string(), 20.5)]);
 }
 
+#[tokio::test]
+async fn keyless_rows_match_infinite_real_values_and_the_same_word_as_text() {
+    let (params, _file) = setup_test_db().await;
+    let path = params.database.primary().to_string();
+    let pool = SqlitePoolOptions::new()
+        .connect_with(SqliteConnectOptions::new().filename(&path))
+        .await
+        .expect("connect to test DB");
+
+    // REAL infinities come back to the grid as "Infinity" and "-Infinity".
+    // `any_value` has no type, so it can hold the word or the double, and in
+    // a TEXT column SQLite counts "Inf" as equal to an infinite double.
+    sqlx::query("CREATE TABLE readings (sensor TEXT, value REAL, any_value, label TEXT)")
+        .execute(&pool)
+        .await
+        .expect("create readings");
+    sqlx::query(
+        "INSERT INTO readings VALUES \
+         ('t1', 9e999, 'Infinity', 'Infinity'), \
+         ('t1', -9e999, 9e999, 'Infinity'), \
+         ('t1', 1.5, 'Inf', 'Inf')",
+    )
+    .execute(&pool)
+    .await
+    .expect("insert readings");
+    let identity = |values: [&str; 4]| -> HashMap<String, serde_json::Value> {
+        ["sensor", "value", "any_value", "label"]
+            .iter()
+            .zip(values)
+            .map(|(col, v)| (col.to_string(), serde_json::json!(v)))
+            .collect()
+    };
+
+    // Each row is found by its own values, also as expected values.
+    let row1 = identity(["t1", "Infinity", "Infinity", "Infinity"]);
+    let updated = super::update_record_with_expected(
+        &params,
+        "readings",
+        &row1,
+        "sensor",
+        serde_json::json!("t2"),
+        Some(&row1),
+        1024,
+    )
+    .await
+    .expect("update the +Infinity row");
+    assert_eq!(updated, 1);
+
+    let row2 = identity(["t1", "-Infinity", "Infinity", "Infinity"]);
+    let updated = super::update_record(
+        &params,
+        "readings",
+        &row2,
+        "sensor",
+        serde_json::json!("t3"),
+        1024,
+    )
+    .await
+    .expect("update the -Infinity row");
+    assert_eq!(updated, 1);
+
+    // The text "Inf" in a TEXT column is not the word "Infinity".
+    let deleted = super::delete_record(
+        &params,
+        "readings",
+        &identity(["t1", "1.5", "Inf", "Infinity"]),
+    )
+    .await
+    .expect("delete by a wrong word");
+    assert_eq!(deleted, 0);
+
+    let deleted = super::delete_record(
+        &params,
+        "readings",
+        &identity(["t2", "Infinity", "Infinity", "Infinity"]),
+    )
+    .await
+    .expect("delete the +Infinity row");
+    assert_eq!(deleted, 1);
+
+    let left: Vec<(String, String)> =
+        sqlx::query_as("SELECT sensor, label FROM readings ORDER BY sensor")
+            .fetch_all(&pool)
+            .await
+            .expect("read readings");
+    assert_eq!(
+        left,
+        vec![
+            ("t1".to_string(), "Inf".to_string()),
+            ("t3".to_string(), "Infinity".to_string()),
+        ]
+    );
+}
+
 mod sqlite_push_pk_where_tests {
     use super::*;
 
