@@ -180,7 +180,27 @@ const FENCE_LINE = /^[ \t]*(`{3,}|~{3,})[ \t]*([\w+#.-]*)[ \t]*\r?$/gm;
 // A fenced block on one line, for example "```sql SELECT 1```". No statement starts
 // with one of these tags, so a first word that is not a tag belongs to the SQL.
 const ONE_LINE_FENCE =
-    /^```(?:(?:[\w+-]*sql|sqlite|postgres|mariadb|oracle|duckdb|clickhouse|snowflake|bigquery|redshift|db2)[ \t]+)?[ \t]*([^\r\n]*?)[ \t]*```$/i;
+    /^(`{3,}|~{3,})(?:(?:[\w+-]*sql|sqlite|postgres|mariadb|oracle|duckdb|clickhouse|snowflake|bigquery|redshift|db2)[ \t]+)?[ \t]*([^\r\n]*?)[ \t]*\1$/i;
+// The start of an SQL comment or string. A quote after a letter is an
+// apostrophe, except after a string prefix such as E or N.
+const SQL_TEXT_START = /--[^\n]*|\/\*|\$(?:[a-z_]\w*)?\$|(?<!\w)(?:[enbx]|u&)?'/gi;
+
+/** Whether `text` stops inside an SQL string or block comment. */
+function endsInsideSqlText(text: string): boolean {
+    let from = 0;
+    for (;;) {
+        SQL_TEXT_START.lastIndex = from;
+        const start = SQL_TEXT_START.exec(text);
+        if (!start) return false;
+        from = SQL_TEXT_START.lastIndex;
+        const [opener] = start;
+        if (opener.startsWith('--')) continue;
+        const closer = opener === '/*' ? '*/' : opener.endsWith("'") ? "'" : opener;
+        const end = text.indexOf(closer, from);
+        if (end < 0) return true;
+        from = end + closer.length;
+    }
+}
 
 /**
  * Returns the SQL blocks of a model reply.
@@ -192,7 +212,7 @@ const ONE_LINE_FENCE =
 export function sqlEditBlocks(response: string): string[] {
     const text = response.trim();
     const oneLine = ONE_LINE_FENCE.exec(text);
-    if (oneLine) return [oneLine[1]].filter(Boolean);
+    if (oneLine) return [oneLine[2]].filter(Boolean);
 
     const blocks: string[] = [];
     let open: {marker: string; end: number} | null = null;
@@ -200,6 +220,8 @@ export function sqlEditBlocks(response: string): string[] {
         const [raw, marker, tag] = line;
         const start = line.index;
         if (!open) {
+            // Not a fence: a line of a string in a reply that is only SQL.
+            if (!blocks.length && endsInsideSqlText(text.slice(0, start))) return [text];
             open = {marker, end: start + raw.length};
         } else if (marker[0] === open.marker[0] && marker.length >= open.marker.length && !tag) {
             blocks.push(text.slice(open.end, start));
