@@ -399,6 +399,8 @@ describe('cellValueFilter', () => {
                 'timestamp(6) with time zone',
                 'timestamp without time zone',
                 'time',
+                'time without time zone',
+                'time(3) without time zone',
             ]) {
                 expect(getCellValueFilterOperators('2024-01-31', {columnType})).toEqual([
                     '=',

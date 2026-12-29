@@ -33,6 +33,8 @@ describe('columnStats', () => {
             'timestamp(6) with time zone',
             'timestamptz',
             'time',
+            'time without time zone',
+            'time(3) without time zone',
         ])('computes min / max for %s', (type) => {
             expect(getColumnStatsSupport(type)).toEqual(ALL);
         });
