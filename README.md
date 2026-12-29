@@ -465,6 +465,8 @@ Once connected, your AI agent can:
 | ------------------ | --------------------------------------------------------- |
 | `list_connections` | List all saved database connections                       |
 | `list_databases`   | List all databases available for a connection             |
+| `list_schemas`     | List schemas and the object kinds the connection supports |
+| `list_objects`     | List tables, views, materialized views or routines, in pages |
 | `list_tables`      | List tables in a connection (with optional schema filter) |
 | `describe_table`   | Get full schema: columns, indexes, foreign keys           |
 | `run_query`        | Run SQL under the connection’s permissions and MCP safety settings |
@@ -480,6 +482,8 @@ Every tool accepts an optional `output_format` argument. JSON is the default, pr
 To read a large result in pages, pass `page_size` (up to 1,000) to `run_query`. The query runs once and up to `limit` rows (100 by default, at most 10,000 with paging) stay in the memory of the MCP server; if they don't fit on one page, the reply has a `handle` for `fetch_result_page`. `end_of_results` marks the real end, while `truncated_by` says that rows are missing: `limit`, `snapshot_size` (16 MB) or `driver`. A page holds at most 256 KB of text, and a row that is larger on its own is listed under `skipped_rows`. Results are released after 15 minutes, on `close_result`, when newer ones need the room, and when the client disconnects. Access to the connection is checked again on every page, and a change to its parameters or to the approval mode that applies to it releases the result. Paging works for reads only.
 
 For a query that takes long, `start_query` returns a `job_id` at once and the client can use other tools meanwhile. It runs reads only, under the same access, read-only and approval settings as `run_query`. `query_status` returns the state: `waiting_for_approval`, `running`, `cancel_requested`, `completed`, `failed`, `cancelled` or `cancel_unconfirmed`. A completed query comes with the first page of its rows and a `handle` for the others, with the limits described above; polling never runs the query again. `cancel_query` reports `cancelled` only when the query never started or the database confirmed that it stopped. MySQL, MariaDB and SQLite confirm; plugin drivers, such as PostgreSQL, are asked to stop but can't confirm it, so their state becomes `cancel_unconfirmed` and the query may still be running. Background results are kept apart from those of `run_query`, so neither pushes out the other. Up to 4 background queries can wait or run at a time, each for up to 30 minutes. A job ID works only in the session that started it, for up to 15 minutes after the query ended (only the last 64 ended queries are kept), and all background queries are stopped when the client disconnects.
+
+`list_schemas` and `list_objects` return names only, up to `page_size` at a time (100 by default, at most 500). Pass `next_cursor` back as `cursor` for the next page; it is `null` on the last one. `list_objects` needs a `kind` (`table`, `view`, `materialized_view` or `routine`) and, on a database with named schemas, a `schema` (`public` by default on PostgreSQL). A kind the driver doesn't declare is an error, not an empty list. Overloaded routines are listed separately, with the `signature` the driver reports. Both tools work with plugin drivers.
 
 #### Example prompts
 
