@@ -151,6 +151,39 @@ export function resolveHistoryDatabase(
     return undefined;
 }
 
+/**
+ * The database override to pass when replaying, duplicating, or editing a saved
+ * query.
+ *
+ * Earlier versions stored the active schema (such as `"public"`) in
+ * `SavedQuery.database` for schema-based drivers like PostgreSQL, which made
+ * replay try to connect to a database literally named after the schema
+ * (tabularis-postgresql-plugin#242). When the connection uses schemas in a
+ * non-flat layout and `savedDatabase` matches a known schema rather than a
+ * known database, omit it so the query runs on the connection's own database.
+ */
+export function resolveSavedQueryDatabase(
+    savedDatabase: string | null | undefined,
+    options: {
+        isMultiDb: boolean;
+        supportsSchemas: boolean;
+        schemas: string[];
+        databases: string[];
+        activeDatabaseName?: string | null;
+        activeSchema?: string | null;
+    },
+): string | undefined {
+    if (!savedDatabase) return undefined;
+    if (options.isMultiDb || !options.supportsSchemas) return savedDatabase;
+    if (options.databases.includes(savedDatabase) || savedDatabase === options.activeDatabaseName) {
+        return savedDatabase;
+    }
+    if (options.schemas.includes(savedDatabase) || savedDatabase === options.activeSchema) {
+        return undefined;
+    }
+    return savedDatabase;
+}
+
 interface TabDatabaseTarget {
     schema?: string | null;
     database?: string | null;

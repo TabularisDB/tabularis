@@ -9433,22 +9433,24 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     isOpen={saveQueryModal.isOpen}
                     onClose={() => setSaveQueryModal({...saveQueryModal, isOpen: false})}
                     initialSql={saveQueryModal.sql}
-                    initialDatabase={
-                        activeTabFlatDatabase ??
-                        activeTab?.schema ??
-                        activeSchema ??
-                        activeDatabaseName
-                    }
+                    initialDatabase={resolveHistoryDatabase(
+                        {database: activeTab?.database, schema: activeTab?.schema},
+                        isMultiDb,
+                        activeDatabaseName,
+                        activeTabQuerySchema,
+                    )}
                     databases={isMultiDb ? selectedDatabases : undefined}
                     onSave={async (name, sql, database) =>
                         await saveQuery(
                             name,
                             sql,
                             database ??
-                                activeTabFlatDatabase ??
-                                activeTab?.schema ??
-                                activeSchema ??
-                                activeDatabaseName,
+                                resolveHistoryDatabase(
+                                    {database: activeTab?.database, schema: activeTab?.schema},
+                                    isMultiDb,
+                                    activeDatabaseName,
+                                    activeTabQuerySchema,
+                                ),
                         )
                     }
                     title={t('editor.saveQuery')}

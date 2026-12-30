@@ -166,6 +166,7 @@ import {getSavedQueryExcerpt, matchesSavedQuery} from '@/utils/savedQuerySearch'
 import {
     isMultiDatabaseCapable,
     isSchemaBasedMultiDb,
+    resolveSavedQueryDatabase,
     usesMultiDatabaseLayout,
     reconcileDatabaseSelection,
 } from '@/utils/database';
@@ -1148,6 +1149,18 @@ export const ExplorerSidebar = ({
     };
 
     const isMultiDb = usesMultiDatabaseLayout(activeCapabilities, selectedDatabases);
+    const savedQueryDatabase = (db?: string | null) =>
+        resolveSavedQueryDatabase(db, {
+            isMultiDb,
+            supportsSchemas: activeCapabilities?.schemas === true,
+            schemas: [
+                ...schemas,
+                ...Object.values(nestedDatabaseDataMap).flatMap((entry) => entry.schemas),
+            ],
+            databases: selectedDatabases,
+            activeDatabaseName,
+            activeSchema,
+        });
     const canCreateDatabase = supportsCreateDatabase(activeCapabilities);
     const canCreateSchema = supportsCreateSchema(activeCapabilities);
     // The nested schema-based multi-db tree (Postgres) also has its own
@@ -1834,7 +1847,7 @@ export const ExplorerSidebar = ({
                                                     q.name,
                                                     false,
                                                     undefined,
-                                                    q.database ?? undefined,
+                                                    savedQueryDatabase(q.database),
                                                 )
                                             }
                                             onKeyDown={(e) => {
@@ -1847,7 +1860,7 @@ export const ExplorerSidebar = ({
                                                         q.name,
                                                         false,
                                                         undefined,
-                                                        q.database ?? undefined,
+                                                        savedQueryDatabase(q.database),
                                                     );
                                                 }
                                             }}
@@ -5245,7 +5258,9 @@ export const ExplorerSidebar = ({
                                                                         sq.name,
                                                                         false,
                                                                         undefined,
-                                                                        sq.database ?? undefined,
+                                                                        savedQueryDatabase(
+                                                                            sq.database,
+                                                                        ),
                                                                     );
                                                                 }
                                                             },
@@ -5265,7 +5280,9 @@ export const ExplorerSidebar = ({
                                                                         sq.name,
                                                                         true,
                                                                         undefined,
-                                                                        sq.database ?? undefined,
+                                                                        savedQueryDatabase(
+                                                                            sq.database,
+                                                                        ),
                                                                     );
                                                                 }
                                                             },
@@ -5366,7 +5383,9 @@ export const ExplorerSidebar = ({
                                                                     await saveQuery(
                                                                         copyName,
                                                                         sq.sql,
-                                                                        sq.database,
+                                                                        savedQueryDatabase(
+                                                                            sq.database,
+                                                                        ),
                                                                     );
                                                                 } catch (error) {
                                                                     showToast(
@@ -5506,7 +5525,11 @@ export const ExplorerSidebar = ({
                     title={queryModal.query ? 'Edit Query' : 'Save Query'}
                     initialName={queryModal.query?.name ?? ''}
                     initialSql={queryModal.query?.sql ?? historyToFavoriteSQL ?? ''}
-                    initialDatabase={queryModal.query?.database ?? historyToFavoriteDB}
+                    initialDatabase={
+                        queryModal.query
+                            ? savedQueryDatabase(queryModal.query.database)
+                            : historyToFavoriteDB
+                    }
                     databases={isMultiDb ? selectedDatabases : undefined}
                     onSave={async (name: string, sql: string, database?: string | null) => {
                         if (queryModal.query) {
