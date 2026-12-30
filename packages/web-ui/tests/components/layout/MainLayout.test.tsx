@@ -82,7 +82,44 @@ vi.mock('@/hooks/useConnectionWindowLifecycle', () => ({
     useConnectionWindowLifecycle: vi.fn(),
 }));
 
+const overlayTitleBar = vi.hoisted(
+    (): {enabled: boolean; items: string[]; dragRegion?: object} => ({
+        enabled: false,
+        items: ['logo', 'connection', 'database'],
+    }),
+);
+vi.mock('@/hooks/useDatabase', () => ({
+    useDatabase: () => ({activeConnectionName: 'Local', activeDatabaseName: '/data/shop.db'}),
+}));
+vi.mock('@/hooks/useOverlayTitleBar', () => ({useOverlayTitleBar: () => overlayTitleBar}));
+
 describe('MainLayout', () => {
+    it('should add a title strip to drag the window by, except above the editor tabs', () => {
+        const strip = (path: string) => {
+            const {container, unmount} = render(
+                <MemoryRouter initialEntries={[path]}>
+                    <Routes>
+                        <Route element={<MainLayout />}>
+                            <Route path="*" element={<div>Page</div>} />
+                        </Route>
+                    </Routes>
+                </MemoryRouter>,
+            );
+            const found = container.querySelector('main [data-tauri-drag-region]');
+            unmount();
+            return found?.textContent ?? null;
+        };
+        expect(strip('/settings')).toBeNull();
+
+        Object.assign(overlayTitleBar, {
+            enabled: true,
+            dragRegion: {'data-tauri-drag-region': true},
+        });
+        expect(strip('/settings')).toBe('tabularisLocal › shop.db');
+        expect(strip('/editor')).toBeNull();
+        Object.assign(overlayTitleBar, {enabled: false, dragRegion: undefined});
+    });
+
     it('should keep the shared palette host mounted while its input is closed', () => {
         render(
             <MemoryRouter>

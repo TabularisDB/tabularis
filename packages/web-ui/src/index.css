@@ -107,6 +107,9 @@
 
     /* Minimum size of a primary touch control: `min-h-touch`, `min-w-touch`, `size-touch`. */
     --spacing-touch: 44px;
+
+    /* Merged macOS title bar: as tall as the editor's tab bar next to it. */
+    --spacing-title-bar: 2.25rem;
 }
 
 :root {

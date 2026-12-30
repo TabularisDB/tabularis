@@ -440,6 +440,8 @@ fn merge_config(existing: &mut AppConfig, update: AppConfig) {
         show_welcome,
         start_maximized,
         window_decorations,
+        overlay_title_bar,
+        title_bar_items,
         display_timezone,
         ai_audit_enabled,
         ai_audit_max_entries,

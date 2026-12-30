@@ -278,6 +278,8 @@ import {getConnectionAccent} from '@/utils/driverUI';
 import {resolveTabLayout} from '@/utils/tabLayout';
 import {useSavedQueries} from '@/hooks/useSavedQueries';
 import {useQueryHistory} from '@/hooks/useQueryHistory';
+import {ActiveTabPath} from '@/components/layout/TitleBarParts';
+import {useOverlayTitleBar} from '@/hooks/useOverlayTitleBar';
 import {useSettings} from '@/hooks/useSettings';
 import {refreshConnectionTransactions, useTabTransactions} from '@/hooks/useTabTransactions';
 import {useTabTransactionMode} from '@/hooks/useTabTransactionMode';
@@ -501,6 +503,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const {allDrivers} = useDrivers();
     const {explorerConnectionId} = useConnectionLayoutContext();
     const {settings} = useSettings();
+    const overlayTitleBar = useOverlayTitleBar();
     const {saveQuery} = useSavedQueries();
     const {addEntry: addHistoryEntry} = useQueryHistory();
     const {
@@ -7333,6 +7336,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     </>
                 )}
                 <div
+                    {...(verticalTabs ? undefined : overlayTitleBar.dragRegion)}
                     ref={tabScrollRef}
                     onScroll={updateScrollArrows}
                     onDragOver={handleTabsContainerDragOver}
@@ -7568,6 +7572,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 backgroundColor: tabAccentColor,
                             }}
                         />
+                    )}
+                    {/* Only when the sidebar has no room for it; a split pane has it in its header. */}
+                    {overlayTitleBar.enabled && !verticalTabs && commandScopeId === undefined && (
+                        <ActiveTabPath className="flex-1 self-center px-3 text-center group-has-[[data-sidebar-path]]/layout:hidden" />
                     )}
                 </div>
                 {/* Beside the tabs when horizontal, a row above them when vertical. */}

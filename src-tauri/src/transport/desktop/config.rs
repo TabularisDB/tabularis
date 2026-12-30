@@ -39,6 +39,8 @@ pub fn save_config(app: AppHandle, config: AppConfig) -> Result<(), String> {
     let requested_ping_interval = config.ping_interval;
     let window_decorations_changed = config.window_decorations.is_some()
         && config.window_decorations != previous.window_decorations;
+    let overlay_title_bar_changed = config.overlay_title_bar.is_some()
+        && config.overlay_title_bar != previous.overlay_title_bar;
     let saved = crate::application::persistence::save_config(&runtime, config)?;
 
     if window_decorations_changed {
@@ -46,6 +48,11 @@ pub fn save_config(app: AppHandle, config: AppConfig) -> Result<(), String> {
             &app,
             saved.window_decorations.as_ref(),
         );
+    }
+    if overlay_title_bar_changed {
+        crate::transport::desktop::window_decorations::apply_title_bar(&app, &saved);
+    } else if window_decorations_changed {
+        crate::transport::desktop::window_decorations::merge_title_bar_if_enabled(&app, &saved);
     }
     if requested_ping_interval.is_some() && saved.ping_interval != previous.ping_interval {
         let interval = saved

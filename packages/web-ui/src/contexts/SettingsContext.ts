@@ -26,6 +26,8 @@ export type AiProvider =
     | (string & {});
 export type ERDiagramLayout = 'LR' | 'TB';
 export type WindowDecorationsMode = 'automatic' | 'alwaysShow' | 'alwaysHide';
+export const TITLE_BAR_ITEMS = ['logo', 'connection', 'database', 'schema', 'table'] as const;
+export type TitleBarItem = (typeof TITLE_BAR_ITEMS)[number];
 
 export interface PluginConfig {
     interpreter?: string;
@@ -181,6 +183,10 @@ export interface Settings {
     startMaximized?: boolean;
     /** Controls whether Tauri uses native window decorations. */
     windowDecorations?: WindowDecorationsMode;
+    /** macOS only: show the window buttons inside the app instead of in a separate title bar. Default: false. */
+    overlayTitleBar?: boolean;
+    /** What the merged title bar shows. Default: everything. */
+    titleBarItems?: TitleBarItem[];
     // AI / MCP safety
     aiAuditEnabled?: boolean;
     aiAuditMaxEntries?: number;
@@ -347,6 +353,8 @@ export const DEFAULT_SETTINGS: Settings = {
     autoConnectLastConnection: true,
     startMaximized: false,
     windowDecorations: 'automatic',
+    overlayTitleBar: false,
+    titleBarItems: [...TITLE_BAR_ITEMS],
     aiAuditEnabled: true,
     aiAuditMaxEntries: 5000,
     aiSessionGapMinutes: 10,

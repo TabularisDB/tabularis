@@ -42,6 +42,17 @@ describe('useSidebarResize', () => {
         expect(result.current.sidebarWidth).toBe(300);
     });
 
+    it('should subtract the width of a wider rail', () => {
+        const {result} = renderHook(() => useSidebarResize(undefined, 72));
+        act(() => {
+            result.current.startResize({preventDefault: vi.fn()} as unknown as React.MouseEvent);
+        });
+        act(() => {
+            document.dispatchEvent(new MouseEvent('mousemove', {clientX: 372}));
+        });
+        expect(result.current.sidebarWidth).toBe(300);
+    });
+
     it('should clamp width between MIN (150) and MAX (600)', () => {
         const {result} = renderHook(() => useSidebarResize());
         const {startResize} = result.current;
