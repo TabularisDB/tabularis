@@ -23,6 +23,7 @@ import {
     mkdtempSync,
     readdirSync,
     readFileSync,
+    realpathSync,
     renameSync,
     rmSync,
     statSync,
@@ -72,245 +73,315 @@ export function sha256File(filePath) {
 }
 
 /**
- * Strips a trailing TOML comment (`# ...`) outside quoted strings.
- *
- * @param {string} line
- * @returns {{text: string, error: string | null}}
- */
-function stripTomlComment(line) {
-    let inDouble = false;
-    let inSingle = false;
-    for (let i = 0; i < line.length; i += 1) {
-        const ch = line[i];
-        if (inDouble) {
-            if (ch === '\\') {
-                i += 1;
-            } else if (ch === '"') {
-                inDouble = false;
-            }
-            continue;
-        }
-        if (inSingle) {
-            if (ch === "'") {
-                inSingle = false;
-            }
-            continue;
-        }
-        if (ch === '"') {
-            inDouble = true;
-        } else if (ch === "'") {
-            inSingle = true;
-        } else if (ch === '#') {
-            return {text: line.slice(0, i), error: null};
-        }
-    }
-    if (inDouble || inSingle) {
-        return {text: line, error: 'Unterminated string literal'};
-    }
-    return {text: line, error: null};
-}
-
-/**
- * Parses a TOML dotted key sequence (bare keys, basic double-quoted keys, or
- * literal single-quoted keys) separated by `.` with optional whitespace.
- *
- * @param {string} input
- * @returns {{segments: string[] | null, error: string | null}}
- */
-function parseTomlKeyPath(input) {
-    const segments = [];
-    let i = 0;
-    const len = input.length;
-
-    const skipWs = () => {
-        while (i < len && (input[i] === ' ' || input[i] === '\t')) i += 1;
-    };
-
-    skipWs();
-    if (i >= len) {
-        return {segments: null, error: 'Empty TOML key'};
-    }
-
-    while (i < len) {
-        skipWs();
-        const ch = input[i];
-        if (ch === '"') {
-            i += 1;
-            let value = '';
-            let closed = false;
-            while (i < len) {
-                const c = input[i];
-                if (c === '\\') {
-                    if (i + 1 >= len) {
-                        return {segments: null, error: 'Incomplete escape in quoted key'};
-                    }
-                    value += input[i + 1];
-                    i += 2;
-                    continue;
-                }
-                if (c === '"') {
-                    closed = true;
-                    i += 1;
-                    break;
-                }
-                value += c;
-                i += 1;
-            }
-            if (!closed) {
-                return {segments: null, error: 'Unterminated double-quoted key'};
-            }
-            segments.push(value);
-        } else if (ch === "'") {
-            i += 1;
-            let value = '';
-            let closed = false;
-            while (i < len) {
-                if (input[i] === "'") {
-                    closed = true;
-                    i += 1;
-                    break;
-                }
-                value += input[i];
-                i += 1;
-            }
-            if (!closed) {
-                return {segments: null, error: 'Unterminated single-quoted key'};
-            }
-            segments.push(value);
-        } else {
-            const start = i;
-            while (i < len && /[A-Za-z0-9_-]/.test(input[i])) i += 1;
-            if (i === start) {
-                return {segments: null, error: `Invalid key character "${input[i]}"`};
-            }
-            segments.push(input.slice(start, i));
-        }
-
-        skipWs();
-        if (i >= len) break;
-        if (input[i] !== '.') {
-            return {segments: null, error: `Unexpected token "${input[i]}" in key`};
-        }
-        i += 1;
-        skipWs();
-        if (i >= len) {
-            return {segments: null, error: 'Trailing dot in TOML key'};
-        }
-    }
-
-    return {segments, error: null};
-}
-
-/**
- * Inspects a Codex `config.toml` document for an `mcp_servers.tabularis` table
- * or dotted-key / inline-table definition, reporting malformed TOML via
- * `parseError` instead of silently treating it as unregistered.
+ * Character-stream TOML parser for Codex `config.toml` that inspects
+ * `mcp_servers.tabularis` across table headers, dotted keys, and inline tables
+ * while properly handling comments, multi-line strings, and multi-line arrays.
+ * Reports malformed TOML via `parseError` instead of silently returning
+ * `registered: false`.
  *
  * @param {string} raw
  * @returns {{registered: boolean, parseError: string | null}}
  */
 export function parseCodexMcpServersToml(raw) {
-    const lines = raw.split(/\r?\n/);
+    const len = raw.length;
+    let i = 0;
+    let line = 1;
     let currentTable = [];
     let registered = false;
-    let inMultilineDouble = false;
-    let inMultilineSingle = false;
 
-    for (let index = 0; index < lines.length; index += 1) {
-        const lineNumber = index + 1;
-        const rawLine = lines[index];
+    const fail = (message) => ({registered: false, parseError: `Line ${line}: ${message}`});
 
-        // Skip lines inside multi-line string literals ("""...""" or '''...''').
-        if (inMultilineDouble) {
-            if (rawLine.includes('"""')) inMultilineDouble = false;
-            continue;
-        }
-        if (inMultilineSingle) {
-            if (rawLine.includes("'''")) inMultilineSingle = false;
-            continue;
-        }
-        if (rawLine.includes('"""') && rawLine.indexOf('"""') === rawLine.lastIndexOf('"""')) {
-            inMultilineDouble = true;
-            continue;
-        }
-        if (rawLine.includes("'''") && rawLine.indexOf("'''") === rawLine.lastIndexOf("'''")) {
-            inMultilineSingle = true;
-            continue;
-        }
+    const advance = () => {
+        if (raw[i] === '\n') line += 1;
+        i += 1;
+    };
 
-        const {text, error: commentError} = stripTomlComment(rawLine);
-        if (commentError) {
-            return {registered: false, parseError: `Line ${lineNumber}: ${commentError}`};
-        }
-        const trimmed = text.trim();
-        if (!trimmed) continue;
+    const skipInlineWs = () => {
+        while (i < len && (raw[i] === ' ' || raw[i] === '\t')) i += 1;
+    };
 
-        if (trimmed.startsWith('[')) {
-            const isArrayTable = trimmed.startsWith('[[');
-            const closeToken = isArrayTable ? ']]' : ']';
-            if (!trimmed.endsWith(closeToken)) {
-                return {
-                    registered: false,
-                    parseError: `Line ${lineNumber}: Unclosed TOML table header`,
-                };
-            }
-            const inner = trimmed.slice(isArrayTable ? 2 : 1, trimmed.length - closeToken.length);
-            const {segments, error} = parseTomlKeyPath(inner);
-            if (error || !segments) {
-                return {
-                    registered: false,
-                    parseError: `Line ${lineNumber}: Invalid TOML table header (${error})`,
-                };
-            }
-            currentTable = segments;
-            if (
-                segments.length >= 2 &&
-                segments[0] === 'mcp_servers' &&
-                segments[1] === 'tabularis'
-            ) {
-                registered = true;
-            }
-            continue;
+    const skipComment = () => {
+        if (raw[i] === '#') {
+            while (i < len && raw[i] !== '\n') i += 1;
         }
+    };
 
-        const eqIndex = trimmed.indexOf('=');
-        if (eqIndex !== -1) {
-            const keyPart = trimmed.slice(0, eqIndex);
-            const valuePart = trimmed.slice(eqIndex + 1).trim();
-            const {segments, error} = parseTomlKeyPath(keyPart);
-            if (error || !segments) {
-                return {
-                    registered: false,
-                    parseError: `Line ${lineNumber}: Invalid TOML key (${error})`,
-                };
+    const skipWsAndComments = () => {
+        while (i < len) {
+            const ch = raw[i];
+            if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+                advance();
+            } else if (ch === '#') {
+                skipComment();
+            } else {
+                break;
             }
-            if (!valuePart) {
-                return {
-                    registered: false,
-                    parseError: `Line ${lineNumber}: Missing value after "="`,
-                };
-            }
-            const fullPath = [...currentTable, ...segments];
-            if (
-                fullPath.length >= 2 &&
-                fullPath[0] === 'mcp_servers' &&
-                fullPath[1] === 'tabularis'
-            ) {
-                registered = true;
-            } else if (
-                fullPath.length === 1 &&
-                fullPath[0] === 'mcp_servers' &&
-                valuePart.startsWith('{')
-            ) {
-                if (/(?:^|[{,\s])(?:"tabularis"|'tabularis'|tabularis)\s*=/.test(valuePart)) {
-                    registered = true;
+        }
+    };
+
+    const readBasicString = (multiline) => {
+        const delim = multiline ? '"""' : '"';
+        i += delim.length;
+        let value = '';
+        while (i < len) {
+            if (multiline && raw.startsWith('"""', i)) {
+                i += 3;
+                // Up to two extra quotes immediately before closing """ are part of content.
+                while (raw[i] === '"' && value.length < len) {
+                    value += '"';
+                    i += 1;
                 }
+                return {value, error: null};
             }
+            const ch = raw[i];
+            if (!multiline && ch === '"') {
+                i += 1;
+                return {value, error: null};
+            }
+            if (!multiline && (ch === '\n' || ch === '\r')) {
+                return {value: null, error: 'Unterminated basic string'};
+            }
+            if (ch === '\\') {
+                i += 1;
+                if (i >= len) return {value: null, error: 'Incomplete escape sequence'};
+                if (
+                    multiline &&
+                    (raw[i] === '\n' || raw[i] === '\r' || raw[i] === ' ' || raw[i] === '\t')
+                ) {
+                    while (
+                        i < len &&
+                        (raw[i] === ' ' || raw[i] === '\t' || raw[i] === '\r' || raw[i] === '\n')
+                    ) {
+                        advance();
+                    }
+                    continue;
+                }
+                value += raw[i];
+                advance();
+                continue;
+            }
+            value += ch;
+            advance();
         }
-    }
+        return {
+            value: null,
+            error: multiline ? 'Unterminated multi-line basic string' : 'Unterminated basic string',
+        };
+    };
 
-    if (inMultilineDouble || inMultilineSingle) {
-        return {registered: false, parseError: 'Unterminated multi-line string literal'};
+    const readLiteralString = (multiline) => {
+        const delim = multiline ? "'''" : "'";
+        i += delim.length;
+        let value = '';
+        while (i < len) {
+            if (multiline && raw.startsWith("'''", i)) {
+                i += 3;
+                while (raw[i] === "'") {
+                    value += "'";
+                    i += 1;
+                }
+                return {value, error: null};
+            }
+            const ch = raw[i];
+            if (!multiline && ch === "'") {
+                i += 1;
+                return {value, error: null};
+            }
+            if (!multiline && (ch === '\n' || ch === '\r')) {
+                return {value: null, error: 'Unterminated literal string'};
+            }
+            value += ch;
+            advance();
+        }
+        return {
+            value: null,
+            error: multiline
+                ? 'Unterminated multi-line literal string'
+                : 'Unterminated literal string',
+        };
+    };
+
+    const readKeyPath = () => {
+        const segments = [];
+        while (i < len) {
+            skipInlineWs();
+            if (i >= len) return {segments: null, error: 'Unexpected end of input in key'};
+            const ch = raw[i];
+            if (ch === '"') {
+                const res = readBasicString(false);
+                if (res.error) return {segments: null, error: res.error};
+                segments.push(res.value);
+            } else if (ch === "'") {
+                const res = readLiteralString(false);
+                if (res.error) return {segments: null, error: res.error};
+                segments.push(res.value);
+            } else {
+                const start = i;
+                while (i < len && /[A-Za-z0-9_-]/.test(raw[i])) i += 1;
+                if (i === start) {
+                    return {segments: null, error: `Invalid TOML key character "${raw[i]}"`};
+                }
+                segments.push(raw.slice(start, i));
+            }
+            skipInlineWs();
+            if (raw[i] === '.') {
+                i += 1;
+                continue;
+            }
+            break;
+        }
+        if (segments.length === 0) return {segments: null, error: 'Empty TOML key'};
+        return {segments, error: null};
+    };
+
+    const markIfTabularis = (fullPath) => {
+        if (fullPath.length >= 2 && fullPath[0] === 'mcp_servers' && fullPath[1] === 'tabularis') {
+            registered = true;
+        }
+    };
+
+    const readValue = (parentPath) => {
+        skipInlineWs();
+        if (i >= len || raw[i] === '\n' || raw[i] === '\r' || raw[i] === '#') {
+            return 'Missing value after "="';
+        }
+        if (raw.startsWith('"""', i)) {
+            return readBasicString(true).error;
+        }
+        if (raw[i] === '"') {
+            return readBasicString(false).error;
+        }
+        if (raw.startsWith("'''", i)) {
+            return readLiteralString(true).error;
+        }
+        if (raw[i] === "'") {
+            return readLiteralString(false).error;
+        }
+        if (raw[i] === '[') {
+            i += 1;
+            while (i < len) {
+                skipWsAndComments();
+                if (i >= len) return 'Unterminated TOML array';
+                if (raw[i] === ']') {
+                    i += 1;
+                    return null;
+                }
+                const err = readValue(null);
+                if (err) return err;
+                skipWsAndComments();
+                if (raw[i] === ',') {
+                    i += 1;
+                    continue;
+                }
+                if (raw[i] === ']') {
+                    i += 1;
+                    return null;
+                }
+                return `Expected "," or "]" in TOML array, found "${raw[i] || 'EOF'}"`;
+            }
+            return 'Unterminated TOML array';
+        }
+        if (raw[i] === '{') {
+            i += 1;
+            while (i < len) {
+                skipInlineWs();
+                if (i >= len || raw[i] === '\n' || raw[i] === '\r') {
+                    return 'Unterminated TOML inline table';
+                }
+                if (raw[i] === '}') {
+                    i += 1;
+                    return null;
+                }
+                const keyRes = readKeyPath();
+                if (keyRes.error || !keyRes.segments) return keyRes.error || 'Invalid inline key';
+                skipInlineWs();
+                if (raw[i] !== '=') return 'Expected "=" in TOML inline table';
+                i += 1;
+                const entryPath = parentPath ? [...parentPath, ...keyRes.segments] : null;
+                if (entryPath) markIfTabularis(entryPath);
+                const valErr = readValue(entryPath);
+                if (valErr) return valErr;
+                skipInlineWs();
+                if (raw[i] === ',') {
+                    i += 1;
+                    continue;
+                }
+                if (raw[i] === '}') {
+                    i += 1;
+                    return null;
+                }
+                return `Expected "," or "}" in TOML inline table, found "${raw[i] || 'EOF'}"`;
+            }
+            return 'Unterminated TOML inline table';
+        }
+
+        // Bare value (boolean, number, date/time).
+        const start = i;
+        while (
+            i < len &&
+            raw[i] !== '\n' &&
+            raw[i] !== '\r' &&
+            raw[i] !== '#' &&
+            raw[i] !== ',' &&
+            raw[i] !== ']' &&
+            raw[i] !== '}'
+        ) {
+            i += 1;
+        }
+        if (raw.slice(start, i).trim().length === 0) {
+            return 'Missing TOML value';
+        }
+        return null;
+    };
+
+    while (i < len) {
+        skipWsAndComments();
+        if (i >= len) break;
+
+        if (raw[i] === '[') {
+            const isArrayTable = raw.startsWith('[[', i);
+            i += isArrayTable ? 2 : 1;
+            const keyRes = readKeyPath();
+            if (keyRes.error || !keyRes.segments) {
+                return fail(`Invalid TOML table header (${keyRes.error})`);
+            }
+            skipInlineWs();
+            const closeToken = isArrayTable ? ']]' : ']';
+            if (!raw.startsWith(closeToken, i)) {
+                return fail('Unclosed TOML table header');
+            }
+            i += closeToken.length;
+            skipInlineWs();
+            skipComment();
+            if (i < len && raw[i] !== '\n' && raw[i] !== '\r') {
+                return fail(`Unexpected token "${raw[i]}" after TOML table header`);
+            }
+            currentTable = keyRes.segments;
+            markIfTabularis(currentTable);
+            continue;
+        }
+
+        const keyRes = readKeyPath();
+        if (keyRes.error || !keyRes.segments) {
+            return fail(`Invalid TOML key (${keyRes.error})`);
+        }
+        skipInlineWs();
+        if (raw[i] !== '=') {
+            return fail('Expected "=" after TOML key');
+        }
+        i += 1;
+
+        const fullPath = [...currentTable, ...keyRes.segments];
+        markIfTabularis(fullPath);
+
+        const valueErr = readValue(fullPath);
+        if (valueErr) return fail(valueErr);
+
+        skipInlineWs();
+        skipComment();
+        if (i < len && raw[i] !== '\n' && raw[i] !== '\r') {
+            return fail(`Unexpected trailing token "${raw[i]}"`);
+        }
     }
 
     return {registered, parseError: null};
@@ -474,15 +545,41 @@ export function runPreflightCheck({
 }
 
 /**
- * Returns true if two paths are equal or one is an ancestor of the other.
+ * Canonicalizes a filesystem path by resolving symlinks through its nearest
+ * existing ancestor so overlap checks catch symlinked parent aliases even when
+ * the target path itself does not exist yet.
+ *
+ * @param {string} inputPath
+ * @returns {string}
+ */
+function canonicalizePath(inputPath) {
+    let current = resolve(inputPath);
+    const missingSegments = [];
+
+    while (!existsSync(current)) {
+        const parent = dirname(current);
+        if (parent === current) {
+            return resolve(inputPath);
+        }
+        missingSegments.unshift(relative(parent, current));
+        current = parent;
+    }
+
+    const canonicalBase = realpathSync(current);
+    return missingSegments.length > 0 ? join(canonicalBase, ...missingSegments) : canonicalBase;
+}
+
+/**
+ * Returns true if two canonicalized paths are equal or one is an ancestor of
+ * the other.
  *
  * @param {string} pathA
  * @param {string} pathB
  * @returns {boolean}
  */
 function pathsOverlap(pathA, pathB) {
-    const a = resolve(pathA);
-    const b = resolve(pathB);
+    const a = canonicalizePath(pathA);
+    const b = canonicalizePath(pathB);
     if (a === b) return true;
     const relAB = relative(a, b);
     if (relAB && !relAB.startsWith('..') && !isAbsolute(relAB)) return true;

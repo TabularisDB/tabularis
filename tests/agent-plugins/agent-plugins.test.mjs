@@ -10,6 +10,7 @@ import {
     readFileSync,
     realpathSync,
     rmSync,
+    symlinkSync,
     writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -154,11 +155,7 @@ test('Claude Code symlinks and Codex regular synced files match canonical source
     const codexLauncherFile = join(codexDir, 'bin', 'tabularis-mcp-launcher.mjs');
     assert.equal(lstatSync(codexSkillDir).isSymbolicLink(), false, 'codex skill dir is real');
     assert.equal(lstatSync(codexSkillFile).isSymbolicLink(), false, 'codex SKILL.md is regular');
-    assert.equal(
-        lstatSync(codexLauncherFile).isSymbolicLink(),
-        false,
-        'codex launcher is regular',
-    );
+    assert.equal(lstatSync(codexLauncherFile).isSymbolicLink(), false, 'codex launcher is regular');
     assert.equal(
         sha256File(codexSkillFile),
         canonicalSkillSha,
@@ -301,6 +298,18 @@ test('detects Claude Code local-scope project registrations and flexible Codex T
         assert.equal(dottedKey.registered, true);
         assert.equal(dottedKey.parseError, null);
 
+        const multilineArray = parseCodexMcpServersToml(
+            '[mcp_servers.tabularis]\ncommand = "tabularis"\nargs = [\n  "--foo=bar",\n]\n',
+        );
+        assert.equal(multilineArray.registered, true);
+        assert.equal(multilineArray.parseError, null);
+
+        const commentWithTripleQuotes = parseCodexMcpServersToml(
+            '# comment with """ triple quotes\n[mcp_servers.tabularis]\ncommand = "tabularis"\n',
+        );
+        assert.equal(commentWithTripleQuotes.registered, true);
+        assert.equal(commentWithTripleQuotes.parseError, null);
+
         const malformed = parseCodexMcpServersToml('[mcp_servers.tabularis\ncommand = "x"\n');
         assert.equal(malformed.registered, false);
         assert.ok(malformed.parseError, 'malformed TOML reports parseError');
@@ -379,6 +388,33 @@ test('isolated install, duplicate MCP detection, target safety, atomic forced up
                 }),
             /overlaps protected repository path/,
         );
+
+        // Safety guard: reject symlinked parent aliases pointing into the repository.
+        if (process.platform !== 'win32') {
+            const repoAlias = join(tmp, 'repo-alias');
+            symlinkSync(REPO_ROOT, repoAlias);
+            const aliasedSource = join(repoAlias, 'agent-plugins', 'claude-code');
+            assert.throws(
+                () =>
+                    stagePluginPackage({
+                        clientId: 'claude-code',
+                        targetDir: aliasedSource,
+                        homeDir: fakeHome,
+                        env: {TABULARIS_EXECUTABLE: fakeBin},
+                        force: true,
+                    }),
+                /overlaps protected repository path/,
+            );
+            assert.throws(
+                () =>
+                    uninstallPluginPackage({
+                        clientId: 'claude-code',
+                        targetDir: aliasedSource,
+                        homeDir: fakeHome,
+                    }),
+                /overlaps protected repository path/,
+            );
+        }
 
         // Safety guard: refuse to --force replace an unrelated existing directory.
         const unrelatedDir = join(tmp, 'unrelated-existing');
@@ -492,25 +528,33 @@ test('isolated install, duplicate MCP detection, target safety, atomic forced up
     }
 });
 
-test('launcher preserves abnormal child signal termination on POSIX', {
-    skip: process.platform === 'win32',
-}, () => {
-    const tmp = createTempDir('tabularis-signal-');
-    try {
-        const fakeBin = createFakeNodeExecutable(
-            tmp,
-            'process.kill(process.pid, "SIGTERM");\n',
-        );
-        const result = spawnSync(process.execPath, [CANONICAL_LAUNCHER_PATH], {
-            env: {PATH: '', TABULARIS_EXECUTABLE: fakeBin},
-            encoding: 'utf8',
-        });
-        assert.equal(result.signal, 'SIGTERM', 'launcher should re-raise SIGTERM instead of exiting 0');
-        assert.notEqual(result.status, 0);
-    } finally {
-        rmSync(tmp, {recursive: true, force: true});
-    }
-});
+test(
+    'launcher preserves abnormal child signal termination on POSIX',
+    {
+        skip: process.platform === 'win32',
+    },
+    () => {
+        const tmp = createTempDir('tabularis-signal-');
+        try {
+            const fakeBin = createFakeNodeExecutable(
+                tmp,
+                'process.kill(process.pid, "SIGTERM");\n',
+            );
+            const result = spawnSync(process.execPath, [CANONICAL_LAUNCHER_PATH], {
+                env: {PATH: '', TABULARIS_EXECUTABLE: fakeBin},
+                encoding: 'utf8',
+            });
+            assert.equal(
+                result.signal,
+                'SIGTERM',
+                'launcher should re-raise SIGTERM instead of exiting 0',
+            );
+            assert.notEqual(result.status, 0);
+        } finally {
+            rmSync(tmp, {recursive: true, force: true});
+        }
+    },
+);
 
 test('launcher runs local executable with --mcp and enforces disposable read-only profile read and blocked write', async () => {
     const tmp = createTempDir('tabularis-mcp-e2e-');
@@ -596,9 +640,7 @@ rl.on('line', (line) => {
             child.on('error', rejectPromise);
             child.on('exit', (code) => {
                 if (responses.length < 3) {
-                    rejectPromise(
-                        new Error(`Launcher exited early (${code}). stderr: ${stderr}`),
-                    );
+                    rejectPromise(new Error(`Launcher exited early (${code}). stderr: ${stderr}`));
                 }
             });
         });

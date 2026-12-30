@@ -14,7 +14,7 @@ Tabularis ships first-party host agent plugin packages for **Claude Code** and *
 | --- | --- | --- |
 | **Tabularis Desktop** | `0.39.0+` (any release supporting `tabularis --mcp`) | macOS, Linux, Windows |
 | **Claude Code** | `2.1+` (plugin marketplace & `.claude-plugin/plugin.json` support) | macOS, Linux, Windows |
-| **OpenAI Codex** | `0.110+` (verified lower bound supporting `.codex-plugin/plugin.json` & `.agents/plugins/marketplace.json`) | macOS, Linux, Windows |
+| **OpenAI Codex** | `0.122+` (verified lower bound supporting `.codex-plugin/plugin.json` & string-form `.agents/plugins/marketplace.json` sources) | macOS, Linux, Windows |
 | **Node.js** | `18.17+` (runs the cross-platform `tabularis-mcp-launcher.mjs` wrapper) | macOS, Linux, Windows |
 
 ## Package Layout

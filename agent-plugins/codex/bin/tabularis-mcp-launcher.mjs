@@ -171,10 +171,7 @@ export function resolveTabularisExecutable({
  * @param {NodeJS.ProcessEnv} [options.env]
  * @returns {{command: string, args: string[], options: import('node:child_process').SpawnOptions}}
  */
-export function buildSpawnSpec(
-    executable,
-    {platform = process.platform, env = process.env} = {},
-) {
+export function buildSpawnSpec(executable, {platform = process.platform, env = process.env} = {}) {
     const extension = extname(executable).toLowerCase();
     if (platform === 'win32' && (extension === '.cmd' || extension === '.bat')) {
         const comspec = env.ComSpec || env.COMSPEC || 'cmd.exe';
@@ -270,7 +267,7 @@ function main() {
 
 const isEntrypoint = Boolean(
     process.argv[1] &&
-        realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)),
+    realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)),
 );
 if (isEntrypoint) {
     main();

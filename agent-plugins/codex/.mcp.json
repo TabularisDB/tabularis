@@ -2,9 +2,7 @@
   "mcpServers": {
     "tabularis": {
       "command": "node",
-      "args": [
-        "./bin/tabularis-mcp-launcher.mjs"
-      ],
+      "args": ["./bin/tabularis-mcp-launcher.mjs"],
       "cwd": "."
     }
   }
