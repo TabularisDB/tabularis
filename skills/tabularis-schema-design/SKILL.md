@@ -61,20 +61,23 @@ client.
    or identifier quoting. If the target is missing or ambiguous, stop and ask.
    Never infer a production target.
 2. For the `database` selection returned by `list_connections`:
-   - A non-empty list names the selected databases. Only offer or use those.
-     Pass the same explicit `database` to every tool call. Ask if the target is
-     unclear and stop if it is unavailable.
+   - Omit `database` first of all for file-based, folder-based, single-database
+     and other connections that refuse an override: SQLite and other file
+     connections return their file path in `database`, yet the server rejects a
+     `database` argument even when it matches that path. The same goes for
+     connections whose URI or keychain connection string names the database,
+     and drivers that need no connection. Passing `database` there is an error.
+     If unsure, omit it unless the user names a database, then report the
+     server error. This rule comes before the selection rules below.
+     `list_databases` can list databases outside the selection, so do not use
+     it to widen access.
+   - Otherwise, a non-empty list names the selected databases. Only offer or
+     use those. Pass the same explicit `database` to every tool call. Ask if
+     the target is unclear and stop if it is unavailable.
    - An empty list means the connection is configured for all databases (for
      example a network connection with no fixed database). The user may name
      a database; pass it and let the server's scope check accept or reject it.
      Do not assume an empty selection grants access to every database.
-   - Omit `database` for file-based, folder-based, single-database and other
-     connections that refuse an override (connections whose URI or keychain
-     connection string names the database, and drivers that need no
-     connection). Passing `database` there is an error. If unsure, omit it
-     unless the user names one, then report the server error. `list_databases`
-     can list databases outside the selection, so do not use it to widen
-     access.
 3. On a connection with named schemas, use `list_schemas` and `list_objects`
    to confirm the schema (`public` by default on PostgreSQL) and check which
    object kinds the connection supports. `list_schemas` returns only
@@ -96,7 +99,12 @@ client.
 5. Use `run_query` only for read-only checks the user needs, with a small row
    limit. When results are paged, continue with the paging tool or cursor the
    server returns until the check is complete; do not claim a check passed on a
-   partial page. Report the row counts and any paging you did.
+   partial page. Paging alone is not enough: a result can end with
+   `has_more: false` (or `end_of_results: false`) and still omit rows. Check
+   `truncated`, its `truncated_by` reason and `skipped_rows` too. When any of
+   them says rows are missing, either narrow the query until every required
+   row is retrieved or report the check as incomplete. Report the row counts,
+   any paging you did and any truncation you saw.
 
 ## Separate observed facts from inferences
 
@@ -152,17 +160,26 @@ Consider at least these differences:
 - **SQLite:** `ALTER TABLE` cannot add or drop a foreign key or change column
   types in place. Adding a foreign key needs the table-rebuild pattern, in
   this order:
-  1. Read the table's current `CREATE TABLE` statement, and read every index,
-     trigger and view that depends on it from `sqlite_master` or supplied DDL.
-     If a definition is missing or the metadata is unavailable, mark the
-     migration blocked and ask for the full schema dump; do not draft a
-     rebuild that drops them.
+  1. Read the table's current `CREATE TABLE` statement, and read every
+     explicit index, trigger and dependent view from `sqlite_master` or
+     supplied DDL, and save their definitions and names. SQLite also creates
+     an automatic index (`sqlite_autoindex_*`, with `sql` NULL) for every
+     `UNIQUE` column and composite primary key. Those come back with the
+     preserved `CREATE TABLE` statement, so do not treat a NULL index
+     definition as missing; only explicit indexes need their own definition.
+     If an explicit index, trigger or view definition is missing, or the
+     metadata is unavailable, mark the migration blocked and ask for the full
+     schema dump; do not draft a rebuild that drops them.
   2. Run `PRAGMA foreign_keys=OFF;` before `BEGIN` (inside a transaction it has
      no effect).
   3. `BEGIN;` create the new table with the foreign key, `INSERT INTO new
-     SELECT ... FROM old`, drop the old table, and rename the new table.
-  4. Recreate all indexes, triggers and views from step 1 after the rename,
-     with their original names.
+     SELECT ... FROM old`, drop the dependent views (`DROP VIEW ...`), drop the
+     old table, and rename the new table. Drop the views first: while a view
+     still refers to the old table, `DROP TABLE` or the rename fails with
+     `no such table: main.<old>`. Indexes and triggers are removed with the
+     table, so they only need recreating.
+  4. Recreate all explicit indexes, triggers and views from step 1 after the
+     rename, with their original names and definitions.
   5. Run `PRAGMA foreign_key_check;` before `COMMIT;` and roll back if it
      returns any row. This check validates the new key against existing rows.
      Commit only when it is clean, then run `PRAGMA foreign_keys=ON;`.
