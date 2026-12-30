@@ -4767,7 +4767,9 @@
     "collapse": "Contraer {{name}}",
     "empty": "vacío",
     "noDocuments": "Sin documentos",
-    "showMore": "Mostrar más (quedan {{count}})"
+    "showMore": "Mostrar más (quedan {{count}})",
+    "showFull": "Mostrar valor completo",
+    "showPreview": "Mostrar menos"
   },
   "testRows": {
     "contextMenuLabel": "Generar filas de prueba…",

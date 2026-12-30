@@ -4642,7 +4642,9 @@
     "collapse": "Paliitin ang {{name}}",
     "empty": "walang laman",
     "noDocuments": "Walang dokumento",
-    "showMore": "Magpakita pa ({{count}} natitira)"
+    "showMore": "Magpakita pa ({{count}} natitira)",
+    "showFull": "Ipakita ang buong halaga",
+    "showPreview": "Magpakita nang mas kaunti"
   },
   "testRows": {
     "contextMenuLabel": "Bumuo ng mga test row…",

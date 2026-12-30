@@ -4571,7 +4571,9 @@
     "collapse": "{{name}} 접기",
     "empty": "비어 있음",
     "noDocuments": "문서 없음",
-    "showMore": "더 보기 ({{count}}개 남음)"
+    "showMore": "더 보기 ({{count}}개 남음)",
+    "showFull": "전체 값 보기",
+    "showPreview": "간단히 보기"
   },
   "testRows": {
     "contextMenuLabel": "테스트 행 생성…",

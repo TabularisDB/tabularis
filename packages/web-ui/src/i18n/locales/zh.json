@@ -4560,7 +4560,9 @@
     "collapse": "折叠 {{name}}",
     "empty": "空",
     "noDocuments": "没有文档",
-    "showMore": "显示更多(剩余 {{count}} 条)"
+    "showMore": "显示更多(剩余 {{count}} 条)",
+    "showFull": "显示完整值",
+    "showPreview": "收起"
   },
   "testRows": {
     "contextMenuLabel": "生成测试行…",

@@ -4693,7 +4693,9 @@
     "collapse": "Thu gọn {{name}}",
     "empty": "trống",
     "noDocuments": "Không có tài liệu",
-    "showMore": "Hiện thêm (còn {{count}})"
+    "showMore": "Hiện thêm (còn {{count}})",
+    "showFull": "Hiện toàn bộ giá trị",
+    "showPreview": "Thu gọn"
   },
   "testRows": {
     "contextMenuLabel": "Tạo dòng dữ liệu thử…",

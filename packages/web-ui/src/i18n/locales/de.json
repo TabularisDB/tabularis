@@ -4635,7 +4635,9 @@
     "collapse": "{{name}} zuklappen",
     "empty": "leer",
     "noDocuments": "Keine Dokumente",
-    "showMore": "Mehr anzeigen ({{count}} übrig)"
+    "showMore": "Mehr anzeigen ({{count}} übrig)",
+    "showFull": "Ganzen Wert anzeigen",
+    "showPreview": "Weniger anzeigen"
   },
   "testRows": {
     "contextMenuLabel": "Testzeilen generieren…",

@@ -4,6 +4,7 @@ import clsx from 'clsx';
 import {ChevronRight} from 'lucide-react';
 import {
     DOCUMENT_RENDER_LIMIT,
+    NESTED_RENDER_LIMIT,
     documentValueKind,
     isNestedValue,
     nestedEntries,
@@ -55,26 +56,53 @@ const EXTENDED_CLASS: Record<ExtendedScalarKind, string> = {
     maxKey: 'text-secondary',
 };
 
+const INLINE_BUTTON_CLASS =
+    'select-none rounded-sm font-sans text-[11px] text-muted underline hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus';
+
+/** Text that can be very long (a string, binary data): cut, with a button for the whole of it. */
+function TextValue({
+    text,
+    className,
+    quote = '',
+}: {
+    text: string;
+    className: string;
+    quote?: string;
+}) {
+    const {t} = useTranslation();
+    const [full, setFull] = useState(false);
+    const preview = previewString(text);
+    return (
+        <>
+            <span className={clsx(className, 'break-all')}>
+                {`${quote}${full ? text : preview.text}${quote}`}
+            </span>
+            {preview.truncated && (
+                <button
+                    type="button"
+                    onClick={() => setFull((current) => !current)}
+                    className={clsx(INLINE_BUTTON_CLASS, 'shrink-0')}
+                >
+                    {full ? t('documentView.showPreview') : t('documentView.showFull')}
+                </button>
+            )}
+        </>
+    );
+}
+
 function ScalarValue({value}: {value: unknown}) {
     const extended = asExtendedScalar(value);
     if (extended) {
         return (
-            <span className={clsx(EXTENDED_CLASS[extended.kind], 'break-all')}>
-                {formatExtendedScalar(extended)}
-            </span>
+            <TextValue
+                text={formatExtendedScalar(extended)}
+                className={EXTENDED_CLASS[extended.kind]}
+            />
         );
     }
     const kind = documentValueKind(value);
     if (kind === 'string') {
-        const {text, truncated} = previewString(value as string);
-        return (
-            <span
-                className={clsx(PLAIN_CLASS.string, 'break-all')}
-                title={truncated ? (value as string) : undefined}
-            >
-                {`"${text}"`}
-            </span>
-        );
+        return <TextValue text={value as string} className={PLAIN_CLASS.string} quote='"' />;
     }
     if (kind === 'null') return <span className={PLAIN_CLASS.null}>null</span>;
     if (kind === 'number' || kind === 'boolean') {
@@ -149,18 +177,42 @@ function Field({name, path, value, isMasked}: FieldProps) {
                     {nestedLabel(value, t('documentView.empty'))}
                 </span>
             </div>
-            {open && (
-                <div className="ml-[9px] border-l border-default pl-2">
-                    {nestedEntries(value).map(([childName, childValue]) => (
-                        <Field
-                            key={childName}
-                            name={childName}
-                            path={Array.isArray(value) ? path : `${path}.${childName}`}
-                            value={childValue}
-                            isMasked={isMasked}
-                        />
-                    ))}
-                </div>
+            {open && <NestedFields path={path} value={value} isMasked={isMasked} />}
+        </div>
+    );
+}
+
+interface NestedFieldsProps {
+    path: string;
+    value: Record<string, unknown> | unknown[];
+    isMasked: IsFieldMasked;
+}
+
+/** The children of an open object or array, a bounded number at a time. */
+function NestedFields({path, value, isMasked}: NestedFieldsProps) {
+    const {t} = useTranslation();
+    const [limit, setLimit] = useState(NESTED_RENDER_LIMIT);
+    const entries = nestedEntries(value);
+    const hidden = entries.length - limit;
+    return (
+        <div className="ml-[9px] border-l border-default pl-2">
+            {entries.slice(0, limit).map(([name, child]) => (
+                <Field
+                    key={name}
+                    name={name}
+                    path={Array.isArray(value) ? path : `${path}.${name}`}
+                    value={child}
+                    isMasked={isMasked}
+                />
+            ))}
+            {hidden > 0 && (
+                <button
+                    type="button"
+                    onClick={() => setLimit((current) => current + NESTED_RENDER_LIMIT)}
+                    className={clsx(INLINE_BUTTON_CLASS, 'ml-4')}
+                >
+                    {t('documentView.showMore', {count: hidden})}
+                </button>
             )}
         </div>
     );

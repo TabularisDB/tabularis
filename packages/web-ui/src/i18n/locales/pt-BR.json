@@ -4771,7 +4771,9 @@
     "collapse": "Recolher {{name}}",
     "empty": "vazio",
     "noDocuments": "Nenhum documento",
-    "showMore": "Mostrar mais ({{count}} restantes)"
+    "showMore": "Mostrar mais ({{count}} restantes)",
+    "showFull": "Mostrar valor completo",
+    "showPreview": "Mostrar menos"
   },
   "testRows": {
     "contextMenuLabel": "Gerar linhas de teste…",

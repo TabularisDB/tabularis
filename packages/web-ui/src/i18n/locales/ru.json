@@ -4681,7 +4681,9 @@
     "collapse": "Свернуть {{name}}",
     "empty": "пусто",
     "noDocuments": "Нет документов",
-    "showMore": "Показать ещё (осталось {{count}})"
+    "showMore": "Показать ещё (осталось {{count}})",
+    "showFull": "Показать значение полностью",
+    "showPreview": "Свернуть значение"
   },
   "testRows": {
     "contextMenuLabel": "Сгенерировать тестовые строки…",

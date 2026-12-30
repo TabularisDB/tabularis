@@ -4767,7 +4767,9 @@
     "collapse": "Collapse {{name}}",
     "empty": "empty",
     "noDocuments": "No documents",
-    "showMore": "Show more ({{count}} left)"
+    "showMore": "Show more ({{count}} left)",
+    "showFull": "Show full value",
+    "showPreview": "Show less"
   },
   "testRows": {
     "contextMenuLabel": "Generate test rows…",

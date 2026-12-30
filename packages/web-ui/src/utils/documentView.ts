@@ -2,11 +2,14 @@
 
 export type DocumentValueKind = 'string' | 'number' | 'boolean' | 'null' | 'object' | 'array';
 
-/** Longest string shown inline before it is cut with an ellipsis. */
+/** Longest value shown inline before it is cut with an ellipsis. */
 export const DOCUMENT_STRING_PREVIEW = 160;
 
 /** Documents rendered before the view asks the user to show more. */
 export const DOCUMENT_RENDER_LIMIT = 200;
+
+/** Fields or items rendered in an open object or array before it asks to show more. */
+export const NESTED_RENDER_LIMIT = 100;
 
 /** Whether the driver stores documents rather than rows (registry `paradigms`, primary first). */
 export function isDocumentParadigm(paradigms: readonly string[] | undefined): boolean {

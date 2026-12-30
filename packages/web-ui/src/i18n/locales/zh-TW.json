@@ -4682,7 +4682,9 @@
     "collapse": "收合 {{name}}",
     "empty": "空",
     "noDocuments": "沒有文件",
-    "showMore": "顯示更多(剩餘 {{count}} 筆)"
+    "showMore": "顯示更多(剩餘 {{count}} 筆)",
+    "showFull": "顯示完整值",
+    "showPreview": "顯示較少"
   },
   "serverSessions": {
     "tabTitle": "工作階段",

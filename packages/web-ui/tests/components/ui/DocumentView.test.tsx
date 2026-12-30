@@ -1,7 +1,7 @@
 import {beforeEach, describe, it, expect, vi} from 'vitest';
 import {fireEvent, render, screen, within} from '@testing-library/react';
 import {DocumentView} from '@/components/ui/DocumentView';
-import {DOCUMENT_RENDER_LIMIT} from '@/utils/documentView';
+import {DOCUMENT_RENDER_LIMIT, NESTED_RENDER_LIMIT} from '@/utils/documentView';
 import {MASKED_PLACEHOLDER} from '@/utils/columnMasking';
 
 const settings = vi.hoisted(() => ({current: {} as Record<string, unknown>}));
@@ -116,12 +116,43 @@ describe('DocumentView', () => {
         expect(screen.getByText('false')).toBeInTheDocument();
     });
 
-    it('cuts a very long string and keeps the full text in the tooltip', () => {
-        const long = 'x'.repeat(500);
-        render(<DocumentView columns={['text']} rows={[[long]]} />);
-        const shown = screen.getByTitle(long);
-        expect(shown.textContent?.length).toBeLessThan(long.length);
-        expect(shown.textContent).toContain('…');
+    it.each([
+        ['string', 'x'.repeat(5000), 'x'.repeat(5000)],
+        [
+            'binary value',
+            {$binary: {base64: 'x'.repeat(5000), subType: '00'}},
+            `BinData(0, '${'x'.repeat(5000)}')`,
+        ],
+    ])('cuts a very long %s until the full value is asked for', (_, value, text) => {
+        const {container} = render(<DocumentView columns={['blob']} rows={[[value]]} />);
+        expect(container.innerHTML.length).toBeLessThan(2000);
+        expect(container.textContent).toContain('…');
+
+        fireEvent.click(screen.getByRole('button', {name: 'documentView.showFull'}));
+        expect(container.textContent).toContain(text);
+
+        fireEvent.click(screen.getByRole('button', {name: 'documentView.showPreview'}));
+        expect(container.textContent).not.toContain(text);
+    });
+
+    it.each([
+        ['array', Array.from({length: NESTED_RENDER_LIMIT + 5}, (_, i) => `item-${i}`)],
+        [
+            'object',
+            Object.fromEntries(
+                Array.from({length: NESTED_RENDER_LIMIT + 5}, (_, i) => [`k${i}`, `item-${i}`]),
+            ),
+        ],
+    ])('renders a bounded number of children of an open %s', (_, value) => {
+        render(<DocumentView columns={['items']} rows={[[value]]} />);
+        fireEvent.click(screen.getByRole('button', {name: 'documentView.expand'}));
+        expect(screen.getAllByText(/^"item-/)).toHaveLength(NESTED_RENDER_LIMIT);
+
+        fireEvent.click(screen.getByRole('button', {name: 'documentView.showMore'}));
+        expect(screen.getAllByText(/^"item-/)).toHaveLength(NESTED_RENDER_LIMIT + 5);
+        expect(
+            screen.queryByRole('button', {name: 'documentView.showMore'}),
+        ).not.toBeInTheDocument();
     });
 
     it('lets the user select and copy values, despite the app-wide no-select rule', () => {
@@ -183,7 +214,7 @@ describe('DocumentView', () => {
             expect(container.innerHTML).not.toContain(SECRET);
         });
 
-        it('keeps a long value out of the tooltip', () => {
+        it('keeps a long value out of the page', () => {
             const long = 'x'.repeat(5000);
             const {container} = render(<DocumentView columns={['password']} rows={[[long]]} />);
             expect(screen.getByText(MASKED_PLACEHOLDER)).toBeInTheDocument();

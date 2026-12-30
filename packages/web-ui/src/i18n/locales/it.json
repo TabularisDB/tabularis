@@ -4663,7 +4663,9 @@
     "collapse": "Comprimi {{name}}",
     "empty": "vuoto",
     "noDocuments": "Nessun documento",
-    "showMore": "Mostra altri ({{count}} rimanenti)"
+    "showMore": "Mostra altri ({{count}} rimanenti)",
+    "showFull": "Mostra valore completo",
+    "showPreview": "Mostra meno"
   },
   "testRows": {
     "contextMenuLabel": "Genera righe di test…",

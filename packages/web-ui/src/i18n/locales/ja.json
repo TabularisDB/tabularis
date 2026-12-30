@@ -4643,7 +4643,9 @@
     "collapse": "{{name}} を折りたたむ",
     "empty": "空",
     "noDocuments": "ドキュメントがありません",
-    "showMore": "さらに表示(残り {{count}} 件)"
+    "showMore": "さらに表示(残り {{count}} 件)",
+    "showFull": "値をすべて表示",
+    "showPreview": "表示を減らす"
   },
   "testRows": {
     "contextMenuLabel": "テスト行を生成…",
