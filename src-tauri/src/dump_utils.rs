@@ -81,10 +81,12 @@ impl DumpDialect {
         }
     }
 
-    /// Quotes one identifier, doubling any embedded quote character.
+    /// Quotes one identifier, doubling any embedded closing quote. `[` closes
+    /// with `]`, as in SQL Server.
     pub fn quote_identifier(&self, name: &str) -> String {
-        let q = &self.identifier_quote;
-        format!("{q}{}{q}", name.replace(q.as_str(), &q.repeat(2)))
+        let open = self.identifier_quote.as_str();
+        let close = if open == "[" { "]" } else { open };
+        format!("{open}{}{close}", name.replace(close, &close.repeat(2)))
     }
 
     /// A quoted table reference, schema-qualified when the driver has

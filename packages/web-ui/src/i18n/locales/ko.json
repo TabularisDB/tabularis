@@ -516,7 +516,7 @@
   },
   "mcp": {
     "title": "MCP 서버 연동",
-    "subtitle": "Tabularis를 Claude Desktop, Cursor 등과 연결하세요",
+    "subtitle": "Tabularis를 Claude Desktop, Grok Build 등과 연결하세요",
     "description": "MCP(Model Context Protocol)는 AI 어시스턴트(Claude 등)가 로컬 도구에 연결할 수 있게 해줍니다. Tabularis는 AI가 데이터베이스 스키마를 읽고 안전하게 쿼리를 실행할 수 있는 MCP 서버를 제공합니다.",
     "checking": "설정을 확인하는 중...",
     "configPath": "설정 파일",
@@ -2059,6 +2059,7 @@
     "selectColumn": "열 선택",
     "deselectColumn": "열 선택 해제",
     "freezeThroughColumn": "이 열까지 고정",
+    "showAsDateTime": "날짜/시간으로 표시",
     "unfreezeColumns": "열 고정 해제",
     "freezeThroughRow": "이 행까지 고정",
     "unfreezeRows": "행 고정 해제",
@@ -3033,6 +3034,7 @@
       "includedInReport": "보고서에 포함됨",
       "excludedFromReport": "보고서에서 제외됨",
       "reportOutdated": "만료됨",
+      "refreshOutdatedResult": "현재 입력을 사용하려면 이 셀을 다시 실행하세요.",
       "reportNoOutput": "아직 출력이 없습니다. 노트북을 실행하여 결과를 불러오세요.",
       "reportEmpty": "이 보고서에 포함된 셀이 없습니다.",
       "scalarRef": {

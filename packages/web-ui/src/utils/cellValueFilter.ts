@@ -176,8 +176,5 @@ export function getCellValueFilterOperators(
  */
 export function isComparableColumnType(columnType: string): boolean {
     if (!columnType || isGeometricType(columnType)) return false;
-    // Drop precision such as `datetime(3)` / `timestamp(6) with time zone`:
-    // getDateInputMode matches bare type names only.
-    const baseType = columnType.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ');
-    return isNumericColumnType(columnType) || getDateInputMode(baseType) !== null;
+    return isNumericColumnType(columnType) || getDateInputMode(columnType) !== null;
 }

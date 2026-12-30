@@ -20,7 +20,7 @@ description: |
   and get optimization suggestions. Supports OpenAI, Claude, Ollama (local),
   OpenRouter, Requesty, and any OpenAI-compatible API.
 
-  MCP setup is available for Claude Desktop, Claude Code, Codex, Cursor, Windsurf, and Antigravity.
+  MCP setup is available for Claude Desktop, Claude Code, Codex, Grok Build (formerly Cursor), Devin Desktop (formerly Windsurf), and Antigravity.
 
   Visual Query Builder: drag-and-drop interface for JOINs, filters, aggregates,
   and sorting with real-time SQL generation.

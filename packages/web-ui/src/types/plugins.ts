@@ -133,6 +133,8 @@ export interface DriverCapabilities {
     readonly?: boolean;
     /** Implements the protected execute_read_only_query RPC. Defaults to false. */
     read_only_queries?: boolean;
+    /** A readonly driver supports literal SET/RESET SESSION scoped to an editor session. Defaults to false. */
+    readonly_session_properties?: boolean;
     /** Supports the editor's Manual commit mode: a tab's statements share one
      * transaction until Commit or Rollback, and the driver reports when it
      * ends. Without it the editor stays in auto-commit. Defaults to false. */

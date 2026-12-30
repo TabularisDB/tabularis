@@ -29,6 +29,12 @@ export interface ScaffoldOptions {
     minTabularisVersion: string;
 }
 
+/**
+ * First Tabularis build that closes a `[` identifier quote with `]` (#2149).
+ * Older hosts generate broken SQL for such a driver.
+ */
+const BRACKET_QUOTE_MIN_RUNTIME = '0.38.1-6';
+
 /** Derive all template variables from the high-level scaffold options. */
 function buildVars(opts: ScaffoldOptions): Record<string, string> {
     const fileBased = opts.dbType === 'file';
@@ -41,8 +47,8 @@ function buildVars(opts: ScaffoldOptions): Record<string, string> {
     const defaultPortRust = opts.dbType === 'network' ? 'Some(5432)' : 'None';
 
     // The manifest expects an actual JSON quote character, not the escaped string.
-    // For "  → "\"" (already escaped inside JSON string). For ` → "`".
-    const quoteJson = opts.quote === '"' ? '\\"' : '`';
+    // Only " needs an escape inside a JSON string. ` and [ are written as they are.
+    const quoteJson = opts.quote === '"' ? '\\"' : opts.quote;
 
     return {
         NAME: opts.slug,
@@ -61,6 +67,9 @@ function buildVars(opts: ScaffoldOptions): Record<string, string> {
         YEAR: String(new Date().getUTCFullYear()),
         PLUGIN_API_VERSION: opts.pluginApiVersion,
         MIN_TABULARIS_VERSION: opts.minTabularisVersion,
+        // Empty for the quotes that every host supports.
+        MIN_RUNTIME_VERSION_ENTRY:
+            opts.quote === '[' ? `\n  "min_runtime_version": "${BRACKET_QUOTE_MIN_RUNTIME}",` : '',
         // Holds the whole manifest field, leading comma included, so the
         // manifest stays valid JSON when the flag is off and this is empty.
         UI_EXTENSIONS_ENTRY: opts.withUi

@@ -552,7 +552,7 @@
   },
   "mcp": {
     "title": "MCP 服务器集成",
-    "subtitle": "将 Tabularis 连接到 Claude Desktop、Cursor 等",
+    "subtitle": "将 Tabularis 连接到 Claude Desktop、Grok Build 等",
     "description": "模型上下文协议 (MCP) 允许 AI 助手（如 Claude）连接到您的本地工具。Tabularis 暴露了一个 MCP 服务器，让 AI 可以安全地读取数据库模式并执行查询。",
     "checking": "检查配置中...",
     "configPath": "配置文件",
@@ -2085,6 +2085,7 @@
     "selectColumn": "选择列",
     "deselectColumn": "取消选择列",
     "freezeThroughColumn": "冻结至此列",
+    "showAsDateTime": "显示为日期/时间",
     "unfreezeColumns": "取消冻结列",
     "freezeThroughRow": "冻结至此行",
     "unfreezeRows": "取消冻结行",
@@ -3057,6 +3058,7 @@
       "includedInReport": "已包含在报告中",
       "excludedFromReport": "已从报告中排除",
       "reportOutdated": "已过时",
+      "refreshOutdatedResult": "重新运行此单元格以使用当前输入。",
       "reportNoOutput": "尚无输出。请运行笔记本以加载结果。",
       "reportEmpty": "此报告中未包含任何单元格。",
       "scalarRef": {

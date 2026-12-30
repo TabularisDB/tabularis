@@ -552,6 +552,91 @@ async fn restore(runtime: &RuntimeContext, path: &Path, target: &str) -> Result<
     .await
 }
 
+/// Routines and views from "Run SQL File" mean what they mean when the `mysql`
+/// client loads the file: the app's `PIPES_AS_CONCAT` and `IGNORE_SPACE` do
+/// not apply when they are created.
+/// Expects a server whose global `sql_mode` has neither, as a default one does.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn sql_file_runs_in_the_server_sql_mode() {
+    assert_eq!(required_env(""), "1", "set TABULARIS_TEST_MYSQL=1");
+    let host = required_env("_HOST");
+    let port: u16 = required_env("_PORT").parse().expect("valid MySQL port");
+    let username = required_env("_USER");
+    let password = required_env("_PASSWORD");
+    let options = MySqlConnectOptions::new()
+        .host(&host)
+        .port(port)
+        .username(&username)
+        .password(&password)
+        .ssl_mode(MySqlSslMode::Required);
+    let mut connection = MySqlConnection::connect_with(&options)
+        .await
+        .expect("cannot connect to the explicitly configured TLS test server");
+
+    tabularis_lib::drivers::registry::register_driver(mysql::MysqlDriver::new()).await;
+    let target = format!("tabularis_sql_mode_{}", uuid::Uuid::new_v4().simple());
+    let params = ConnectionParams {
+        driver: "mysql".into(),
+        host: Some(host),
+        port: Some(port),
+        username: Some(username),
+        password: Some(password),
+        database: DatabaseSelection::Single(target.clone()),
+        ssl_mode: Some("required".into()),
+        ..Default::default()
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path(), &params);
+    let path = temp.path().join("routines.sql");
+    std::fs::write(
+        &path,
+        "DELIMITER //\n\
+         CREATE PROCEDURE p(IN n INT)\n\
+         BEGIN\n\
+         IF n = 1 || n = 2 THEN SELECT 'yes' AS r; ELSE SELECT 'no' AS r; END IF;\n\
+         END//\n\
+         DELIMITER ;\n\
+         CREATE VIEW v AS SELECT 1 || 0 AS r;\n\
+         CREATE TABLE count (id int);\n",
+    )
+    .unwrap();
+    execute(
+        &mut connection,
+        &format!("CREATE DATABASE {}", quoted(&target)),
+    )
+    .await;
+
+    let outcome = AssertUnwindSafe(async {
+        restore(&runtime, &path, &target).await.expect("import");
+        let database = quoted(&target);
+        let called = text_rows(&mut connection, &format!("CALL {database}.p(1)")).await;
+        assert_eq!(called, [[Some("yes".to_string())]]);
+        let view = format!("SELECT CAST(r AS CHAR) FROM {database}.v");
+        assert_eq!(
+            text_rows(&mut connection, &view).await,
+            [[Some("1".to_string())]]
+        );
+    })
+    .catch_unwind()
+    .await;
+
+    close_pool(&ConnectionParams {
+        connection_id: Some("mysql".into()),
+        ..params.clone()
+    })
+    .await;
+    execute(
+        &mut connection,
+        &format!("DROP DATABASE IF EXISTS {}", quoted(&target)),
+    )
+    .await;
+    connection.close().await.expect("close fixture connection");
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 /// A database dump restores binary values, wide decimals and spatial values
 /// byte for byte, and writes rows too large for one statement in several.
 #[tokio::test]

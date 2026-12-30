@@ -4,14 +4,14 @@ import {DataGrid} from '@/components/ui/DataGrid';
 import type {DecorationResult} from '@/types/pluginDecorations';
 import type {TableColumn} from '@/types/schema';
 
-const {useColumnDecorationsMock} = vi.hoisted(() => ({
-    useColumnDecorationsMock: vi.fn<() => ReadonlyMap<string, DecorationResult>>(() => new Map()),
+const {usePluginDecorationsMock} = vi.hoisted(() => ({
+    usePluginDecorationsMock: vi.fn<() => ReadonlyMap<string, DecorationResult>>(() => new Map()),
 }));
 
 vi.mock('lucide-react', async (importOriginal) => await importOriginal());
 
-vi.mock('@/hooks/useColumnDecorations', () => ({
-    useColumnDecorations: useColumnDecorationsMock,
+vi.mock('@/hooks/usePluginDecorations', () => ({
+    usePluginDecorations: usePluginDecorationsMock,
 }));
 
 vi.mock('@/hooks/useDatabase', () => ({
@@ -94,8 +94,8 @@ const sampleColumns: TableColumn[] = [
 
 describe('DataGrid column header decorations', () => {
     beforeEach(() => {
-        useColumnDecorationsMock.mockReset();
-        useColumnDecorationsMock.mockReturnValue(new Map());
+        usePluginDecorationsMock.mockReset();
+        usePluginDecorationsMock.mockReturnValue(new Map());
     });
 
     it('renders no decoration elements when no decoration plugin is active', () => {
@@ -115,7 +115,7 @@ describe('DataGrid column header decorations', () => {
     });
 
     it('renders secondary line, badge, and deduplicated tooltip from data-grid.column-header.decoration', () => {
-        useColumnDecorationsMock.mockReturnValue(
+        usePluginDecorationsMock.mockReturnValue(
             new Map<string, DecorationResult>([
                 [
                     'status',
@@ -146,8 +146,24 @@ describe('DataGrid column header decorations', () => {
             />,
         );
 
+        expect(usePluginDecorationsMock).toHaveBeenCalledWith(
+            expect.objectContaining({
+                slot: 'data-grid.column-header.decoration',
+                connectionId: 'conn-1',
+                driver: 'mysql',
+                schema: 'shop',
+                tableName: 'orders',
+                columns: sampleColumns,
+            }),
+        );
+
         const secondaries = screen.getAllByTestId('column-header-decoration-secondary');
         expect(secondaries.map((el) => el.textContent)).toEqual(['Order status', 'Total USD']);
+        for (const secondary of secondaries) {
+            const nameSpan = secondary.previousElementSibling;
+            expect(nameSpan?.className).toContain('truncate');
+            expect(nameSpan?.className).not.toContain('shrink-0');
+        }
         expect(screen.getByTestId('column-header-decoration-badge')).toHaveTextContent('ENUM');
 
         const decorationTooltips = screen.getAllByTestId('column-header-decoration-tooltip');
@@ -165,7 +181,7 @@ describe('DataGrid column header decorations', () => {
     });
 
     it('renders single-line decorations associated with the correct logical column in transposed layout', () => {
-        useColumnDecorationsMock.mockReturnValue(
+        usePluginDecorationsMock.mockReturnValue(
             new Map<string, DecorationResult>([
                 [
                     'status',
@@ -199,8 +215,22 @@ describe('DataGrid column header decorations', () => {
         const secondaries = screen.getAllByTestId('column-header-decoration-secondary');
         expect(secondaries.map((el) => el.textContent)).toEqual(['Order status', 'Total USD']);
         for (const secondary of secondaries) {
-            expect(secondary.parentElement?.className).not.toContain('flex-col');
+            const wrapper = secondary.parentElement;
+            expect(wrapper?.className).not.toContain('flex-col');
+            expect(wrapper?.className).toContain('min-w-0');
+            expect(wrapper?.className).toContain('overflow-hidden');
+            const nameSpan = secondary.previousElementSibling;
+            expect(nameSpan?.className).toContain('shrink-0');
+            expect(nameSpan?.className).toContain('max-w-full');
+            expect(nameSpan?.className).toContain('truncate');
+            expect(nameSpan?.className).not.toContain('max-w-[65%]');
+            expect(secondary.className).toContain('min-w-0');
+            expect(secondary.className).toContain('truncate');
         }
+        // Wrapper with a badge caps its width against the available header width;
+        // wrapper without a badge uses available header space without an artificial 65% cap.
+        expect(secondaries[0].parentElement?.className).toContain('max-w-[65%]');
+        expect(secondaries[1].parentElement?.className).not.toContain('max-w-[65%]');
 
         const badge = screen.getByTestId('column-header-decoration-badge');
         expect(badge).toHaveTextContent('ENUM');
@@ -215,5 +245,92 @@ describe('DataGrid column header decorations', () => {
         const amountTooltip = headerTooltips.find((el) => el.textContent?.includes('amount:'));
         expect(amountTooltip?.closest('tr')?.textContent).toContain('amount');
         expect(amountTooltip).toHaveTextContent('Net amount before tax');
+    });
+
+    it('avoids premature truncation with short secondary text and prioritizes name over long secondary text in transposed layout', () => {
+        usePluginDecorationsMock.mockReturnValue(
+            new Map<string, DecorationResult>([
+                ['status', {secondaryText: 'x', badge: 'ENUM'}],
+                [
+                    'amount',
+                    {
+                        secondaryText: 'Very long secondary description that should yield first',
+                        badge: 'USD',
+                    },
+                ],
+            ]),
+        );
+
+        render(
+            <DataGrid
+                columns={['status', 'amount']}
+                data={[[1, 99]]}
+                tableName="orders"
+                connectionId="conn-1"
+                columnMetadata={sampleColumns}
+                transposed={true}
+            />,
+        );
+
+        const secondaries = screen.getAllByTestId('column-header-decoration-secondary');
+        for (const secondary of secondaries) {
+            expect(secondary.parentElement?.className).toContain('max-w-[65%]');
+            expect(secondary.parentElement?.className).toContain('overflow-hidden');
+            expect(secondary.previousElementSibling?.className).not.toContain('max-w-[65%]');
+            expect(secondary.previousElementSibling?.className).toContain('shrink-0');
+            expect(secondary.previousElementSibling?.className).toContain('max-w-full');
+            expect(secondary.className).toContain('min-w-0');
+            expect(secondary.className).toContain('truncate');
+        }
+    });
+
+    it('lets badge-only long field names shrink alongside badge, FK indicator, and sort controls in narrow transposed headers', () => {
+        const longColName = 'very_long_customer_account_reference_identifier';
+        usePluginDecorationsMock.mockReturnValue(
+            new Map<string, DecorationResult>([[longColName, {badge: 'MONEY-LONG-BADGE'}]]),
+        );
+
+        const {container} = render(
+            <DataGrid
+                columns={['status', longColName]}
+                data={[[1, 99]]}
+                tableName="orders"
+                connectionId="conn-1"
+                columnMetadata={[
+                    sampleColumns[0],
+                    {
+                        name: longColName,
+                        data_type: 'bigint',
+                        is_pk: false,
+                        is_nullable: false,
+                        is_auto_increment: false,
+                        comment: null,
+                    },
+                ]}
+                foreignKeys={[
+                    {
+                        name: 'fk_orders_customer',
+                        column_name: longColName,
+                        ref_table: 'customers',
+                        ref_column: 'id',
+                    },
+                ]}
+                onSort={vi.fn()}
+                transposed={true}
+            />,
+        );
+
+        const badge = screen.getByTestId('column-header-decoration-badge');
+        const nameSpan = badge.previousElementSibling;
+        expect(nameSpan?.textContent).toBe(longColName);
+        expect(nameSpan?.className).toContain('min-w-0');
+        expect(nameSpan?.className).toContain('max-w-[65%]');
+        expect(nameSpan?.className).toContain('truncate');
+        expect(nameSpan?.className).not.toContain('shrink-0');
+
+        const headerContainer = nameSpan?.parentElement;
+        expect(headerContainer?.className).toContain('min-w-0');
+        expect(container.querySelector(`[data-fk-indicator="${longColName}"]`)).not.toBeNull();
+        expect(container.querySelector(`[data-sort-column-name="${longColName}"]`)).not.toBeNull();
     });
 });

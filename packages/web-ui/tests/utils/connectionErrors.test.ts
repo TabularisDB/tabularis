@@ -27,7 +27,9 @@ describe('classifyConnectionError', () => {
             'SSH password auth failed: server rejected',
             'SSH key auth failed: invalid passphrase',
             'SSH authentication failed (authenticated=false)',
+            'SSH authentication timed out after 30 seconds',
             'ssh: Permission denied (publickey,password)',
+            'SSH process exited prematurely with status: exit status: 255.\nStderr: Permission denied (publickey,password).\nStdout: ',
         ]) {
             const result = classifyConnectionError(raw);
             expect(result.kind).toBe('ssh-auth');
@@ -40,6 +42,11 @@ describe('classifyConnectionError', () => {
         for (const raw of [
             'Failed to connect to SSH server: connection refused',
             'Timed out waiting for SSH tunnel to establish connection.',
+            'Timed out waiting for SSH tunnel to establish connection.\nSSH stderr: Authorized users only. All activity may be monitored.',
+            'Timed out waiting for SSH tunnel to establish connection.\nSSH stderr: debug1: Authentications that can continue: publickey,password\ndebug1: Next authentication method: publickey',
+            'Timed out waiting for SSH tunnel to establish connection.\nSSH stderr: debug1: identity file /home/user/.ssh/keyring type -1',
+            'The SSH host could not connect to bastion2:22: connect failed: Connection refused\nTimed out waiting for SSH tunnel to establish connection.\nSSH stderr: debug1: Authentications that can continue: publickey',
+            'SSH process exited prematurely with status: 255.\nStderr: Authorized users only.\nkex_exchange_identification: Connection closed by remote host\nStdout: ',
             'SSH process exited prematurely with status: 255.\nStderr: kex_exchange',
             "Failed to launch system ssh: No such file. Ensure 'ssh' is in PATH.",
         ]) {

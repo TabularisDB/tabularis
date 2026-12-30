@@ -246,7 +246,8 @@ pub struct DriverCapabilities {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub socks5_proxy: bool,
-    /// Character used to quote identifiers (e.g. `"` for PostgreSQL, `` ` `` for MySQL).
+    /// Opening character used to quote identifiers (e.g. `"` for PostgreSQL, `` ` `` for MySQL).
+    /// `[` closes with `]`, as in SQL Server.
     #[serde(default = "default_double_quote")]
     pub identifier_quote: String,
     /// Supports adding or modifying primary keys on existing tables via ALTER TABLE.
@@ -381,6 +382,10 @@ pub struct DriverCapabilities {
     /// this allows users to switch a writable connection into read-only mode.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only_queries: bool,
+    /// A read-only driver accepts literal SET SESSION and RESET SESSION in a
+    /// scoped editor run and keeps those properties local to the RPC session ID.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub readonly_session_properties: bool,
     /// Supports the editor's Manual commit mode. A driver that declares it
     /// promises that, in a session run with [`QuerySession::manual_commit`]:
     ///
