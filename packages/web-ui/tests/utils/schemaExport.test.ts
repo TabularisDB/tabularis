@@ -129,16 +129,31 @@ describe('generateMermaidErDiagram', () => {
         expect(result).toBe(
             [
                 'erDiagram',
-                '    用户 {',
+                '    "用户" {',
                 '        int 编号 PK',
                 '    }',
-                '    订单 {',
+                '    "订单" {',
                 '        int 用户编号 FK',
                 '    }',
-                '    用户 ||--o{ 订单 : "用户编号"',
+                '    "用户" ||--o{ "订单" : "用户编号"',
                 '',
             ].join('\n'),
         );
+    });
+
+    it('does not let Mermaid read a key marker in a non-ASCII column or type name', () => {
+        const result = generateMermaidErDiagram(
+            [
+                node('t', [
+                    {name: 'PK编号', type: 'fk类型'},
+                    {name: 'PKG', type: 'int'},
+                ]),
+            ],
+            [],
+        );
+
+        expect(result).toContain('        fk_类型 PK_编号\n');
+        expect(result).toContain('        int PKG\n');
     });
 
     it('falls back to a placeholder type when the column type is missing', () => {
