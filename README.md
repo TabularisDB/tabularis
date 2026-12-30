@@ -355,6 +355,20 @@ Every release is documented in [CHANGELOG.md](./CHANGELOG.md).
 - **Persistence & Export:** Auto-saved as `.tabularis-notebook` files; export as HTML, CSV, or JSON.
 - Outline panel, drag & drop cell reordering, and AI-generated cell names.
 
+#### Notebooks skill for coding agents
+
+Install the [Tabularis notebooks skill](skills/tabularis-notebooks/SKILL.md) from your project directory for Claude Code, Codex or Cursor. The command installs only this skill, skipping Tabularis's internal contributor skills.
+
+```bash
+npx skills add TabularisDB/tabularis --skill tabularis-notebooks
+```
+
+The skill guides your agent through creating and editing portable `.tabularis-notebook` files offline, without requiring MCP or database access, and never authorizes executing SQL. For explicitly requested live database work, use the `tabularis-database` skill.
+
+Adapt this example to your schema and reporting task.
+
+> Create a notebook with a Markdown introduction, a required start-date parameter and a daily order count. Add a short note explaining how to interpret the result. Do not execute it.
+
 ### Keyboard Shortcuts
 
 <sub>[Full reference on tabularis.dev →](https://tabularis.dev/wiki/keyboard-shortcuts)</sub>
