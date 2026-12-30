@@ -1,0 +1,111 @@
+//! A plugin without `table_copy`, read a page at a time: SQLite under another
+//! name. It has a process of its own: drivers are registered for the whole
+//! process, and unit tests check which ones there are.
+
+mod data_compare_support;
+
+use data_compare_support::paged::{Asked, PagedDriver};
+use data_compare_support::*;
+use serde_json::json;
+use tabularis_lib::drivers::registry::register_driver;
+use tabularis_lib::drivers::sqlite::SqliteDriver;
+use tabularis_lib::models::ConnectionParams;
+
+const ID: &str = "compare_paged_double";
+
+const ROWS: &str = "CREATE TABLE big (id INTEGER PRIMARY KEY, v TEXT, n DECIMAL(10,2), b BLOB);
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2500)
+    INSERT INTO big SELECT i, 'row ' || i, i / 4.0, zeroblob(i % 3) FROM n;
+    UPDATE big SET b = zeroblob(20000) WHERE id = 1000;";
+
+#[tokio::test]
+async fn a_driver_without_table_copy_is_read_in_pages() {
+    let asked = Asked::default();
+    register_driver(SqliteDriver::new()).await;
+    let paged = PagedDriver::new(ID, SqliteDriver::new(), asked.clone());
+    let meanwhile = paged.meanwhile();
+    register_driver(paged).await;
+    let harness = Harness::new(Vec::new(), |_| {});
+    // Each file twice: read by the app, and through the double.
+    let mut connections = Vec::new();
+    for name in ["left", "right"] {
+        let file = harness.dir.path().join(name);
+        std::fs::File::create(&file).unwrap();
+        let params = sqlite_params(file);
+        sqlite_execute(&params, ROWS).await;
+        let paged = ConnectionParams {
+            driver: ID.to_string(),
+            ..params.clone()
+        };
+        connections.push(saved(name, params));
+        connections.push(saved(&format!("paged-{name}"), paged));
+    }
+    harness.save(connections);
+    let big = |connection: &str| Side::new(connection, "big");
+    let all = json!({});
+
+    // A copy is a copy, whichever way its sides are read.
+    for (source, target, partial) in [
+        ("left", "right", false),
+        ("paged-left", "right", true),
+        ("paged-left", "paged-right", true),
+    ] {
+        let what = format!("{source} and {target}");
+        let (result, reference) = harness.compare(&big(source), &big(target), &all).await;
+        harness.assert_identical(&what, &result, &reference);
+        let codes: Vec<&str> = result.warnings.iter().map(|w| w.code).collect();
+        assert_eq!(
+            codes.contains(&"partialValues"),
+            partial,
+            "{what}: {codes:?}"
+        );
+    }
+    let mut pages: Vec<u32> = Vec::new();
+    for (sql, page) in asked.lock().unwrap().iter() {
+        assert!(sql.trim_end().ends_with("ORDER BY \"id\""), "{sql}");
+        pages.push(*page);
+    }
+    pages.sort_unstable();
+    assert_eq!(pages, [1, 1, 1, 2, 2, 2, 3, 3, 3]);
+
+    // The source has the part of row 1000 only, so nothing can be written
+    // for it, while the rest is.
+    let right = sqlite_params(harness.dir.path().join("right"));
+    sqlite_execute(
+        &right,
+        "UPDATE big SET b = x'01' WHERE id IN (999, 1000); DELETE FROM big WHERE id = 2500;
+         UPDATE big SET v = '' WHERE id = 1;",
+    )
+    .await;
+    let (source, target) = (big("paged-left"), big("right"));
+    let (result, reference) = harness.compare(&source, &target, &all).await;
+    assert_eq!(differences(result.counts), (1, 3, 0));
+    let script = harness.script(&reference).await;
+    assert_eq!((script.inserts, script.updates, script.left_out), (1, 2, 1));
+    sqlite_execute(&right, &script.sql).await;
+    let (again, _) = harness.compare(&source, &target, &all).await;
+    assert_eq!(differences(again.counts), (0, 1, 0));
+
+    // Read whole, it can be written, and is then found to be the same.
+    let (source, target) = (big("left"), big("paged-right"));
+    let (_, reference) = harness.compare(&source, &target, &all).await;
+    let script = harness.script(&reference).await;
+    assert_eq!(script.left_out, 0);
+    sqlite_execute(&right, &script.sql).await;
+    let (again, reference) = harness.compare(&source, &target, &all).await;
+    harness.assert_identical("after the script", &again, &reference);
+
+    // Without row 5 the first page would end at row 1001, so no page has it:
+    // it isn't missing, and deleting it would lose a row of the source.
+    let deleted = "DELETE FROM big WHERE id = 5".to_string();
+    *meanwhile.lock().unwrap() = Some(deleted);
+    let (source, target) = (big("paged-left"), big("right"));
+    let (result, _) = harness.compare(&source, &target, &all).await;
+    assert_eq!(result.counts.source_rows, 2499);
+    assert_eq!(differences(result.counts), (0, 0, 0));
+    assert_eq!(result.counts.skipped, 1);
+    // The next comparison sees what was deleted.
+    let (again, _) = harness.compare(&source, &target, &all).await;
+    assert_eq!(differences(again.counts), (0, 0, 1));
+    assert_eq!(again.counts.skipped, 0);
+}

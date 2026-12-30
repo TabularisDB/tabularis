@@ -8,6 +8,8 @@
 mod plugin;
 mod sqlite;
 
+pub(crate) use plugin::check_page_complete;
+
 use super::database_transfers::{emit_progress, DumpCancellationState};
 use crate::drivers::driver_trait::DatabaseDriver;
 use crate::models::{ConnectionParams, DatabaseSelection};
@@ -725,7 +727,7 @@ async fn read_plugin_pages(
             )
             .await
             .map_err(|error| plugin::describe_error(&error))?;
-        plugin::check_page_complete(&page, limit, &job.source.drv.manifest().version)?;
+        check_page_complete(&page, limit, &job.source.drv.manifest().version)?;
         if page.rows.is_empty() {
             return Ok(TransferStatus::Completed);
         }

@@ -448,5 +448,25 @@
     "winMatch": {"ctrlKey": true, "key": "0"},
     "i18nKey": "settings.shortcuts.editorZoomReset",
     "overridable": true
+  },
+  {
+    "id": "next_difference",
+    "category": "data_grid",
+    "defaultMac": "F7",
+    "defaultWin": "F7",
+    "macMatch": {"key": "F7"},
+    "winMatch": {"key": "F7"},
+    "i18nKey": "settings.shortcuts.nextDifference",
+    "overridable": true
+  },
+  {
+    "id": "previous_difference",
+    "category": "data_grid",
+    "defaultMac": "⇧+F7",
+    "defaultWin": "Shift+F7",
+    "macMatch": {"shiftKey": true, "key": "F7"},
+    "winMatch": {"shiftKey": true, "key": "F7"},
+    "i18nKey": "settings.shortcuts.previousDifference",
+    "overridable": true
   }
 ]

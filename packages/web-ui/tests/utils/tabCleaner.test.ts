@@ -1,6 +1,7 @@
 import {describe, it, expect} from 'vitest';
 import {cleanTabForStorage, restoreTabFromStorage} from '@/utils/tabCleaner';
 import type {Tab} from '@/types/editor';
+import {createCompareConfig} from '@/utils/dataCompare';
 
 describe('tabCleaner', () => {
     it('restores only the interval and starts without runtime refresh state', () => {
@@ -23,6 +24,18 @@ describe('tabCleaner', () => {
         const tab = {...restoreTabFromStorage({id: 'tab-1'}), pinned: true};
         expect(cleanTabForStorage(tab).pinned).toBe(true);
         expect(restoreTabFromStorage(cleanTabForStorage(tab)).pinned).toBe(true);
+    });
+    it('keeps what a compare tab compares, and repairs it when it is restored', () => {
+        const compareConfig = createCompareConfig({connectionId: 'a', table: 'customers'});
+        const tab = restoreTabFromStorage({id: 'tab-1', type: 'compare', compareConfig});
+        expect(cleanTabForStorage(tab).compareConfig).toEqual(compareConfig);
+        expect(restoreTabFromStorage(cleanTabForStorage(tab)).compareConfig).toEqual(compareConfig);
+        expect(restoreTabFromStorage({id: 'tab-1', type: 'compare'}).compareConfig).toEqual(
+            createCompareConfig(),
+        );
+        expect(cleanTabForStorage(restoreTabFromStorage({id: 'tab-1'}))).not.toHaveProperty(
+            'compareConfig',
+        );
     });
     describe('cleanTabForStorage', () => {
         it('should preserve persistent fields', () => {

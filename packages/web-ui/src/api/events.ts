@@ -79,6 +79,16 @@ export interface EventMap {
         },
         'database'
     >;
+    data_compare_progress: EventDefinition<
+        {
+            compare_id: string;
+            phase: 'reading' | 'checkingMissing';
+            source_rows: number;
+            target_rows: number;
+            differences: number;
+        },
+        'database'
+    >;
     table_transfer_progress: EventDefinition<
         {
             transfer_id: string;
@@ -159,6 +169,7 @@ export const EVENT_AUTHORIZATION = {
     dump_progress: 'database',
     import_progress: 'database',
     table_transfer_progress: 'database',
+    data_compare_progress: 'database',
     export_progress: 'database',
     'ssh-askpass://request': 'sensitive',
     'ssh-askpass://dismiss': 'sensitive',

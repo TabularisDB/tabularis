@@ -24,6 +24,9 @@ use crate::application::{
     queries::QueryCommand, records::RecordCommand, ApplicationApi, ApplicationRequestContext,
     ConnectionAccessTarget, DatabaseCheck,
 };
+use crate::data_compare::model::{
+    CompareRef, CompareRowRequest, CompareRowsRequest, CompareScriptRequest,
+};
 use crate::models::ConnectionParams;
 use crate::routine_debug::DebugCommand;
 
@@ -253,13 +256,29 @@ fn database_transfer_access(cmd: DatabaseTransferRpcCommand) -> TenantAccess {
         | DatabaseTransferRpcCommand::Import
         | DatabaseTransferRpcCommand::ImportTable
         | DatabaseTransferRpcCommand::PlanTableTransfer
-        | DatabaseTransferRpcCommand::RunTableTransfer => {
+        | DatabaseTransferRpcCommand::RunTableTransfer
+        | DatabaseTransferRpcCommand::PlanDataCompare
+        | DatabaseTransferRpcCommand::RunDataCompare
+        | DatabaseTransferRpcCommand::GetDataCompareRows
+        | DatabaseTransferRpcCommand::GetDataCompareRow
+        | DatabaseTransferRpcCommand::BuildDataCompareScript => {
             TenantAccess::ConnectionScoped(ScopeKind::DatabaseScoped)
         }
-        DatabaseTransferRpcCommand::CancelTableTransfer => {
+        DatabaseTransferRpcCommand::CancelTableTransfer
+        | DatabaseTransferRpcCommand::CancelDataCompare
+        | DatabaseTransferRpcCommand::ReleaseDataCompare => {
             TenantAccess::ConnectionScoped(ScopeKind::SessionJobOnly)
         }
     }
+}
+
+/// Both sides of a comparison, whichever command names it. Without the schema:
+/// a comparison never takes one for the name of a database.
+fn data_compare_targets(compare: CompareRef) -> Vec<RawTarget> {
+    vec![
+        RawTarget::database_scoped(compare.source_connection_id, compare.source_database, None),
+        RawTarget::database_scoped(compare.target_connection_id, compare.target_database, None),
+    ]
 }
 
 fn generic_export_access(cmd: GenericExportRpcCommand) -> TenantAccess {
@@ -1131,8 +1150,23 @@ fn decode_raw_targets(
                         request.target_schema,
                     ),
                 ],
+                DatabaseTransferCommand::PlanDataCompare { request }
+                | DatabaseTransferCommand::RunDataCompare { request } => {
+                    data_compare_targets(request.reference(""))
+                }
+                DatabaseTransferCommand::GetDataCompareRows {
+                    request: CompareRowsRequest { compare, .. },
+                }
+                | DatabaseTransferCommand::GetDataCompareRow {
+                    request: CompareRowRequest { compare, .. },
+                }
+                | DatabaseTransferCommand::BuildDataCompareScript {
+                    request: CompareScriptRequest { compare, .. },
+                } => data_compare_targets(compare),
                 DatabaseTransferCommand::GetTableTransferCapabilities
-                | DatabaseTransferCommand::CancelTableTransfer { .. } => Vec::new(),
+                | DatabaseTransferCommand::CancelTableTransfer { .. }
+                | DatabaseTransferCommand::CancelDataCompare { .. }
+                | DatabaseTransferCommand::ReleaseDataCompare { .. } => Vec::new(),
             })
         }
         RpcCommand::Notebook(cmd) => {

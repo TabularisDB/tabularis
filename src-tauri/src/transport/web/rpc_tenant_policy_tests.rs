@@ -38,6 +38,29 @@ fn classifies_core_command_categories() {
         )),
         TenantAccess::ConnectionScoped(ScopeKind::DatabaseScoped)
     );
+    for command in [
+        DatabaseTransferRpcCommand::PlanDataCompare,
+        DatabaseTransferRpcCommand::RunDataCompare,
+        DatabaseTransferRpcCommand::GetDataCompareRows,
+        DatabaseTransferRpcCommand::GetDataCompareRow,
+        DatabaseTransferRpcCommand::BuildDataCompareScript,
+    ] {
+        assert_eq!(
+            access(RpcCommand::DatabaseTransfer(command)),
+            TenantAccess::ConnectionScoped(ScopeKind::DatabaseScoped),
+            "{command:?}"
+        );
+    }
+    for command in [
+        DatabaseTransferRpcCommand::CancelDataCompare,
+        DatabaseTransferRpcCommand::ReleaseDataCompare,
+    ] {
+        assert_eq!(
+            access(RpcCommand::DatabaseTransfer(command)),
+            TenantAccess::ConnectionScoped(ScopeKind::SessionJobOnly),
+            "{command:?}"
+        );
+    }
     assert_eq!(
         access(RpcCommand::DatabaseTransfer(
             DatabaseTransferRpcCommand::Capabilities

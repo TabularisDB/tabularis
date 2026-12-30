@@ -1214,6 +1214,9 @@
   .min-h-64 {
     min-height: calc(var(--spacing) * 64);
   }
+  .min-h-72 {
+    min-height: calc(var(--spacing) * 72);
+  }
   .min-h-\[2rem\] {
     min-height: 2rem;
   }
@@ -1388,6 +1391,9 @@
   .w-\[2px\] {
     width: 2px;
   }
+  .w-\[3px\] {
+    width: 3px;
+  }
   .w-\[5\.5rem\] {
     width: 5.5rem;
   }
@@ -1533,6 +1539,9 @@
   }
   .max-w-28 {
     max-width: calc(var(--spacing) * 28);
+  }
+  .max-w-60 {
+    max-width: calc(var(--spacing) * 60);
   }
   .max-w-64 {
     max-width: calc(var(--spacing) * 64);
@@ -1687,6 +1696,9 @@
   .min-w-20 {
     min-width: calc(var(--spacing) * 20);
   }
+  .min-w-28 {
+    min-width: calc(var(--spacing) * 28);
+  }
   .min-w-36 {
     min-width: calc(var(--spacing) * 36);
   }
@@ -1792,6 +1804,9 @@
   }
   .basis-56 {
     flex-basis: calc(var(--spacing) * 56);
+  }
+  .basis-80 {
+    flex-basis: calc(var(--spacing) * 80);
   }
   .basis-full {
     flex-basis: 100%;
@@ -2221,6 +2236,9 @@
   }
   .overflow-y-auto {
     overflow-y: auto;
+  }
+  .overflow-y-hidden {
+    overflow-y: hidden;
   }
   .overscroll-contain {
     overscroll-behavior: contain;
@@ -2717,8 +2735,26 @@
   .border-muted {
     border-color: var(--color-muted);
   }
+  .border-semantic-deleted\/60 {
+    border-color: var(--color-semantic-deleted);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--color-semantic-deleted) 60%, transparent);
+    }
+  }
+  .border-semantic-modified\/60 {
+    border-color: var(--color-semantic-modified);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--color-semantic-modified) 60%, transparent);
+    }
+  }
   .border-semantic-new {
     border-color: var(--color-semantic-new);
+  }
+  .border-semantic-new\/60 {
+    border-color: var(--color-semantic-new);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--color-semantic-new) 60%, transparent);
+    }
   }
   .border-strong {
     border-color: var(--color-strong);
@@ -3242,6 +3278,9 @@
       background-color: color-mix(in oklab, var(--color-secondary) 20%, transparent);
     }
   }
+  .bg-semantic-deleted {
+    background-color: var(--color-semantic-deleted);
+  }
   .bg-semantic-deleted\/10 {
     background-color: var(--color-semantic-deleted);
     @supports (color: color-mix(in lab, red, red)) {
@@ -3262,6 +3301,12 @@
   }
   .bg-semantic-modified {
     background-color: var(--color-semantic-modified);
+  }
+  .bg-semantic-modified\/10 {
+    background-color: var(--color-semantic-modified);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in oklab, var(--color-semantic-modified) 10%, transparent);
+    }
   }
   .bg-semantic-modified\/20 {
     background-color: var(--color-semantic-modified);
@@ -3294,6 +3339,12 @@
     background-color: var(--color-semantic-new);
     @supports (color: color-mix(in lab, red, red)) {
       background-color: color-mix(in oklab, var(--color-semantic-new) 8%, transparent);
+    }
+  }
+  .bg-semantic-new\/10 {
+    background-color: var(--color-semantic-new);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in oklab, var(--color-semantic-new) 10%, transparent);
     }
   }
   .bg-semantic-new\/15 {
@@ -3916,6 +3967,10 @@
     --tw-leading: calc(var(--spacing) * 6);
     line-height: calc(var(--spacing) * 6);
   }
+  .leading-7 {
+    --tw-leading: calc(var(--spacing) * 7);
+    line-height: calc(var(--spacing) * 7);
+  }
   .leading-\[1\.4\] {
     --tw-leading: 1.4;
     line-height: 1.4;
@@ -4190,6 +4245,9 @@
   .text-semantic-index {
     color: var(--color-semantic-index);
   }
+  .text-semantic-modified {
+    color: var(--color-semantic-modified);
+  }
   .text-semantic-new {
     color: var(--color-semantic-new);
   }
@@ -4278,6 +4336,9 @@
     @supports (color: color-mix(in lab, red, red)) {
       text-decoration-color: color-mix(in oklab, var(--color-semantic-deleted) 30%, transparent);
     }
+  }
+  .decoration-dotted {
+    text-decoration-style: dotted;
   }
   .underline-offset-2 {
     text-underline-offset: 2px;
@@ -6468,6 +6529,13 @@
     &:hover {
       @media (hover: hover) {
         text-decoration-color: var(--color-accent);
+      }
+    }
+  }
+  .hover\:decoration-solid {
+    &:hover {
+      @media (hover: hover) {
+        text-decoration-style: solid;
       }
     }
   }

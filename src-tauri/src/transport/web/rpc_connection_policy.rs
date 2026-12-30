@@ -107,16 +107,24 @@ pub(super) async fn authorize_saved_access(
         return Ok(());
     }
     let payload: Value = super::decode_payload(body).map_err(InvocationError::InvalidPayload)?;
-    // A table transfer touches two saved connections; both must pass.
-    if matches!(
-        command,
+    // These touch two saved connections; both must pass.
+    let pair = match command {
         RpcCommand::DatabaseTransfer(
             DatabaseTransferRpcCommand::PlanTableTransfer
-                | DatabaseTransferRpcCommand::RunTableTransfer
-        )
-    ) {
+            | DatabaseTransferRpcCommand::RunTableTransfer
+            | DatabaseTransferRpcCommand::PlanDataCompare
+            | DatabaseTransferRpcCommand::RunDataCompare,
+        ) => Some(&payload["request"]),
+        RpcCommand::DatabaseTransfer(
+            DatabaseTransferRpcCommand::GetDataCompareRows
+            | DatabaseTransferRpcCommand::GetDataCompareRow
+            | DatabaseTransferRpcCommand::BuildDataCompareScript,
+        ) => Some(&payload["request"]["compare"]),
+        _ => None,
+    };
+    if let Some(pair) = pair {
         for field in ["sourceConnectionId", "targetConnectionId"] {
-            if let Some(id) = payload["request"][field].as_str() {
+            if let Some(id) = pair[field].as_str() {
                 if let Some(params) = application
                     .connection_params_for_authorization(context.clone(), id)
                     .await

@@ -15,6 +15,8 @@ mod stmt_classify;
 pub mod tab_session;
 mod users;
 
+pub(crate) use cancel::InFlight;
+
 #[cfg(test)]
 mod bit_values_tests;
 #[cfg(test)]

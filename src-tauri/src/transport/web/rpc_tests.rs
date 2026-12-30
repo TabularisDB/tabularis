@@ -726,6 +726,13 @@ fn declares_authorization_for_each_registered_command() {
         DatabaseTransferRpcCommand::PlanTableTransfer,
         DatabaseTransferRpcCommand::RunTableTransfer,
         DatabaseTransferRpcCommand::CancelTableTransfer,
+        DatabaseTransferRpcCommand::PlanDataCompare,
+        DatabaseTransferRpcCommand::RunDataCompare,
+        DatabaseTransferRpcCommand::CancelDataCompare,
+        DatabaseTransferRpcCommand::GetDataCompareRows,
+        DatabaseTransferRpcCommand::GetDataCompareRow,
+        DatabaseTransferRpcCommand::BuildDataCompareScript,
+        DatabaseTransferRpcCommand::ReleaseDataCompare,
     ] {
         assert_eq!(
             RpcCommand::DatabaseTransfer(command)
@@ -1408,6 +1415,76 @@ async fn routes_database_transfer_jobs_through_the_shared_application_api() {
         (
             "cancel_table_transfer",
             serde_json::json!({"transferId": "transfer-1"}),
+        ),
+        (
+            "plan_data_compare",
+            serde_json::json!({"request": {
+                "sourceConnectionId": "connection-1",
+                "sourceTable": "customers",
+                "targetConnectionId": "connection-2",
+                "targetTable": "customers"
+            }}),
+        ),
+        (
+            "run_data_compare",
+            serde_json::json!({"request": {
+                "sourceConnectionId": "connection-1",
+                "sourceDatabase": "app",
+                "sourceSchema": "public",
+                "sourceTable": "customers",
+                "sourceFilter": "id > 10",
+                "targetConnectionId": "connection-2",
+                "targetTable": "customers",
+                "keyColumns": ["id"],
+                "ignoredColumns": ["updated_at"],
+                "options": {"ignoreCase": true},
+                "compareId": "compare-1"
+            }}),
+        ),
+        (
+            "cancel_data_compare",
+            serde_json::json!({"compareId": "compare-1"}),
+        ),
+        (
+            "get_data_compare_rows",
+            serde_json::json!({"request": {
+                "compare": {
+                    "compareId": "compare-1",
+                    "sourceConnectionId": "connection-1",
+                    "targetConnectionId": "connection-2"
+                },
+                "kinds": ["insert", "update"],
+                "offset": 0,
+                "limit": 100
+            }}),
+        ),
+        (
+            "get_data_compare_row",
+            serde_json::json!({"request": {
+                "compare": {
+                    "compareId": "compare-1",
+                    "sourceConnectionId": "connection-1",
+                    "targetConnectionId": "connection-2"
+                },
+                "id": 3
+            }}),
+        ),
+        (
+            "build_data_compare_script",
+            serde_json::json!({"request": {
+                "compare": {
+                    "compareId": "compare-1",
+                    "sourceConnectionId": "connection-1",
+                    "targetConnectionId": "connection-2"
+                },
+                "selection": {"insert": {"all": true, "except": [3]}},
+                "transaction": true,
+                "maxBytes": 1000
+            }}),
+        ),
+        (
+            "release_data_compare",
+            serde_json::json!({"compareId": "compare-1"}),
         ),
         (
             "read_table_sql_header",
@@ -3289,6 +3366,26 @@ async fn connection_policy_blocks_file_drivers_in_inline_and_saved_requests() {
             (
                 "run_table_transfer",
                 serde_json::json!({"request":{"sourceConnectionId":"saved-db", "targetConnectionId":"remote-db", "tables":[], "transferId":"t"}}),
+            ),
+            (
+                "plan_data_compare",
+                serde_json::json!({"request":{"sourceConnectionId":"remote-db", "sourceTable":"t", "targetConnectionId":"saved-db", "targetTable":"t"}}),
+            ),
+            (
+                "run_data_compare",
+                serde_json::json!({"request":{"sourceConnectionId":"saved-db", "sourceTable":"t", "targetConnectionId":"remote-db", "targetTable":"t", "compareId":"c"}}),
+            ),
+            (
+                "get_data_compare_rows",
+                serde_json::json!({"request":{"compare":{"compareId":"c", "sourceConnectionId":"remote-db", "targetConnectionId":"saved-db"}, "kinds":[], "offset":0, "limit":1}}),
+            ),
+            (
+                "get_data_compare_row",
+                serde_json::json!({"request":{"compare":{"compareId":"c", "sourceConnectionId":"saved-db", "targetConnectionId":"remote-db"}, "id":0}}),
+            ),
+            (
+                "build_data_compare_script",
+                serde_json::json!({"request":{"compare":{"compareId":"c", "sourceConnectionId":"saved-db", "targetConnectionId":"remote-db"}, "selection":{}, "transaction":true}}),
             ),
             (
                 "get_available_databases",

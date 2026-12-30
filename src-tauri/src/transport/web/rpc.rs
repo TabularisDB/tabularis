@@ -306,6 +306,13 @@ enum DatabaseTransferRpcCommand {
     PlanTableTransfer,
     RunTableTransfer,
     CancelTableTransfer,
+    PlanDataCompare,
+    RunDataCompare,
+    CancelDataCompare,
+    GetDataCompareRows,
+    GetDataCompareRow,
+    BuildDataCompareScript,
+    ReleaseDataCompare,
     PreviewTableImport,
     ImportTable,
     CancelTableImport,
@@ -755,6 +762,19 @@ struct TableTransferRpcRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CancelTableTransferRequest {
     transfer_id: String,
+}
+
+/// Every "Compare data" command that names connections takes one `request`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DataCompareRpcRequest<T> {
+    request: T,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DataCompareIdRequest {
+    compare_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2899,6 +2919,13 @@ impl DatabaseTransferRpcCommand {
             "plan_table_transfer" => Self::PlanTableTransfer,
             "run_table_transfer" => Self::RunTableTransfer,
             "cancel_table_transfer" => Self::CancelTableTransfer,
+            "plan_data_compare" => Self::PlanDataCompare,
+            "run_data_compare" => Self::RunDataCompare,
+            "cancel_data_compare" => Self::CancelDataCompare,
+            "get_data_compare_rows" => Self::GetDataCompareRows,
+            "get_data_compare_row" => Self::GetDataCompareRow,
+            "build_data_compare_script" => Self::BuildDataCompareScript,
+            "release_data_compare" => Self::ReleaseDataCompare,
             "read_table_sql_header" => Self::PreviewTableImport,
             "import_table_from_sql" => Self::ImportTable,
             "cancel_table_import" => Self::CancelTableImport,
@@ -3484,6 +3511,34 @@ fn decode_database_transfer_command(
             DatabaseTransferCommand::CancelTableTransfer {
                 transfer_id: request.transfer_id,
             }
+        }
+        DatabaseTransferRpcCommand::PlanDataCompare => {
+            let DataCompareRpcRequest { request } = decode_payload(body)?;
+            DatabaseTransferCommand::PlanDataCompare { request }
+        }
+        DatabaseTransferRpcCommand::RunDataCompare => {
+            let DataCompareRpcRequest { request } = decode_payload(body)?;
+            DatabaseTransferCommand::RunDataCompare { request }
+        }
+        DatabaseTransferRpcCommand::CancelDataCompare => {
+            let DataCompareIdRequest { compare_id } = decode_payload(body)?;
+            DatabaseTransferCommand::CancelDataCompare { compare_id }
+        }
+        DatabaseTransferRpcCommand::GetDataCompareRows => {
+            let DataCompareRpcRequest { request } = decode_payload(body)?;
+            DatabaseTransferCommand::GetDataCompareRows { request }
+        }
+        DatabaseTransferRpcCommand::GetDataCompareRow => {
+            let DataCompareRpcRequest { request } = decode_payload(body)?;
+            DatabaseTransferCommand::GetDataCompareRow { request }
+        }
+        DatabaseTransferRpcCommand::BuildDataCompareScript => {
+            let DataCompareRpcRequest { request } = decode_payload(body)?;
+            DatabaseTransferCommand::BuildDataCompareScript { request }
+        }
+        DatabaseTransferRpcCommand::ReleaseDataCompare => {
+            let DataCompareIdRequest { compare_id } = decode_payload(body)?;
+            DatabaseTransferCommand::ReleaseDataCompare { compare_id }
         }
         DatabaseTransferRpcCommand::PreviewTableImport => {
             let request: ReadTableSqlHeaderRequest = decode_payload(body)?;

@@ -17,6 +17,10 @@ import type {TableSchema} from '@/types/editor';
 import {TabularisClientProvider} from '@/contexts/TabularisClientProvider';
 import {TabularisClient} from '@/api/client';
 import {TauriTransport} from '@/api/transports/tauriTransport';
+import {getTabRequest, requestTab, type TabRequest} from '@/utils/tabRequests';
+import {createCompareConfig} from '@/utils/dataCompare';
+import {getCompareSession, updateCompareSession} from '@/utils/dataCompareStore';
+import {result as compareResult} from '../support/dataCompare';
 
 vi.mock('@tauri-apps/api/core', () => ({
     invoke: vi.fn(),
@@ -391,6 +395,130 @@ describe('EditorProvider', () => {
 
         expect(result.current.tabs).toHaveLength(1);
         expect(result.current.activeTabId).not.toBe(tabId);
+    });
+
+    it('opens a requested console once the saved tabs of its connection are in', async () => {
+        let finishLoading: (value: unknown) => void = () => {};
+        vi.mocked(invoke).mockImplementation((command) =>
+            command === 'load_editor_preferences'
+                ? new Promise((resolve) => {
+                      finishLoading = resolve;
+                  })
+                : Promise.resolve(null),
+        );
+        const {result} = renderHook(() => useEditor(), {wrapper: createWrapper('conn-1')});
+        act(() => {
+            requestTab({
+                connectionId: 'conn-1',
+                tab: {
+                    type: 'console',
+                    title: 'Sync',
+                    query: 'DELETE FROM a;',
+                    transactionMode: 'manual',
+                },
+            });
+        });
+        expect(result.current.tabs).toHaveLength(0);
+
+        await act(async () => finishLoading(null));
+
+        await waitFor(() =>
+            expect(result.current.activeTab).toMatchObject({
+                type: 'console',
+                title: 'Sync',
+                query: 'DELETE FROM a;',
+                connectionId: 'conn-1',
+                transactionMode: 'manual',
+            }),
+        );
+        expect(getTabRequest()).toBeNull();
+    });
+
+    it('leaves a tab request alone while another connection is active', async () => {
+        const {result} = renderHook(() => useEditor(), {wrapper: createWrapper('conn-1')});
+        const request: TabRequest = {
+            connectionId: 'conn-2',
+            tab: {type: 'console', title: 'Sync', query: 'SELECT 1;'},
+        };
+        act(() => requestTab(request));
+        await waitFor(() => expect(result.current.tabsLoaded).toBe(true));
+
+        expect(result.current.tabs.filter((tab) => tab.title === 'Sync')).toHaveLength(0);
+        expect(getTabRequest()).toBe(request);
+        act(() => requestTab(null));
+    });
+
+    it('gives a requested tab to the split pane, not to the editor around it', async () => {
+        vi.mocked(invoke).mockResolvedValue(null);
+        const Outer = createWrapper('conn-1');
+        const seen: Record<string, ReturnType<typeof useEditor>> = {};
+        const Probe = ({name}: {name: string}) => {
+            seen[name] = useEditor();
+            return null;
+        };
+        render(
+            <Outer>
+                <Probe name="around" />
+                <EditorProvider>
+                    <Probe name="pane" />
+                </EditorProvider>
+            </Outer>,
+        );
+        await waitFor(() => {
+            expect(seen.around.tabsLoaded).toBe(true);
+            expect(seen.pane.tabsLoaded).toBe(true);
+        });
+
+        act(() => requestTab({connectionId: 'conn-1', tab: {type: 'compare', title: 'orders ⇄'}}));
+
+        expect(seen.pane.activeTab).toMatchObject({type: 'compare', title: 'orders ⇄'});
+        expect(seen.around.tabs.filter(({type}) => type === 'compare')).toHaveLength(0);
+    });
+
+    it('drops the comparison of a closed compare tab', async () => {
+        vi.mocked(invoke).mockResolvedValue(null);
+        const {result} = renderHook(() => useEditor(), {wrapper: createWrapper('conn-1')});
+        act(() => {
+            result.current.addTab({type: 'compare', title: 'a ⇄ b'});
+            result.current.addTab({type: 'console'});
+        });
+        const tab = result.current.tabs.find(({type}) => type === 'compare');
+        act(() =>
+            updateCompareSession(tab!.id, {
+                result: {value: compareResult(), config: createCompareConfig()},
+            }),
+        );
+
+        act(() => result.current.closeTab(tab!.id));
+
+        await waitFor(() =>
+            expect(invoke).toHaveBeenCalledWith('release_data_compare', {compareId: 'run-1'}),
+        );
+        expect(getCompareSession(tab!.id).result).toBeNull();
+    });
+
+    it('stops a running comparison when a disconnect clears the tabs', async () => {
+        vi.mocked(invoke).mockResolvedValue(null);
+        let connectionId: string | null = 'conn-1';
+        const {result, rerender} = renderHook(() => useEditor(), {
+            wrapper: createWrapper(() => connectionId),
+        });
+        act(() => {
+            result.current.addTab({type: 'compare', title: 'a ⇄ b'});
+        });
+        const tab = result.current.tabs.find(({type}) => type === 'compare');
+        act(() =>
+            updateCompareSession(tab!.id, {
+                run: {compareId: 'run-2', progress: null, cancelling: false},
+            }),
+        );
+
+        connectionId = null;
+        rerender();
+
+        await waitFor(() =>
+            expect(invoke).toHaveBeenCalledWith('cancel_data_compare', {compareId: 'run-2'}),
+        );
     });
 
     it("releases a closed tab's query session on its connection", async () => {

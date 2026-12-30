@@ -276,6 +276,7 @@ impl WebEventBus {
             | "dump_progress"
             | "import_progress"
             | "table_transfer_progress"
+            | "data_compare_progress"
             | "export_progress"
             | "connection-metadata-invalidated"
             | "tabularis://plugin-activated" => Some(AuthorizationLevel::Database),

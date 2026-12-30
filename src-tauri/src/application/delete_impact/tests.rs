@@ -638,3 +638,46 @@ async fn composite_keys_of_several_rows_are_matched_row_by_row() {
     assert_eq!(db.count("lines").await, 5 - 3);
     db.finish().await;
 }
+
+/// What a delete can change, following cascades without counting a row.
+#[test]
+fn the_reach_of_a_delete_follows_the_cascades() {
+    let reach = |keys: &[(&str, &str, Option<&str>)]| {
+        let mut by_table: HashMap<String, Vec<ForeignKey>> = HashMap::new();
+        for (table, ref_table, action) in keys {
+            let key = fk(&format!("to_{ref_table}"), "c", ref_table, "id", 1, *action);
+            by_table.entry(table.to_string()).or_default().push(key);
+        }
+        let references = group_references(&by_table, None);
+        let reach = reach_of(&references, "t", None, NameRule::Exact);
+        (reach.itself, reach.others.join(","))
+    };
+    let (cascade, set_null) = (Some("CASCADE"), Some("SET NULL"));
+    let nothing = (false, String::new());
+    assert_eq!(reach(&[]), nothing);
+    assert_eq!(
+        reach(&[("t", "t", Some("NO ACTION")), ("t", "u", cascade)]),
+        nothing
+    );
+    assert_eq!(reach(&[("t", "t", cascade)]), (true, String::new()));
+    assert_eq!(reach(&[("t", "t", set_null)]), (true, String::new()));
+    assert_eq!(reach(&[("t", "t", None)]), (true, String::new()));
+    // A row that is only emptied is where it ends.
+    let keys = [
+        ("b", "t", cascade),
+        ("a", "b", set_null),
+        ("c", "a", cascade),
+    ];
+    assert_eq!(reach(&keys), (false, "a,b".to_string()));
+    // Back to the table through another one, and a cycle that isn't.
+    assert_eq!(
+        reach(&[("u", "t", cascade), ("t", "u", cascade)]),
+        (true, "u".to_string())
+    );
+    let keys = [
+        ("a", "t", cascade),
+        ("a", "b", cascade),
+        ("b", "a", cascade),
+    ];
+    assert_eq!(reach(&keys), (false, "a,b".to_string()));
+}

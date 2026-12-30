@@ -41,13 +41,13 @@ pub(super) fn is_stopped(error: &str) -> bool {
 /// returns the connection to the pool. If the run is dropped first (Stop, or
 /// an error path), the running statement is interrupted and the connection is
 /// closed rather than returned, so the next borrower never waits on it.
-pub(super) struct InFlight {
+pub(crate) struct InFlight {
     conn: Option<PoolConnection<Sqlite>>,
     stop: Arc<AtomicBool>,
 }
 
 impl InFlight {
-    pub(super) async fn new(mut conn: PoolConnection<Sqlite>) -> Result<Self, String> {
+    pub(crate) async fn new(mut conn: PoolConnection<Sqlite>) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         conn.lock_handle()
@@ -60,7 +60,7 @@ impl InFlight {
         })
     }
 
-    pub(super) fn conn(&mut self) -> &mut SqliteConnection {
+    pub(crate) fn conn(&mut self) -> &mut SqliteConnection {
         self.conn
             .as_mut()
             .expect("connection taken only by release or drop")
@@ -80,7 +80,7 @@ impl InFlight {
 
     /// Removes the progress handler and returns the connection to the pool.
     /// If the handler can't be removed, the connection is closed instead.
-    pub(super) async fn release(mut self) {
+    pub(crate) async fn release(mut self) {
         let Some(mut conn) = self.conn.take() else {
             return;
         };

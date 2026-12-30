@@ -322,28 +322,8 @@ pub(crate) fn export_select_unordered(
         .enumerate()
         .map(|(index, column)| {
             let name = dialect.quote_identifier(&column.name);
-            match reads.get(index).copied().unwrap_or(ColumnRead::Value) {
-                ColumnRead::Value => name,
-                // Reals are read as values and written by `sqlite_real`; only
-                // infinity, which the driver can't return, is read as text.
-                ColumnRead::Quoted => format!(
-                    "CASE typeof({name}) \
-                     WHEN 'text' THEN 'T' || (SELECT encoding FROM pragma_encoding) \
-                     || ':' || hex({name}) \
-                     WHEN 'real' THEN CASE WHEN abs({name}) = 9e999 \
-                     THEN CASE WHEN {name} > 0 THEN '9e999' ELSE '-9e999' END \
-                     ELSE {name} END \
-                     ELSE quote({name}) END AS {name}"
-                ),
-                ColumnRead::Text if dialect.postgres => format!("{name}::text AS {name}"),
-                ColumnRead::Text => format!("CAST({name} AS CHAR) AS {name}"),
-                // NULL stays NULL, apart from an empty value. See
-                // [`check_hex_reads`] for the marker.
-                ColumnRead::Hex => format!(
-                    "CASE WHEN {name} IS NULL THEN NULL \
-                     ELSE IFNULL(HEX({name}), '{HEX_TOO_LARGE}') END AS {name}"
-                ),
-            }
+            let read = reads.get(index).copied().unwrap_or(ColumnRead::Value);
+            read_expression(&name, read, dialect.postgres)
         })
         .collect::<Vec<_>>();
     let list = if selected.is_empty() {
@@ -352,6 +332,33 @@ pub(crate) fn export_select_unordered(
         selected.join(", ")
     };
     format!("SELECT {list} FROM {}", dialect.table_ref(schema, table))
+}
+
+/// The `SELECT` item that reads a column (its quoted `name`) the way `read`
+/// says, named after the column.
+pub(crate) fn read_expression(name: &str, read: ColumnRead, postgres: bool) -> String {
+    match read {
+        ColumnRead::Value => name.to_string(),
+        // Reals are read as values and written by `sqlite_real`; only
+        // infinity, which the driver can't return, is read as text.
+        ColumnRead::Quoted => format!(
+            "CASE typeof({name}) \
+             WHEN 'text' THEN 'T' || (SELECT encoding FROM pragma_encoding) \
+             || ':' || hex({name}) \
+             WHEN 'real' THEN CASE WHEN abs({name}) = 9e999 \
+             THEN CASE WHEN {name} > 0 THEN '9e999' ELSE '-9e999' END \
+             ELSE {name} END \
+             ELSE quote({name}) END AS {name}"
+        ),
+        ColumnRead::Text if postgres => format!("{name}::text AS {name}"),
+        ColumnRead::Text => format!("CAST({name} AS CHAR) AS {name}"),
+        // NULL stays NULL, apart from an empty value. See
+        // [`check_hex_reads`] for the marker.
+        ColumnRead::Hex => format!(
+            "CASE WHEN {name} IS NULL THEN NULL \
+             ELSE IFNULL(HEX({name}), '{HEX_TOO_LARGE}') END AS {name}"
+        ),
+    }
 }
 
 /// Stands for a value whose `HEX()` is longer than the server's

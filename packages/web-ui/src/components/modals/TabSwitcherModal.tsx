@@ -1,6 +1,6 @@
 import {useEffect, useId, useRef} from 'react';
 import {useTranslation} from 'react-i18next';
-import {X, FileCode, Network, BookOpen} from 'lucide-react';
+import {X, FileCode, GitCompareArrows, Network, BookOpen} from 'lucide-react';
 import {Table as TableIcon} from 'lucide-react';
 import type {Tab} from '@/types/editor';
 import {getTabSwitcherRowClassName} from '@/utils/tabScroll';
@@ -84,6 +84,8 @@ export const TabSwitcherModal = ({
                                     <BookOpen size={14} className="text-accent-warning shrink-0" />
                                 ) : tab.type === 'query_builder' ? (
                                     <Network size={14} className="text-accent-secondary shrink-0" />
+                                ) : tab.type === 'compare' ? (
+                                    <GitCompareArrows size={14} className="text-accent shrink-0" />
                                 ) : (
                                     <FileCode size={14} className="text-accent-success shrink-0" />
                                 )}

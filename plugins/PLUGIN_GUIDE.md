@@ -2537,6 +2537,75 @@ that prefix). Answer `-32601` Method not found when you can't.
 
 ---
 
+### Data Compare
+
+**Compare data** matches the rows of two tables by key and writes a script that
+makes the target match the source. It never runs the script. Your driver needs
+nothing new, but how you send values decides what the script may contain.
+
+- **Which drivers:** every SQL driver can be a side of a comparison; one that
+  declares `table_export: false` is refused. A script is written for a target
+  with `sql_dialect` `"postgres"`, `"mysql"` or `"sqlite"` that isn't
+  `readonly`.
+- **Columns:** `get_columns` decides how values are compared and written:
+  `data_type`, `is_pk`, `is_nullable`, `is_generated`, `is_auto_increment`,
+  `character_maximum_length`, `numeric_scale` and `full_type` (or a `data_type`
+  with its modifiers, `decimal(10,2)`, `timestamp(3)`). A scale you don't report
+  counts as not known. A `NULL` is only written into a column with
+  `is_nullable: true`.
+- **Foreign keys:** when rows would be deleted, `get_all_foreign_keys_batch`
+  tells which other rows go with them. Report `on_delete`: the user is warned
+  about the tables that refer to this one, and no delete is written for a table
+  whose rows refer to each other. Without an answer there is no warning.
+- **Schemas:** with `schemas: false` a request that names a schema is refused.
+  The database is the one the request names, or the connection's own.
+- **Lossless reads:** with `table_copy` and `sql_dialect: "postgres"` rows come
+  from `read_rows`, in one snapshot. See [Table copy](#table-copy-optional).
+
+Any other plugin is read through `execute_read_only_query` when it declares
+`read_only_queries` and isn't `readonly`, else through `execute_query`: 1000
+rows per page, ordered by the key. The host adds a
+`CASE WHEN <column> IS NULL THEN 1 ELSE 0 END` item for each nullable column,
+to tell `NULL` from a value you had to send as JSON `null` (NaN, infinity, a
+type you don't decode). Return the items in the order they were asked for. As
+for an export, paging must be deterministic and report `pagination.has_more`
+correctly.
+
+The host can't tell a value you rounded or shifted from one that is right. One
+it doesn't know to be exact is still compared, but its row is left out of the
+script when that value would be written, and the user gets one warning that names
+the columns. In a key such a value could find the wrong row, so there is no
+script at all. These are known to be exact:
+
+| Column | Sent as |
+|--------|---------|
+| Integer | a JSON number below 2^53, or a string |
+| Decimal | a string, with all its decimals when it has more than 15 digits; or a JSON number when the digits before the point and the reported scale are 15 at most |
+| Double | a JSON number or a string, with enough digits to read back as the same double (up to 17) |
+| Four-byte float | the same; for the MySQL dialect only with more than six digits, which is all MySQL prints |
+| Moment (`timestamptz`, MySQL's `TIMESTAMP`) | a string with an offset or `Z` |
+| Date and time without a zone | a string without an offset |
+| Any time or moment | with as many decimals as the column keeps: `10:00:00.120000` in a `timestamp(6)`, `10:00:00` in a `datetime` |
+| JSON | the document as text; as an object or array only without numbers that a double rounds |
+| Binary | `BLOB:<size>:<mime>:<base64>`; with fewer bytes than `<size>` it is compared by its size and its beginning, and never written |
+| Text, UUID and any other type | a string |
+
+In the SQLite dialect every string and every double is exact, and so is an
+integer below 2^53.
+
+Pages aren't one snapshot. When a row is deleted while the table is read, the
+rows after it move forward, and one of them can be on no page. The same happens
+when the order of two rows isn't defined, because their keys are equal for the
+database. So when a table took more than one page and rows of it seem to be
+missing, the host asks for their keys: `WHERE "id" IN (…)`, or `OR` for a key of
+several columns, with up to 200 keys per query. A row it finds then is left out
+and reported, not deleted by the script. Each query also asks for a key that was
+read before. When that one isn't found, or the keys can't be written exactly,
+nothing is certain and there is no script. `read_rows` doesn't have this
+problem.
+
+---
+
 ### Whole-database SQL transfers (optional)
 
 The host negotiates complete database transfers through runtime RPCs, without

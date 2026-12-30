@@ -333,6 +333,7 @@ Every release is documented in [CHANGELOG.md](./CHANGELOG.md).
 - **Context Actions:** Show data, count rows, modify schema, duplicate/delete tables.
 - **SQL Dump & Import:** Export and restore databases with a single flow.
 - **Table Export & Import:** Save one table, its structure and rows, as a SQL file and import it into any connection that uses the same driver, from the sidebar or the command palette.
+- **Data Compare:** Compare the rows of two tables, across connections and database types, see what was added, changed or removed, and build the SQL script that brings the target in line. It opens in the editor for you to review and run.
 
 ### SQL Editor
 
@@ -524,12 +525,12 @@ pnpm tauri build
 - [x] [JSON/JSONB Editor & Viewer](https://github.com/TabularisDB/tabularis/issues/24)
 - [x] [SQL Formatting / Prettier](https://github.com/TabularisDB/tabularis/issues/23)
 - [x] [Visual Explain Analyze](https://github.com/TabularisDB/tabularis/issues/22)
+- [x] [Data Compare / Diff Tool](https://github.com/TabularisDB/tabularis/issues/21)
 - [x] [Plugin System](https://github.com/TabularisDB/tabularis/issues/19)
 - [x] [Query History](https://github.com/TabularisDB/tabularis/issues/18)
 - [ ] [[Feat]: Tabularis CLI for saved connections, SQL and automation (tracking)](https://github.com/TabularisDB/tabularis/issues/2054)
 - [ ] [UI design system & visual identity — call for contributors](https://github.com/TabularisDB/tabularis/issues/195)
 - [ ] [Feature: Remote Control](https://github.com/TabularisDB/tabularis/issues/46)
-- [ ] [Data Compare / Diff Tool](https://github.com/TabularisDB/tabularis/issues/21)
 - [ ] [Team Collaboration](https://github.com/TabularisDB/tabularis/issues/20)
 - [ ] [Better SQLite Support](https://github.com/TabularisDB/tabularis/issues/17)
 - [ ] [Better PostgreSQL Support](https://github.com/TabularisDB/tabularis/issues/16)

@@ -19,6 +19,7 @@ const labels = {
     countRows: 'Count rows',
     exportTableToSql: 'Export table to SQL...',
     importTableFromSql: 'Import table from SQL...',
+    compareData: 'Compare data…',
     navigationCategory: 'Navigation',
     connectionCategory: 'Connection',
     editorCategory: 'Editor',
@@ -180,6 +181,19 @@ describe('createBuiltInCommandItems', () => {
             expect.arrayContaining(['table.import-from-sql']),
         );
         expect(ids({importTable: {run: vi.fn()}})).not.toContain('table.export-to-sql');
+    });
+
+    it('starts a data comparison from the selected table (compare data)', async () => {
+        const run = vi.fn();
+        const items = (command?: {description?: string; run: () => void}) =>
+            createBuiltInCommandItems(createScope(), labels, modals(), getShortcut, undefined, {
+                compareData: command,
+            });
+        expect(items().map((item) => item.id)).not.toContain('table.compare-data');
+        const item = findItem(items({description: 'orders', run}), 'table.compare-data');
+        expect(item).toMatchObject({title: 'Compare data…', description: 'orders'});
+        await item.primaryAction.execute();
+        expect(run).toHaveBeenCalledTimes(1);
     });
 
     it('should omit contextual commands outside their context', () => {

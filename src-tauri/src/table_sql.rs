@@ -645,6 +645,19 @@ impl<'a> Scanner<'a> {
         None
     }
 
+    /// Reads the whole of `text` and passes on each code character: the ones
+    /// outside quotes and comments.
+    pub(crate) fn each_code_char(&mut self, text: &str, mut on_char: impl FnMut(char)) {
+        let mut at = 0;
+        while at < text.len() {
+            let (len, code) = self.step(text, at);
+            if let Some(ch) = code {
+                on_char(ch);
+            }
+            at += len;
+        }
+    }
+
     /// Reads from byte `at` of `text`. Returns how many bytes it read and,
     /// when they are a plain code character (not part of a quote or a
     /// comment), that character.
@@ -756,6 +769,12 @@ impl<'a> Scanner<'a> {
             }
         }
     }
+}
+
+/// Whether `text` opens a comment MySQL or MariaDB would run as code.
+pub(crate) fn has_executable_comment(text: &str) -> bool {
+    text.match_indices("/*")
+        .any(|(at, _)| executable_comment(&text[at..]).is_some())
 }
 
 /// The opener of the MySQL or MariaDB executable comment `text` starts with.

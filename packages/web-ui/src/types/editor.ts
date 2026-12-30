@@ -4,6 +4,7 @@ import type {OrderByClause, WhereCondition} from '@/utils/visualQuery';
 import type {GridHistory, PendingOriginalValuesMap} from '@/utils/gridUndo';
 import type {FilterCombinator, StructuredFilter} from '@/utils/filterBar';
 import type {LinkedFileRef} from './linkedFolders';
+import type {CompareConfig} from '@/utils/dataCompare';
 import type {TransactionMode} from '@/utils/transactionMode';
 
 export type {ForeignKey};
@@ -129,6 +130,7 @@ export interface Tab {
         | 'notebook'
         | 'users'
         | 'sessions'
+        | 'compare'
         | 'plugin-workspace';
     query: string;
     result: QueryResult | null;
@@ -172,6 +174,8 @@ export interface Tab {
      * `schema` — unlike MySQL's flat multi-db mode, which reuses `schema` to
      * hold the database name, this driver needs both at once. */
     database?: string;
+    /** What a `compare` tab compares. Its result stays in memory only. */
+    compareConfig?: CompareConfig;
     readOnly?: boolean; // Hides the Run button (e.g. for definition views)
     materialized?: boolean; // Grid data is read-only (e.g. materialized views: only REFRESH writes)
     results?: QueryResultEntry[];

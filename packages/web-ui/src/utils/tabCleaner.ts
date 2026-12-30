@@ -1,5 +1,6 @@
 import type {Tab} from '@/types/editor';
 import {normalizeAutoRefreshInterval} from './autoRefresh';
+import {normalizeCompareConfig} from './dataCompare';
 
 /**
  * Interface representing a cleaned tab with only persistent data
@@ -34,6 +35,7 @@ export interface CleanedTab {
     sourceFileLink?: Tab['sourceFileLink'];
     pinned?: boolean;
     transactionMode?: Tab['transactionMode'];
+    compareConfig?: Tab['compareConfig'];
 }
 
 /**
@@ -87,6 +89,7 @@ export function cleanTabForStorage(tab: Tab): CleanedTab {
         sourceFileLink: tab.sourceFileLink,
         pinned: tab.pinned,
         transactionMode: tab.transactionMode,
+        ...(tab.compareConfig ? {compareConfig: tab.compareConfig} : {}),
     };
 }
 
@@ -124,5 +127,8 @@ export function restoreTabFromStorage(cleanedTab: Partial<Tab>): Tab {
         selectedRows: undefined,
         notebookId: cleanedTab.notebookId,
         notebookState: undefined,
+        ...(cleanedTab.type === 'compare'
+            ? {compareConfig: normalizeCompareConfig(cleanedTab.compareConfig)}
+            : {}),
     };
 }

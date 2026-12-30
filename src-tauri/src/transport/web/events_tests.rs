@@ -159,6 +159,7 @@ fn declares_authorization_for_required_event_groups() {
         "dump_progress",
         "import_progress",
         "table_transfer_progress",
+        "data_compare_progress",
         "export_progress",
         "plugin-install-progress",
         "ai://pending_approval",

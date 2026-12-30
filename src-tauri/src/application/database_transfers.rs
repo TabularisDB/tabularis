@@ -1,8 +1,12 @@
 use super::connection_files::GeneratedFile;
+use super::data_compare::{self, CompareStore};
 use super::file_transfers::{ClaimedUpload, FileTransferStore};
 use super::table_row_transfers;
 use super::table_transfers::{check_hex_reads, column_reads, export_select_unordered, render_row};
 use crate::commands::{register_abort_handle, unregister_abort_handle, AbortHandleMap};
+use crate::data_compare::model::{
+    CompareRowRequest, CompareRowsRequest, CompareScriptRequest, DataCompareRequest,
+};
 use crate::drivers::driver_trait::{DatabaseDriver, DatabaseSqlCapabilities, SqlDialect};
 use crate::drivers::sql_syntax::SqlSyntax;
 use crate::drivers::{mysql, sqlite};
@@ -66,6 +70,27 @@ pub enum DatabaseTransferCommand {
     },
     CancelTableTransfer {
         transfer_id: String,
+    },
+    PlanDataCompare {
+        request: DataCompareRequest,
+    },
+    RunDataCompare {
+        request: DataCompareRequest,
+    },
+    CancelDataCompare {
+        compare_id: String,
+    },
+    GetDataCompareRows {
+        request: CompareRowsRequest,
+    },
+    GetDataCompareRow {
+        request: CompareRowRequest,
+    },
+    BuildDataCompareScript {
+        request: CompareScriptRequest,
+    },
+    ReleaseDataCompare {
+        compare_id: String,
     },
     PreviewTableImport {
         connection_id: String,
@@ -143,6 +168,8 @@ pub struct DumpCancellationState {
     pub handles: Arc<Mutex<AbortHandleMap>>,
     /// Cooperative cancel flags of running table transfers, by job key.
     pub table_transfers: Arc<Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>>,
+    /// Running and finished comparisons of "Compare data".
+    pub data_compares: Arc<CompareStore>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -248,6 +275,33 @@ pub async fn execute(
         }
         DatabaseTransferCommand::CancelTableTransfer { transfer_id } => {
             table_row_transfers::cancel(state, session_id, &transfer_id)?;
+            Ok(serde_json::Value::Null)
+        }
+        DatabaseTransferCommand::PlanDataCompare { request } => {
+            json(data_compare::plan(runtime, session_id, request).await?)
+        }
+        DatabaseTransferCommand::RunDataCompare { request } => {
+            json(data_compare::run(runtime, &state.data_compares, session_id, request).await?)
+        }
+        DatabaseTransferCommand::CancelDataCompare { compare_id } => {
+            state.data_compares.cancel(session_id, &compare_id)?;
+            Ok(serde_json::Value::Null)
+        }
+        DatabaseTransferCommand::GetDataCompareRows { request } => json(data_compare::rows(
+            &state.data_compares,
+            session_id,
+            &request,
+        )?),
+        DatabaseTransferCommand::GetDataCompareRow { request } => json(data_compare::row(
+            &state.data_compares,
+            session_id,
+            &request,
+        )?),
+        DatabaseTransferCommand::BuildDataCompareScript { request } => {
+            json(data_compare::script(&state.data_compares, session_id, request).await?)
+        }
+        DatabaseTransferCommand::ReleaseDataCompare { compare_id } => {
+            state.data_compares.release(session_id, &compare_id);
             Ok(serde_json::Value::Null)
         }
         DatabaseTransferCommand::PreviewTableImport {
@@ -589,6 +643,7 @@ pub fn cancel_session_jobs(state: &DumpCancellationState, session_id: Uuid) {
         handle.abort();
     }
     super::table_row_transfers::cancel_session_transfers(state, session_id);
+    state.data_compares.end_session(session_id);
 }
 
 #[derive(Clone, Copy)]

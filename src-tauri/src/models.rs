@@ -731,7 +731,7 @@ pub struct TableInfo {
     pub comment: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TableColumn {
     pub name: String,
     pub data_type: String,

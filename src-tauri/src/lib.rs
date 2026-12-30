@@ -43,6 +43,7 @@ pub mod connection_cache;
 #[cfg(test)]
 pub mod connection_cache_tests;
 pub mod connection_import;
+pub mod data_compare;
 pub mod database_backup;
 
 pub mod connection_migrations;

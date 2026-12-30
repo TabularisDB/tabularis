@@ -252,6 +252,67 @@ async fn load_references(
     Some((references, incomplete))
 }
 
+/// The tables a delete from `table` can change, by the `ON DELETE` rules of the
+/// foreign keys that lead to it, however many cascades away.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Reach {
+    /// `table` itself: rows that refer to a deleted one, directly or through
+    /// another table. Also when the driver doesn't say what happens to them.
+    pub itself: bool,
+    /// The names of the others, sorted.
+    pub others: Vec<String>,
+}
+
+/// What a delete from `table` can change besides its own rows. Nothing is
+/// counted and no row is read. `None` when the foreign keys can't be read.
+pub(crate) async fn reach(
+    driver: &dyn DatabaseDriver,
+    params: &ConnectionParams,
+    table: &str,
+    schema: Option<&str>,
+) -> Option<Reach> {
+    let capabilities = &driver.manifest().capabilities;
+    let dialect = DumpDialect::from_capabilities(&params.driver, capabilities);
+    let rule = NameRule::for_dialect(capabilities.sql_dialect);
+    let load = load_references(driver, params, &dialect, schema, rule);
+    let (references, _) = tokio::time::timeout(TIMEOUT, load).await.ok()??;
+    Some(reach_of(&references, table, schema, rule))
+}
+
+fn reach_of(references: &[Reference], table: &str, schema: Option<&str>, rule: NameRule) -> Reach {
+    let mut reach = Reach::default();
+    let mut followed: Vec<(&str, Option<&str>)> = vec![(table, schema)];
+    let mut next = 0;
+    while let Some(&(parent, parent_schema)) = followed.get(next) {
+        next += 1;
+        for reference in incoming(references, parent, parent_schema, rule) {
+            // A key that blocks the delete changes nothing.
+            if reference.action == DeleteAction::Block {
+                continue;
+            }
+            let (child, child_schema) = (reference.table.as_str(), reference.schema.as_deref());
+            if rule.same(child, table) && rule.same_schema(child_schema, schema) {
+                reach.itself = true;
+                continue;
+            }
+            if reference.action == DeleteAction::Unknown {
+                continue;
+            }
+            if !reach.others.iter().any(|name| name == child) {
+                reach.others.push(child.to_string());
+            }
+            let known = followed
+                .iter()
+                .any(|(name, s)| rule.same(name, child) && rule.same_schema(*s, child_schema));
+            if reference.action == DeleteAction::Cascade && !known {
+                followed.push((child, child_schema));
+            }
+        }
+    }
+    reach.others.sort();
+    reach
+}
+
 /// Counts every path of references breadth-first, following cascades only.
 async fn count_paths(
     driver: &dyn DatabaseDriver,
