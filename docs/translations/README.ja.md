@@ -347,7 +347,7 @@ tabularis --mcp
 - Claude Code
 - Codex
 - Grok Build (Cursor)
-- Windsurf
+- Devin Desktop (Windsurf)
 - Antigravity
 
 既定では読み取りクエリは確認なしで実行されます。書き込み、スキーマの変更、分類できない文には Tabularis での承認が必要です。MCP の読み取り専用モードを全体または接続ごとに有効にすると、これらの操作を禁止できます。
