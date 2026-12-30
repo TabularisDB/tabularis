@@ -14,11 +14,18 @@ pub async fn dump_triggers(params: &ConnectionParams, tables: &[String]) -> Resu
     // case-insensitively, so a dump can name a table in a different case than
     // the catalog stores (`ORDERS` for `orders`). Match the triggers the same
     // way, or every trigger of that table is dropped on restore and not remade.
-    let case_insensitive = fetch_one_row(&pool, text, "SELECT @@lower_case_table_names", &[])
-        .await
-        .ok()
-        .and_then(|row| mysql_row_str(&row, 0).trim().parse::<i64>().ok())
-        .is_some_and(|names| names != 0);
+    // `@@lower_case_table_names` is a BIGINT; cast it to text so the row reader,
+    // which only decodes string columns, does not fall back to an empty string.
+    let case_insensitive = fetch_one_row(
+        &pool,
+        text,
+        "SELECT CAST(@@lower_case_table_names AS CHAR)",
+        &[],
+    )
+    .await
+    .ok()
+    .and_then(|row| mysql_row_str(&row, 0).trim().parse::<i64>().ok())
+    .is_some_and(|names| names != 0);
     // Triggers of the same event fire in `action_order`, which is the order
     // they are created in.
     let query = "SELECT trigger_name, event_object_table FROM information_schema.triggers \
