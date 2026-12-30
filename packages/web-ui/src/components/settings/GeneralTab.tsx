@@ -130,10 +130,10 @@ export function GeneralTab() {
                             }
                             options={[
                                 {value: 'logo', label: t('settings.titleBarItemsLogo')},
-                                {value: 'connection', label: t('columnUsage.scopeConnection')},
-                                {value: 'database', label: t('columnUsage.scopeDatabase')},
-                                {value: 'schema', label: t('columnUsage.scopeSchema')},
-                                {value: 'table', label: t('commandPalette.categories.table')},
+                                {value: 'connection', label: t('settings.titleBarItemsConnection')},
+                                {value: 'database', label: t('settings.titleBarItemsDatabase')},
+                                {value: 'schema', label: t('settings.titleBarItemsSchema')},
+                                {value: 'table', label: t('settings.titleBarItemsTable')},
                             ]}
                         />
                     </SettingRow>

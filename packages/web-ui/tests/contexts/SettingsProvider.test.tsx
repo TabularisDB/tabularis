@@ -2,7 +2,7 @@ import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
 import {renderHook, waitFor, act} from '@testing-library/react';
 import {SettingsProvider} from '@/contexts/SettingsProvider';
 import {useSettings} from '@/hooks/useSettings';
-import {invoke} from '@tauri-apps/api/core';
+import {invoke, isTauri} from '@tauri-apps/api/core';
 import {listen, type EventCallback} from '@tauri-apps/api/event';
 import React from 'react';
 import type {Settings} from '@/contexts/SettingsContext';
@@ -873,6 +873,7 @@ describe('SettingsProvider', () => {
     });
 
     it('follows title bar settings changed in another window', async () => {
+        vi.mocked(isTauri).mockReturnValue(true);
         const wrapper = ({children}: {children: React.ReactNode}) =>
             React.createElement(SettingsProvider, null, children);
         const {result} = renderHook(() => useSettings(), {wrapper});
@@ -903,6 +904,7 @@ describe('SettingsProvider', () => {
     });
 
     it('catches a title bar change made before it was listening', async () => {
+        vi.mocked(isTauri).mockReturnValue(true);
         let saved = {overlayTitleBar: false};
         vi.mocked(invoke).mockImplementation((cmd: string) =>
             cmd === 'get_config'
@@ -921,7 +923,20 @@ describe('SettingsProvider', () => {
         await waitFor(() => expect(result.current.settings.overlayTitleBar).toBe(true));
     });
 
+    it('does not follow the title bar outside the desktop app', async () => {
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(SettingsProvider, null, children);
+        const {result} = renderHook(() => useSettings(), {wrapper});
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+        expect(eventHandlers).not.toHaveProperty(['tabularis://title-bar-changed']);
+        expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'get_config')).toHaveLength(
+            1,
+        );
+    });
+
     it('ignores an older title bar read that finishes last', async () => {
+        vi.mocked(isTauri).mockReturnValue(true);
         const reads: ((config: Partial<Settings>) => void)[] = [];
         vi.mocked(invoke).mockResolvedValueOnce({overlayTitleBar: false});
         const wrapper = ({children}: {children: React.ReactNode}) =>

@@ -187,7 +187,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
                 startup_config.window_decorations.as_ref(),
             );
             crate::transport::desktop::window_decorations::merge_title_bar_if_enabled(
-                &app.handle(),
+                app.webview_windows().into_values(),
                 &startup_config,
             );
             // Restore the main window's last normal size and position.

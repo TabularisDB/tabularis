@@ -183,7 +183,6 @@ fn lets_every_session_follow_shared_catalog_and_ui_state_changes() {
     for event in [
         "theme-catalog-changed",
         "ui-state://changed",
-        "tabularis://title-bar-changed",
         "tabularis://plugin-installed",
         "tabularis://ai-providers-changed",
     ] {

@@ -94,8 +94,8 @@ describe('GeneralTab', () => {
 
         Object.assign(overlayTitleBar, {supported: true, enabled: true});
         render(<GeneralTab />);
-        const connection = screen.getByRole('button', {name: 'columnUsage.scopeConnection'});
-        const schema = screen.getByRole('button', {name: 'columnUsage.scopeSchema'});
+        const connection = screen.getByRole('button', {name: 'settings.titleBarItemsConnection'});
+        const schema = screen.getByRole('button', {name: 'settings.titleBarItemsSchema'});
         expect(connection).toHaveAttribute('aria-pressed', 'true');
         expect(schema).toHaveAttribute('aria-pressed', 'false');
         fireEvent.click(connection);

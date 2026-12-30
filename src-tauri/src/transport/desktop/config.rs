@@ -53,9 +53,15 @@ pub fn save_config(app: AppHandle, config: AppConfig) -> Result<(), String> {
         );
     }
     if overlay_title_bar_changed {
-        crate::transport::desktop::window_decorations::apply_title_bar(&app, &saved);
+        crate::transport::desktop::window_decorations::apply_title_bar(
+            app.webview_windows().into_values(),
+            &saved,
+        );
     } else if window_decorations_changed {
-        crate::transport::desktop::window_decorations::merge_title_bar_if_enabled(&app, &saved);
+        crate::transport::desktop::window_decorations::merge_title_bar_if_enabled(
+            app.webview_windows().into_values(),
+            &saved,
+        );
     }
     if window_decorations_changed || overlay_title_bar_changed || title_bar_items_changed {
         // The other windows have loaded their settings already.

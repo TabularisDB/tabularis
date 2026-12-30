@@ -66,7 +66,7 @@ pub async fn open_connection_window(
         .build()
         .map_err(|e| format!("Failed to create connection window: {}", e))?;
     crate::transport::desktop::window_decorations::merge_title_bar_if_enabled(
-        &app,
+        [window.clone()],
         &crate::config::get_cached_config(),
     );
 

@@ -11,6 +11,7 @@ import {
     getFontCSS,
 } from '@/utils/settings';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
+import {detectPlatformEnvironment} from '@/platform/environment';
 import {resolveAutoLanguage} from '@/i18n/language';
 import {useTheme} from '@/hooks/useTheme';
 
@@ -320,7 +321,7 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
 
     // The backend restyles the title bar of every window, so each page has to follow.
     useEffect(() => {
-        if (isLoading) return;
+        if (isLoading || detectPlatformEnvironment() !== 'tauri') return;
         let latestRefresh = 0;
         const refresh = () => {
             const current = ++latestRefresh;

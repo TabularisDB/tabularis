@@ -1,6 +1,6 @@
 use crate::config::{get_cached_config, AppConfig, WindowDecorationsMode};
 #[cfg(feature = "desktop")]
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 
 #[cfg(target_os = "linux")]
 const TILING_SESSION_VARIABLES: &[&str] = &[
@@ -55,25 +55,31 @@ fn shows_main_layout(label: &str) -> bool {
 /// Merges the title bar if the setting asks for it, and otherwise leaves the windows
 /// alone. Needed for new windows and after `apply_to_all_windows`, which resets the style.
 #[cfg(feature = "desktop")]
-pub fn merge_title_bar_if_enabled<R: Runtime>(app: &AppHandle<R>, config: &AppConfig) {
+pub fn merge_title_bar_if_enabled<R: Runtime>(
+    windows: impl IntoIterator<Item = WebviewWindow<R>>,
+    config: &AppConfig,
+) {
     if overlay_title_bar_enabled(config) {
-        apply_title_bar(app, config);
+        apply_title_bar(windows, config);
     }
 }
 
-/// Switches the title bar of the main layout windows. No-op outside macOS.
+/// Switches the title bar of those windows that show the main layout. No-op outside macOS.
 #[cfg(feature = "desktop")]
-pub fn apply_title_bar<R: Runtime>(app: &AppHandle<R>, config: &AppConfig) {
+pub fn apply_title_bar<R: Runtime>(
+    windows: impl IntoIterator<Item = WebviewWindow<R>>,
+    config: &AppConfig,
+) {
     let overlay = overlay_title_bar_enabled(config);
-    for (label, window) in app.webview_windows() {
-        if !shows_main_layout(&label) {
+    for window in windows {
+        if !shows_main_layout(window.label()) {
             continue;
         }
         #[cfg(target_os = "macos")]
         if let Err(error) = set_macos_title_bar(&window, overlay) {
             log::warn!(
                 "Failed to set the title bar style for window '{}': {}",
-                label,
+                window.label(),
                 error
             );
         }
@@ -83,10 +89,7 @@ pub fn apply_title_bar<R: Runtime>(app: &AppHandle<R>, config: &AppConfig) {
 }
 
 #[cfg(all(feature = "desktop", target_os = "macos"))]
-fn set_macos_title_bar<R: Runtime>(
-    window: &tauri::WebviewWindow<R>,
-    overlay: bool,
-) -> tauri::Result<()> {
+fn set_macos_title_bar<R: Runtime>(window: &WebviewWindow<R>, overlay: bool) -> tauri::Result<()> {
     use objc2_app_kit::{NSWindow, NSWindowTitleVisibility};
 
     let target = window.clone();
