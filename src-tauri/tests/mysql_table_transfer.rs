@@ -1034,8 +1034,11 @@ async fn database_dump_restores_triggers() {
         // With `lower_case_table_names` not 0 the server resolves a differently
         // cased table name, so a dump that requests `ORDERS` must still carry
         // the triggers of `orders`.
-        let lower_case_names: i64 = text_rows(&mut connection, "SELECT @@lower_case_table_names")
-            .await[0][0]
+        let lower_case_names: i64 = text_rows(
+            &mut connection,
+            "SELECT CAST(@@lower_case_table_names AS CHAR)",
+        )
+        .await[0][0]
             .as_deref()
             .unwrap_or("0")
             .parse()
