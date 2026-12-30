@@ -96,6 +96,16 @@ const quoteDbmlIdent = (name: string): string =>
     /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `"${name}"`;
 
 /**
+ * DBML reads a bare type only when it is a name with plain arguments, such as
+ * `decimal(10,2)` or `int[]`. Anything else (`int unsigned`, `record<user>`,
+ * an enum with its values) has to be quoted as a whole.
+ */
+const quoteDbmlType = (type: string): string =>
+    /^[A-Za-z_][\w.]*(\([\w,]*\))?(\[\])*$/.test(type)
+        ? type
+        : `"${type.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+
+/**
  * Builds a DBML schema (https://dbml.dbdiagram.io) from the ER diagram data.
  *
  * Unlike Mermaid, DBML expresses relationships at column level, so a foreign
@@ -117,7 +127,7 @@ export const generateDbml = (nodes: Node[], edges: Edge[]): string => {
         const lines: string[] = [`Table ${quoteDbmlIdent(tableName)} {`];
 
         for (const column of columns) {
-            const type = column.type ?? 'unknown';
+            const type = quoteDbmlType(column.type ?? 'unknown');
             const settings = !isComposite && column.isPk ? ' [pk]' : '';
             lines.push(`  ${quoteDbmlIdent(column.name)} ${type}${settings}`);
         }
