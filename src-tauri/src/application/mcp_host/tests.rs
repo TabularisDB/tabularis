@@ -188,7 +188,7 @@ fn builds_claude_code_manual_command() {
 #[cfg(not(windows))]
 #[test]
 fn unix_manual_command_quotes_executable_for_both_clients() {
-    for client_id in ["codex", "claude_code"] {
+    for client_id in ["codex", "grok", "claude_code"] {
         for executable in [
             "/Applications/My App/tabularis",
             "/Applications/Bob's App/tabularis",
