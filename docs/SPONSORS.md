@@ -85,6 +85,24 @@ Interested in sponsoring? [Get in touch →](https://tabularis.dev/sponsors)
 
 ---
 
+## CodeRabbit
+
+<a href="https://www.coderabbit.ai/oss?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/coderabbit.svg" height="40" alt="CodeRabbit" style="background:#ffffff;padding:6px;" /></a>
+
+**Automated code reviews for Tabularis pull requests.**
+
+🔗 [https://www.coderabbit.ai/oss](https://www.coderabbit.ai/oss?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)
+
+- 📋 Read a summary of the changes before opening the diff
+- 🔍 See review comments next to the lines they concern
+- 💬 Ask follow-up questions in the pull request
+- 🔄 Get fresh feedback when a contributor pushes a fix
+
+> **Free code reviews for open source**
+> Maintainers can install CodeRabbit on a public GitHub or GitLab repository to get pull request reviews for free.
+
+---
+
 ## Blacksmith
 
 <a href="https://www.blacksmith.sh/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/blacksmith.svg" height="40" alt="Blacksmith" /></a>
@@ -253,6 +271,51 @@ Interested in sponsoring? [Get in touch →](https://tabularis.dev/sponsors)
 
 > **Free code signing for open source**
 > SignPath Foundation issues free code signing certificates to qualifying open source projects. Apply through their program and ship signed releases without buying a certificate.
+
+---
+
+## Zeny
+
+<a href="https://zeny.gg/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/zeny.svg" height="40" alt="Zeny" /></a>
+
+**A multi-purpose Discord Bot — Done Right**
+
+🔗 [https://zeny.gg/](https://zeny.gg/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)
+
+- 🛡️ AutoMod, anti-raid measures and member verification
+- 💬 Tickets with transcripts and modmail for community support
+- 👋 Welcome messages, onboarding and role management
+- ⚙️ Social feeds, scheduled posts and custom Lua automations
+
+---
+
+## Nitrokey
+
+<a href="https://www.nitrokey.com/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/nitrokey.svg" height="40" alt="Nitrokey" style="background:#ffffff;padding:6px;" /></a>
+
+**Open-source FIDO2 security keys, used to test hardware-backed SSH connections in Tabularis.**
+
+🔗 [https://www.nitrokey.com](https://www.nitrokey.com/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)
+
+- 🔑 FIDO2 security keys for SSH, passkeys and two-factor authentication
+- 🧪 Used to test SSH tunnels with hardware-backed keys in Tabularis
+- 👆 PIN and touch confirmation handled directly in the Tabularis app
+- 🔍 Open-source hardware and firmware, open to independent review
+- ❤️ Supporting Tabularis as a sponsor
+
+---
+
+## Exa
+
+<a href="https://exa.ai/?utm_source=github&utm_medium=readme&utm_campaign=oss_builder_grant&utm_content=oss_80e07d4ec09ec7bdee4f4f347bfe408c" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/exa.svg" height="40" alt="Exa" style="background:#ffffff;padding:6px;" /></a>
+
+**Web search for AI applications. Exa supports Tabularis with API credits through Exa for Open Source.**
+
+🔗 [exa.ai](https://exa.ai/?utm_source=github&utm_medium=readme&utm_campaign=oss_builder_grant&utm_content=oss_80e07d4ec09ec7bdee4f4f347bfe408c)
+
+- 🔎 Search the web with a question or a few keywords
+- 📄 Retrieve page text, highlights or summaries alongside the source URLs
+- 🧰 Give an AI assistant access to web search through the Exa MCP server
 
 ---
 
