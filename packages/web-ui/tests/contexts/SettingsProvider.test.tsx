@@ -872,6 +872,36 @@ describe('SettingsProvider', () => {
         consoleErrorSpy.mockRestore();
     });
 
+    it('follows title bar settings changed in another window', async () => {
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(SettingsProvider, null, children);
+        const {result} = renderHook(() => useSettings(), {wrapper});
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+        const saved = {
+            windowDecorations: 'automatic',
+            overlayTitleBar: true,
+            titleBarItems: ['table'],
+        };
+        vi.mocked(invoke).mockImplementation((cmd: string) =>
+            cmd === 'get_config'
+                ? Promise.resolve({...saved, fontFamily: 'Hack'})
+                : Promise.reject(new Error(`Unexpected command: ${cmd}`)),
+        );
+        const {fontFamily} = result.current.settings;
+        act(() => {
+            eventHandlers['tabularis://title-bar-changed']({
+                event: 'tabularis://title-bar-changed',
+                id: 1,
+                payload: null,
+            });
+        });
+
+        await waitFor(() => expect(result.current.settings).toMatchObject(saved));
+        expect(result.current.settings.fontFamily).toBe(fontFamily);
+        expect(invoke).not.toHaveBeenCalledWith('save_config', expect.anything());
+    });
+
     describe('tabularis://plugin-activated', () => {
         it('re-reads activeExternalDrivers from the backend without resending the stale settings snapshot', async () => {
             // The initial load captures a snapshot with no active external

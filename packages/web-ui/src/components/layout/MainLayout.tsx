@@ -15,7 +15,6 @@ import {useGlobalShortcuts} from '@/hooks/useGlobalShortcuts';
 import {useOverlayTitleBar} from '@/hooks/useOverlayTitleBar';
 import {isEditorRoute} from '@/routing';
 import {resolveRenderedSplitLayout} from '@/utils/connectionLayout';
-import {getSqlFileName} from '@/utils/sqlFile';
 import {ROOT_COMMAND_SCOPE_ID} from '@/utils/commandScopeStore';
 import {CommandPaletteModal} from '@/components/modals/CommandPaletteModal';
 import {DataFileGate} from '@/components/modals/DataFileGate';
@@ -65,7 +64,7 @@ const MainLayoutContent = () => {
                             <TitleBarBrand />
                             <TitleBarPath
                                 connection={activeConnectionName}
-                                database={activeDatabaseName && getSqlFileName(activeDatabaseName)}
+                                database={activeDatabaseName}
                                 className="absolute inset-x-28 text-center"
                             />
                         </div>

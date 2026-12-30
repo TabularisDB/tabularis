@@ -50,6 +50,12 @@ vi.mock('@/hooks/useDatabase', () => ({
 }));
 vi.mock('@/hooks/useDrivers', () => ({useDrivers: () => ({allDrivers: []})}));
 vi.mock('@/hooks/useSettings', () => ({useSettings: () => ({settings: mocks.settings})}));
+vi.mock('@/hooks/useOverlayTitleBar', () => ({
+    useOverlayTitleBar: () => ({
+        enabled: mocks.settings.overlayTitleBar === true,
+        items: ['connection', 'database', 'schema'],
+    }),
+}));
 vi.mock('@/hooks/useConnectionLayoutContext', () => ({
     useConnectionLayoutContext: () => ({explorerConnectionId: null}),
 }));
@@ -210,6 +216,18 @@ describe('Editor vertical tab layout (#1646)', () => {
         expect(scroller.className).toContain('overflow-y-auto');
         expect(container.querySelector('.pl-56')).not.toBeNull();
         expect(tabEl('First').className).toContain('w-full');
+    });
+
+    it('shows the path of the active tab in both layouts with the merged title bar', () => {
+        const path = 'Test › testdb › public';
+        const {rerender} = render(<Harness key="off" initialTabs={tabs} />);
+        expect(screen.queryByTitle(path)).toBeNull();
+        mocks.settings = {...mocks.settings, overlayTitleBar: true};
+        rerender(<Harness key="horizontal" initialTabs={tabs} />);
+        expect(tabEl('First').parentElement).toContainElement(screen.getByTitle(path));
+        mocks.settings = {...mocks.settings, tabLayout: 'vertical'};
+        rerender(<Harness key="vertical" initialTabs={tabs} />);
+        expect(tabEl('First').parentElement).not.toContainElement(screen.getByTitle(path));
     });
 
     it('reorders along the vertical axis in vertical mode', () => {

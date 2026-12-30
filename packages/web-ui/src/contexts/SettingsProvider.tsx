@@ -318,6 +318,31 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
         };
     }, [client]);
 
+    // The backend restyles the title bar of every window, so each page has to follow.
+    useEffect(() => {
+        const subscription = client.subscribe('tabularis://title-bar-changed', () => {
+            client
+                .call('get_config', undefined)
+                .then(({windowDecorations, overlayTitleBar, titleBarItems}) =>
+                    setSettings((prev) => ({
+                        ...prev,
+                        windowDecorations,
+                        overlayTitleBar,
+                        titleBarItems,
+                    })),
+                )
+                .catch((error: unknown) =>
+                    console.error('Failed to refresh title bar settings:', error),
+                );
+        });
+        subscription.catch((error: unknown) =>
+            console.warn('Failed to subscribe to tabularis://title-bar-changed:', error),
+        );
+        return () => {
+            subscription.then((unsubscribe) => unsubscribe()).catch(() => {});
+        };
+    }, [client]);
+
     // Update i18n when language changes
     useEffect(() => {
         if (isLoading || currentLanguageApplied || trackedLanguageState?.settled) {

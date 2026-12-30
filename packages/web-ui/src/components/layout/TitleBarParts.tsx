@@ -8,6 +8,7 @@ import {
     resolveTabQuerySchema,
     usesMultiDatabaseLayout,
 } from '@/utils/database';
+import {isLocalDriver} from '@/utils/driverCapabilities';
 import {getSqlFileName} from '@/utils/sqlFile';
 import {webPath} from '@/utils/webBasePath';
 
@@ -27,13 +28,20 @@ type TitleBarPathProps = {className?: string} & {
 };
 
 /**
- * What the window shows, from the connection down to the table. Empty parts and
- * repeats (MySQL's database is also its schema) are left out. The tooltip has it in full.
+ * What the window shows, from the connection down to the table, without the empty
+ * parts. A database file is shortened to its name. The tooltip has the path in full.
  */
-export const TitleBarPath = ({className, ...names}: TitleBarPathProps) => {
+export const TitleBarPath = ({className, database, ...names}: TitleBarPathProps) => {
     const {items, dragRegion} = useOverlayTitleBar();
-    const parts = PATH_ITEMS.filter((item) => items.includes(item)).map((item) => names[item]);
-    const path = parts.filter((part, index) => part && parts.indexOf(part) === index).join(' › ');
+    const {activeCapabilities} = useDatabase();
+    const parts = {
+        ...names,
+        database:
+            database && isLocalDriver(activeCapabilities) ? getSqlFileName(database) : database,
+    };
+    const path = PATH_ITEMS.map((item) => items.includes(item) && parts[item])
+        .filter(Boolean)
+        .join(' › ');
     return (
         <div
             {...dragRegion}
@@ -68,7 +76,7 @@ export const ActiveTabPath = ({
     return (
         <TitleBarPath
             connection={showConnection ? activeConnectionName : null}
-            database={database && getSqlFileName(database)}
+            database={database}
             schema={
                 activeCapabilities?.schemas === true
                     ? resolveTabQuerySchema(activeTab, isMultiDb, selectedDatabases, activeSchema)

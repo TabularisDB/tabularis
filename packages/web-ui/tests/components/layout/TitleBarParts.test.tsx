@@ -24,13 +24,23 @@ describe('TitleBarPath', () => {
         );
     });
 
-    it('leaves out what is missing or repeated', () => {
+    it('leaves out what is missing, but not parts with the same name', () => {
         const {rerender} = render(
-            <TitleBarPath connection="Local" database="shop" schema="shop" table="orders" />,
+            <TitleBarPath connection="Local" database="shop" schema={null} />,
         );
-        expect(screen.getByText('Local › shop › orders')).toBeInTheDocument();
-        rerender(<TitleBarPath connection="Local" database="shop" schema={null} />);
         expect(screen.getByText('Local › shop')).toBeInTheDocument();
+        rerender(<TitleBarPath connection="shop" database="shop" schema="public" table="shop" />);
+        expect(screen.getByText('shop › shop › public › shop')).toBeInTheDocument();
+    });
+
+    it('shortens the path of a local database, not the name of one on a server', () => {
+        const local = <TitleBarPath database="/data/tenant/archive" />;
+        database.activeCapabilities = {file_based: false};
+        const {rerender} = render(local);
+        expect(screen.getByText('/data/tenant/archive')).toBeInTheDocument();
+        database.activeCapabilities = {folder_based: true};
+        rerender(<TitleBarPath database="/data/tenant/archive" className="folder" />);
+        expect(screen.getByText('archive')).toBeInTheDocument();
     });
 
     it('shows only the chosen parts, always from the connection down', () => {
@@ -44,7 +54,7 @@ describe('ActiveTabPath', () => {
     beforeEach(() => {
         editor.activeTab = {type: 'table', activeTable: 'orders'};
         Object.assign(database, {
-            activeCapabilities: {schemas: false},
+            activeCapabilities: {schemas: false, file_based: true},
             activeConnectionName: 'Local',
             activeDatabaseName: '/data/shop.db',
             activeSchema: null,

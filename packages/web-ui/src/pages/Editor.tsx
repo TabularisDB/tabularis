@@ -7289,6 +7289,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // connection color when present, falling back to the default blue otherwise.
     const tabAccentColor = tabBarAccent ?? 'var(--accent-primary)';
     const tabTint = (percent: number) => tint(tabAccentColor, percent);
+    // Visible only when the sidebar has no room for it; a split pane has it in its header.
+    const showsTabPath = overlayTitleBar.enabled && commandScopeId === undefined;
 
     return (
         <div
@@ -7334,6 +7336,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             <ChevronRight size={14} />
                         </button>
                     </>
+                )}
+                {/* No room beside vertical tabs, so it gets a row above them, level with the title bar. */}
+                {showsTabPath && verticalTabs && (
+                    <ActiveTabPath className="order-first h-title-bar shrink-0 border-b border-default px-3 leading-(--spacing-title-bar) empty:hidden group-has-[[data-sidebar-path]]/layout:hidden" />
                 )}
                 <div
                     {...(verticalTabs ? undefined : overlayTitleBar.dragRegion)}
@@ -7573,8 +7579,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             }}
                         />
                     )}
-                    {/* Only when the sidebar has no room for it; a split pane has it in its header. */}
-                    {overlayTitleBar.enabled && !verticalTabs && commandScopeId === undefined && (
+                    {showsTabPath && !verticalTabs && (
                         <ActiveTabPath className="flex-1 self-center px-3 text-center group-has-[[data-sidebar-path]]/layout:hidden" />
                     )}
                 </div>

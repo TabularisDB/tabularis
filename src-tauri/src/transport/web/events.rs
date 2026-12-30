@@ -281,6 +281,7 @@ impl WebEventBus {
             | "tabularis://plugin-activated" => Some(AuthorizationLevel::Database),
             "theme-catalog-changed"
             | "ui-state://changed"
+            | "tabularis://title-bar-changed"
             | "tabularis://plugin-installed"
             | "tabularis://ai-providers-changed" => Some(AuthorizationLevel::Session),
             "plugin-install-progress" | "tabularis://plugin-install" => {

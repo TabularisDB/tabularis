@@ -89,7 +89,11 @@ const overlayTitleBar = vi.hoisted(
     }),
 );
 vi.mock('@/hooks/useDatabase', () => ({
-    useDatabase: () => ({activeConnectionName: 'Local', activeDatabaseName: '/data/shop.db'}),
+    useDatabase: () => ({
+        activeCapabilities: {file_based: true},
+        activeConnectionName: 'Local',
+        activeDatabaseName: '/data/shop.db',
+    }),
 }));
 vi.mock('@/hooks/useOverlayTitleBar', () => ({useOverlayTitleBar: () => overlayTitleBar}));
 
