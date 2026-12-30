@@ -86,8 +86,8 @@ pub fn leaves_required_column_out(columns: &[String], table_columns: &[TableColu
 
 /// The table's unique keys: its primary key, then each unique index that
 /// lists only columns and covers every row, each as its column names. A
-/// partial index is left out because `ON CONFLICT` only infers it when the
-/// statement repeats its `WHERE` clause.
+/// partial index or a deferrable unique/primary-key constraint is left out
+/// because `ON CONFLICT` cannot infer it without extra predicates or at all.
 pub fn unique_keys(columns: &[TableColumn], indexes: &[Index]) -> Vec<Vec<String>> {
     let mut keys = Vec::new();
     let primary: Vec<String> = columns
@@ -95,9 +95,10 @@ pub fn unique_keys(columns: &[TableColumn], indexes: &[Index]) -> Vec<Vec<String
         .filter(|c| c.is_pk)
         .map(|c| c.name.clone())
         .collect();
-    let primary_index_ineligible = indexes
-        .iter()
-        .any(|i| i.is_primary && (i.is_expression || i.is_partial || i.prefix_length.is_some()));
+    let primary_index_ineligible = indexes.iter().any(|i| {
+        i.is_primary
+            && (i.is_expression || i.is_partial || i.is_deferrable || i.prefix_length.is_some())
+    });
     if !primary.is_empty() && !primary_index_ineligible {
         keys.push(primary);
     }
@@ -109,10 +110,9 @@ pub fn unique_keys(columns: &[TableColumn], indexes: &[Index]) -> Vec<Vec<String
     }
     for name in names {
         let mut parts: Vec<&Index> = indexes.iter().filter(|i| i.name == name).collect();
-        if parts
-            .iter()
-            .any(|i| i.is_expression || i.is_partial || i.prefix_length.is_some())
-        {
+        if parts.iter().any(|i| {
+            i.is_expression || i.is_partial || i.is_deferrable || i.prefix_length.is_some()
+        }) {
             continue;
         }
         parts.sort_by_key(|i| i.seq_in_index);
