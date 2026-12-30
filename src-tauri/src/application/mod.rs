@@ -23,6 +23,7 @@ pub mod missing_database;
 pub mod notebooks;
 pub mod object_catalog;
 pub mod operations;
+pub mod output;
 pub mod persistence;
 pub mod plugin_accounts;
 pub mod plugin_assets;

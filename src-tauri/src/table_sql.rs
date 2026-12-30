@@ -12,8 +12,13 @@ use std::io::BufRead;
 
 use serde::{Deserialize, Serialize};
 
+use crate::drivers::driver_trait::SqlDialect;
 use crate::drivers::sql_syntax::{LiteralStyle, QuoteEscape, QuoteKind, SqlSyntax};
 use crate::dump_utils::DumpDialect;
+
+mod trigger_body;
+
+use trigger_body::TriggerBody;
 
 #[cfg(test)]
 mod tests;
@@ -502,6 +507,8 @@ pub struct SqlScanRules {
     nested_block_comments: bool,
     dollar_quoting: bool,
     e_strings: bool,
+    /// `CREATE TRIGGER … BEGIN …; END;` is one statement (SQLite).
+    trigger_bodies: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -561,6 +568,7 @@ impl SqlScanRules {
             nested_block_comments: syntax.nested_block_comments,
             dollar_quoting: syntax.dollar_quoting,
             e_strings: syntax.e_strings,
+            trigger_bodies: syntax.dialect == Some(SqlDialect::Sqlite),
         }
     }
 }
@@ -583,6 +591,7 @@ enum ScanState {
 pub(crate) struct Scanner<'a> {
     rules: &'a SqlScanRules,
     state: ScanState,
+    trigger_body: TriggerBody,
 }
 
 impl<'a> Scanner<'a> {
@@ -590,6 +599,7 @@ impl<'a> Scanner<'a> {
         Self {
             rules,
             state: ScanState::Code,
+            trigger_body: TriggerBody::default(),
         }
     }
 
@@ -605,23 +615,37 @@ impl<'a> Scanner<'a> {
         matches!(self.state, ScanState::BlockComment(_))
     }
 
+    /// Whether the lines read so far stop inside a `CREATE TRIGGER` whose
+    /// body may hold more statements.
+    pub(crate) fn in_trigger(&self) -> bool {
+        self.rules.trigger_bodies && self.trigger_body.is_open()
+    }
+
     /// Reads a whole line. Returns whether the last code character so far,
-    /// leaving out whitespace and comments, is a `;`. `ends` is the answer
-    /// for the lines before it, which a line without code doesn't change.
+    /// leaving out whitespace and comments, is a `;` that ends a statement.
+    /// `ends` is the answer for the lines before it, which a line without
+    /// code doesn't change.
     pub(crate) fn line_ends_statement(&mut self, line: &str, mut ends: bool) -> bool {
         let mut at = 0;
         while at < line.len() {
             let was_in_comment = self.in_comment();
             let (len, code) = self.step(line, at);
             match code {
-                Some(ch) if ch.is_whitespace() => {}
-                Some(ch) => ends = ch == ';',
-                None if was_in_comment || self.in_comment() => {}
-                None => ends = false,
+                Some(ch) => {
+                    self.trigger_body.read(ch);
+                    if !ch.is_whitespace() {
+                        ends = ch == ';';
+                    }
+                }
+                None if was_in_comment || self.in_comment() => self.trigger_body.read(' '),
+                None => {
+                    self.trigger_body.read_quoted();
+                    ends = false;
+                }
             }
             at += len;
         }
-        ends
+        ends && !self.in_trigger()
     }
 
     /// Reads up to a statement delimiter set with `DELIMITER`. Returns where
