@@ -932,6 +932,116 @@ async fn mysqldump_file_restores_triggers_and_routines() {
     }
 }
 
+/// Two triggers of one event that fire against their alphabetical order, the
+/// first created in another `sql_mode`.
+const TRIGGER_FIXTURE: [&str; 6] = [
+    "CREATE TABLE orders (id INT PRIMARY KEY, note VARCHAR(50))",
+    "INSERT INTO orders VALUES (1, 'a')",
+    "SET sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT'",
+    "CREATE TRIGGER z_first BEFORE INSERT ON orders FOR EACH ROW \
+     BEGIN SET NEW.note = NEW.\"note\" || ' first;;'; END",
+    "SET sql_mode = DEFAULT",
+    "CREATE TRIGGER a_second BEFORE INSERT ON orders FOR EACH ROW BEGIN\n\
+     -- after z_first\n\n  SET NEW.note = CONCAT(NEW.note, ' second');\nEND",
+];
+
+/// A dump holds the triggers of its tables, so restoring it over the source
+/// does not remove them. They come back in the order they fire in and with the
+/// `sql_mode` they were created with, and the restored rows do not fire them.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn database_dump_restores_triggers() {
+    assert_eq!(required_env(""), "1", "set TABULARIS_TEST_MYSQL=1");
+    let host = required_env("_HOST");
+    let port: u16 = required_env("_PORT").parse().expect("valid MySQL port");
+    let username = required_env("_USER");
+    let password = required_env("_PASSWORD");
+    let options = MySqlConnectOptions::new()
+        .host(&host)
+        .port(port)
+        .username(&username)
+        .password(&password)
+        .ssl_mode(MySqlSslMode::Required);
+    let mut connection = MySqlConnection::connect_with(&options)
+        .await
+        .expect("cannot connect to the explicitly configured TLS test server");
+
+    tabularis_lib::drivers::registry::register_driver(mysql::MysqlDriver::new()).await;
+    let source = format!("tabularis_triggers_{}", uuid::Uuid::new_v4().simple());
+    let target = format!("{source}_copy");
+    let params = ConnectionParams {
+        driver: "mysql".into(),
+        host: Some(host),
+        port: Some(port),
+        username: Some(username),
+        password: Some(password),
+        database: DatabaseSelection::Single(source.clone()),
+        ssl_mode: Some("required".into()),
+        ..Default::default()
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path(), &params);
+    let path = temp.path().join("dump.sql");
+    for database in [&source, &target] {
+        let sql = format!("CREATE DATABASE {}", quoted(database));
+        execute(&mut connection, &sql).await;
+    }
+
+    let outcome = AssertUnwindSafe(async {
+        execute(&mut connection, &format!("USE {}", quoted(&source))).await;
+        for sql in TRIGGER_FIXTURE {
+            execute(&mut connection, sql).await;
+        }
+        let triggers = |database: &str| {
+            format!(
+                "SELECT TRIGGER_NAME, CAST(ACTION_STATEMENT AS CHAR), \
+                 CAST(REPLACE(SQL_MODE, 'NO_AUTO_CREATE_USER,', '') AS CHAR) \
+                 FROM information_schema.TRIGGERS \
+                 WHERE TRIGGER_SCHEMA = '{database}' ORDER BY ACTION_ORDER"
+            )
+        };
+        let expected = text_rows(&mut connection, &triggers(&source)).await;
+        assert_eq!(expected.len(), 2);
+
+        dump(&runtime, &path, &["orders"]).await;
+        for database in [&source, &target] {
+            restore(&runtime, &path, database).await.expect("import");
+            assert_eq!(
+                text_rows(&mut connection, &triggers(database)).await,
+                expected
+            );
+            let orders = format!("{}.orders", quoted(database));
+            let insert = format!("INSERT INTO {orders} VALUES (2, 'b')");
+            execute(&mut connection, &insert).await;
+            let notes = format!("SELECT note FROM {orders} ORDER BY id");
+            assert_eq!(
+                text_rows(&mut connection, &notes).await,
+                [
+                    [Some("a".to_string())],
+                    [Some("b first;; second".to_string())]
+                ]
+            );
+        }
+    })
+    .catch_unwind()
+    .await;
+
+    for database in [&source, &target] {
+        close_pool(&ConnectionParams {
+            connection_id: Some("mysql".into()),
+            database: DatabaseSelection::Single(database.clone()),
+            ..params.clone()
+        })
+        .await;
+        let sql = format!("DROP DATABASE IF EXISTS {}", quoted(database));
+        execute(&mut connection, &sql).await;
+    }
+    connection.close().await.expect("close fixture connection");
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 /// A value whose `HEX()` is longer than `max_allowed_packet` is never written
 /// as NULL: MySQL still returns it, and the dump fails where MariaDB does not.
 #[tokio::test]
