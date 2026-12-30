@@ -516,6 +516,8 @@ npx skills add TabularisDB/tabularis --skill tabularis-database
 
 The skill guides your agent through schema inspection, queries and write previews. It grants no database access. Choose which connections to expose under **MCP Server → Safety → Connection access** and connect your client using **Install Config** above.
 
+To install both the `tabularis-database` skill and the local `tabularis --mcp` server together as a single client package, see the [official Claude Code and Codex agent plugins guide](docs/agent-plugins.md).
+
 Adapt this example to your connection and table.
 
 > On Demo SQLite, show me how many pending orders would be marked as paid. Show me the SQL and leave the data unchanged.

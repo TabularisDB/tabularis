@@ -1,0 +1,1 @@
+../../../scripts/agent-plugins/tabularis-mcp-launcher.mjs

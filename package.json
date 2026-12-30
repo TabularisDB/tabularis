@@ -36,6 +36,7 @@
     "web:boundaries": "node scripts/web/check-web-ui-frontend-boundaries.mjs --check",
     "web:packaging": "node --test scripts/web/check-web-ui-packaging.test.mjs tests/web/verify-linux-web-package.test.mjs",
     "web:docs": "node --test scripts/web/check-web-ui-documentation.test.mjs",
+    "test:agent-plugins": "node --test tests/agent-plugins/agent-plugins.test.mjs",
     "web:manual-parity": "vitest --config packages/web-ui/vitest.config.ts run tests/web/webManualParityAudit.test.mjs",
     "tauri": "tauri",
     "build:explain": "pnpm --filter @tabularis/explain build",

@@ -1,0 +1,14 @@
+{
+  "name": "tabularis",
+  "owner": {
+    "name": "TabularisDB",
+    "url": "https://tabularis.dev"
+  },
+  "plugins": [
+    {
+      "name": "tabularis",
+      "source": "./agent-plugins/codex",
+      "description": "Connect Codex to your local Tabularis MCP server and load the Tabularis database skill."
+    }
+  ]
+}
