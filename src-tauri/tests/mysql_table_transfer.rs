@@ -934,15 +934,20 @@ async fn mysqldump_file_restores_triggers_and_routines() {
 
 /// Two triggers of one event that fire against their alphabetical order, the
 /// first created in another `sql_mode`.
-const TRIGGER_FIXTURE: [&str; 6] = [
+const TRIGGER_FIXTURE: [&str; 8] = [
     "CREATE TABLE orders (id INT PRIMARY KEY, note VARCHAR(50))",
     "INSERT INTO orders VALUES (1, 'a')",
     "SET sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT'",
     "CREATE TRIGGER z_first BEFORE INSERT ON orders FOR EACH ROW \
      BEGIN SET NEW.note = NEW.\"note\" || ' first;;'; END",
     "SET sql_mode = DEFAULT",
+    // A case-sensitive collation: a restore that ran under the session default
+    // (a case-insensitive collation) would change how this body's literals
+    // compare, so the dump has to keep `collation_connection`.
+    "SET collation_connection = 'utf8mb4_bin'",
     "CREATE TRIGGER a_second BEFORE INSERT ON orders FOR EACH ROW BEGIN\n\
      -- after z_first\n\n  SET NEW.note = CONCAT(NEW.note, ' second');\nEND",
+    "SET collation_connection = DEFAULT",
 ];
 
 /// A dump holds the triggers of its tables, so restoring it over the source
@@ -995,13 +1000,16 @@ async fn database_dump_restores_triggers() {
         let triggers = |database: &str| {
             format!(
                 "SELECT TRIGGER_NAME, CAST(ACTION_STATEMENT AS CHAR), \
-                 CAST(REPLACE(SQL_MODE, 'NO_AUTO_CREATE_USER,', '') AS CHAR) \
+                 CAST(REPLACE(SQL_MODE, 'NO_AUTO_CREATE_USER,', '') AS CHAR), \
+                 COLLATION_CONNECTION \
                  FROM information_schema.TRIGGERS \
                  WHERE TRIGGER_SCHEMA = '{database}' ORDER BY ACTION_ORDER"
             )
         };
         let expected = text_rows(&mut connection, &triggers(&source)).await;
         assert_eq!(expected.len(), 2);
+        // The fixture created `a_second` under a case-sensitive collation.
+        assert_eq!(expected[1][3].as_deref(), Some("utf8mb4_bin"));
 
         dump(&runtime, &path, &["orders"]).await;
         for database in [&source, &target] {
@@ -1020,6 +1028,27 @@ async fn database_dump_restores_triggers() {
                     [Some("a".to_string())],
                     [Some("b first;; second".to_string())]
                 ]
+            );
+        }
+
+        // With `lower_case_table_names` not 0 the server resolves a differently
+        // cased table name, so a dump that requests `ORDERS` must still carry
+        // the triggers of `orders`.
+        let lower_case_names: i64 = text_rows(&mut connection, "SELECT @@lower_case_table_names")
+            .await[0][0]
+            .as_deref()
+            .unwrap_or("0")
+            .parse()
+            .unwrap_or(0);
+        if lower_case_names != 0 {
+            let upper = temp.path().join("upper.sql");
+            dump(&runtime, &upper, &["ORDERS"]).await;
+            restore(&runtime, &upper, &target)
+                .await
+                .expect("import of a dump requested by a differently cased name");
+            assert_eq!(
+                text_rows(&mut connection, &triggers(&target)).await,
+                expected
             );
         }
     })
