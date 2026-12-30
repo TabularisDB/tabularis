@@ -467,9 +467,23 @@ Tabularis includes a built-in **MCP (Model Context Protocol) server** that lets 
 tabularis --mcp
 ```
 
-**One-click setup** for Claude Desktop, Claude Code, Codex, Cursor, Windsurf and Antigravity: open **MCP Server → Setup**, click **Install Config** next to your client, and restart it. Manual configuration is covered in the wiki.
+**One-click setup** for Claude Desktop, Claude Code, Codex, Grok Build (formerly Cursor), Devin Desktop (formerly Windsurf) and Antigravity: open **MCP Server → Setup**, click **Install Config** next to your client, and restart it. Manual configuration is covered in the wiki.
 
 Reads run without a prompt by default. Writes, schema changes and unrecognized statements require approval in Tabularis. Enable MCP read-only mode globally or per connection to block them.
+
+#### Database skill for coding agents
+
+Install the [Tabularis database skill](skills/tabularis-database/SKILL.md) from your project directory for Claude Code, Codex or Cursor. The command selects just this skill from the repository.
+
+```bash
+npx skills add TabularisDB/tabularis --skill tabularis-database
+```
+
+The skill guides your agent through schema inspection, queries and write previews. It grants no database access. Choose which connections to expose under **MCP Server → Safety → Connection access** and connect your client using **Install Config** above.
+
+Adapt this example to your connection and table.
+
+> On Demo SQLite, show me how many pending orders would be marked as paid. Show me the SQL and leave the data unchanged.
 
 #### Available tools
 

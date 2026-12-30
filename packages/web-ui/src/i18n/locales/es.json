@@ -591,7 +591,7 @@
   },
   "mcp": {
     "title": "Integración del Servidor MCP",
-    "subtitle": "Conecta Tabularis a Claude Desktop, Cursor y más",
+    "subtitle": "Conecta Tabularis a Claude Desktop, Grok Build y más",
     "description": "El Model Context Protocol (MCP) permite a los asistentes de IA (como Claude) conectarse a tus herramientas locales. Tabularis expone un servidor MCP que permite a la IA leer el esquema de tu base de datos y ejecutar consultas de forma segura.",
     "checking": "Verificando configuración...",
     "configPath": "Archivo de Configuración",

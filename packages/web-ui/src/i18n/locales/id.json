@@ -564,7 +564,7 @@
   },
   "mcp": {
     "title": "Integrasi Server MCP",
-    "subtitle": "Hubungkan Tabularis ke Claude Desktop, Cursor, dan lainnya",
+    "subtitle": "Hubungkan Tabularis ke Claude Desktop, Grok Build, dan lainnya",
     "description": "Model Context Protocol (MCP) memungkinkan asisten AI (seperti Claude) terhubung ke alat lokal Anda. Tabularis menyediakan server MCP yang memungkinkan AI membaca skema database Anda dan menjalankan kueri dengan aman.",
     "checking": "Memeriksa konfigurasi...",
     "configPath": "File Konfigurasi",

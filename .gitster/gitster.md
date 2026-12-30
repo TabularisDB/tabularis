@@ -71,7 +71,7 @@ Tabularis is a lightweight, developer-focused database client built with Tauri, 
 
 ### 🧠 MCP Server
 
-- Built-in **Model Context Protocol** server — expose schemas and run queries from Claude Desktop, Cursor, Windsurf, or any MCP agent
+- Built-in **Model Context Protocol** server — expose schemas and run queries from Claude Desktop, Grok Build (formerly Cursor), Devin Desktop (formerly Windsurf), or any MCP agent
 - One-click setup wizard writes a ready-to-use config; also launchable via `tabularis --mcp`
 
 ### 📦 SQL Dump, Import & Clipboard
