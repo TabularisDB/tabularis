@@ -59,71 +59,169 @@ export function sha256File(filePath) {
 }
 
 /**
- * Strips `# ...` comments outside quoted strings and checks for a
- * `mcp_servers.tabularis` table header, dotted key, or inline table entry in
- * Codex's `config.toml`.
+ * Parses Codex's `config.toml` structurally and returns true only when the
+ * top-level `mcp_servers.tabularis` server entry is defined (via table header,
+ * dotted key, or inline table), without mistaking nested keys such as
+ * `mcp_servers.other.env.tabularis` for a server registration.
  *
  * @param {string} raw
  * @returns {boolean}
  */
 export function hasCodexTabularisMcpEntry(raw) {
-    // Strip multi-line strings and single-line comments without misreading quotes inside comments.
-    let cleaned = '';
-    for (let i = 0; i < raw.length; i += 1) {
-        if (raw.startsWith('"""', i)) {
-            const end = raw.indexOf('"""', i + 3);
-            if (end === -1) break;
-            i = end + 2;
-            cleaned += '""';
-            continue;
+    const len = raw.length;
+    let i = 0;
+    let currentTable = [];
+    let registered = false;
+
+    const isTabularisServer = (path) =>
+        path.length >= 2 && path[0] === 'mcp_servers' && path[1] === 'tabularis';
+    const skipInlineWs = () => {
+        while (i < len && (raw[i] === ' ' || raw[i] === '\t')) i += 1;
+    };
+    const skipWsAndComments = () => {
+        while (i < len) {
+            const ch = raw[i];
+            if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') i += 1;
+            else if (ch === '#') {
+                while (i < len && raw[i] !== '\n') i += 1;
+            } else break;
         }
-        if (raw.startsWith("'''", i)) {
-            const end = raw.indexOf("'''", i + 3);
-            if (end === -1) break;
-            i = end + 2;
-            cleaned += "''";
-            continue;
+    };
+    const readString = (quote) => {
+        const triple = quote.repeat(3);
+        if (raw.startsWith(triple, i)) {
+            i += 3;
+            let value = '';
+            while (i < len && !raw.startsWith(triple, i)) {
+                if (quote === '"' && raw[i] === '\\' && i + 1 < len) {
+                    value += raw[i + 1];
+                    i += 2;
+                } else {
+                    value += raw[i];
+                    i += 1;
+                }
+            }
+            if (raw.startsWith(triple, i)) i += 3;
+            return value;
         }
+        i += 1;
+        let value = '';
+        while (i < len && raw[i] !== quote && raw[i] !== '\n') {
+            if (quote === '"' && raw[i] === '\\' && i + 1 < len) {
+                value += raw[i + 1];
+                i += 2;
+            } else {
+                value += raw[i];
+                i += 1;
+            }
+        }
+        if (raw[i] === quote) i += 1;
+        return value;
+    };
+    const readKeyPath = () => {
+        const segments = [];
+        while (i < len) {
+            skipInlineWs();
+            if (raw[i] === '"' || raw[i] === "'") {
+                segments.push(readString(raw[i]));
+            } else {
+                const start = i;
+                while (i < len && /[A-Za-z0-9_-]/.test(raw[i])) i += 1;
+                if (i === start) return null;
+                segments.push(raw.slice(start, i));
+            }
+            skipInlineWs();
+            if (raw[i] === '.') {
+                i += 1;
+                continue;
+            }
+            break;
+        }
+        return segments.length > 0 ? segments : null;
+    };
+    const skipValue = (parentPath) => {
+        skipInlineWs();
+        if (i >= len) return;
         const ch = raw[i];
         if (ch === '"' || ch === "'") {
-            const quote = ch;
-            cleaned += ch;
+            readString(ch);
+            return;
+        }
+        if (ch === '[') {
             i += 1;
-            while (i < raw.length) {
-                const c = raw[i];
-                cleaned += c;
-                if (quote === '"' && c === '\\' && i + 1 < raw.length) {
+            while (i < len) {
+                skipWsAndComments();
+                if (raw[i] === ']') {
                     i += 1;
-                    cleaned += raw[i];
-                } else if (c === quote || c === '\n') {
-                    break;
+                    return;
                 }
-                i += 1;
+                const before = i;
+                skipValue(null);
+                skipWsAndComments();
+                if (raw[i] === ',') i += 1;
+                else if (i === before) i += 1;
+            }
+            return;
+        }
+        if (ch === '{') {
+            i += 1;
+            while (i < len) {
+                skipInlineWs();
+                if (raw[i] === '}' || raw[i] === '\n' || raw[i] === '\r') {
+                    if (raw[i] === '}') i += 1;
+                    return;
+                }
+                const keySegments = readKeyPath();
+                if (!keySegments) {
+                    i += 1;
+                    continue;
+                }
+                skipInlineWs();
+                if (raw[i] === '=') i += 1;
+                const entryPath = parentPath ? [...parentPath, ...keySegments] : null;
+                if (entryPath && isTabularisServer(entryPath)) registered = true;
+                skipValue(entryPath);
+                skipInlineWs();
+                if (raw[i] === ',') i += 1;
+            }
+            return;
+        }
+        while (i < len && !'\n\r#,]}'.includes(raw[i])) i += 1;
+    };
+
+    while (i < len) {
+        skipWsAndComments();
+        if (i >= len) break;
+        if (raw[i] === '[') {
+            const isArrayTable = raw.startsWith('[[', i);
+            i += isArrayTable ? 2 : 1;
+            const segments = readKeyPath();
+            skipInlineWs();
+            const close = isArrayTable ? ']]' : ']';
+            if (raw.startsWith(close, i)) i += close.length;
+            if (segments) {
+                currentTable = segments;
+                if (isTabularisServer(currentTable)) registered = true;
             }
             continue;
         }
-        if (ch === '#') {
-            while (i < raw.length && raw[i] !== '\n') i += 1;
-            if (i < raw.length) cleaned += '\n';
+        const segments = readKeyPath();
+        if (!segments) {
+            while (i < len && raw[i] !== '\n') i += 1;
             continue;
         }
-        cleaned += ch;
+        skipInlineWs();
+        if (raw[i] === '=') {
+            i += 1;
+            const fullPath = [...currentTable, ...segments];
+            if (isTabularisServer(fullPath)) registered = true;
+            skipValue(fullPath);
+        } else {
+            while (i < len && raw[i] !== '\n') i += 1;
+        }
     }
 
-    const seg = (name) => `(?:${name}|"${name}"|'${name}')`;
-    const tableRe = new RegExp(
-        `^\\s*\\[\\s*${seg('mcp_servers')}\\s*\\.\\s*${seg('tabularis')}(?:\\s*\\.|\\s*\\])`,
-        'm',
-    );
-    const dottedRe = new RegExp(
-        `^\\s*${seg('mcp_servers')}\\s*\\.\\s*${seg('tabularis')}(?:\\s*\\.|\\s*=)`,
-        'm',
-    );
-    const inlineRe = new RegExp(
-        `^\\s*${seg('mcp_servers')}\\s*=\\s*\\{[^\\n]*${seg('tabularis')}\\s*=`,
-        'm',
-    );
-    return tableRe.test(cleaned) || dottedRe.test(cleaned) || inlineRe.test(cleaned);
+    return registered;
 }
 
 /**

@@ -115,6 +115,11 @@ test('marketplace catalogs, plugin manifests, version sync, and CI wiring are al
                 '.',
                 'Codex MCP entry must set cwd to plugin root',
             );
+            assert.deepEqual(
+                mcpConfig.mcpServers.tabularis.env_vars,
+                ['TABULARIS_EXECUTABLE', 'TABULARIS_BIN'],
+                'Codex MCP entry must forward executable override env vars',
+            );
         }
     }
 
@@ -308,6 +313,19 @@ test('preflight detects user/local Claude Code entries and Codex TOML variations
         assert.equal(
             hasCodexTabularisMcpEntry('mcp_servers.tabularis.command = "tabularis"\n'),
             true,
+        );
+        assert.equal(
+            hasCodexTabularisMcpEntry(
+                '[mcp_servers]\ntabularis = { command = "tabularis", args = ["--mcp"] }\n',
+            ),
+            true,
+        );
+        assert.equal(
+            hasCodexTabularisMcpEntry(
+                'mcp_servers = { other = { command = "other", env = { tabularis = "value" } } }\n',
+            ),
+            false,
+            'nested env.tabularis under another server is not a tabularis registration',
         );
         assert.equal(
             hasCodexTabularisMcpEntry('# [mcp_servers.tabularis]\n[mcp_servers.other]\n'),
