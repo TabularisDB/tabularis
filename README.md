@@ -355,6 +355,20 @@ Every release is documented in [CHANGELOG.md](./CHANGELOG.md).
 - **Persistence & Export:** Auto-saved as `.tabularis-notebook` files; export as HTML, CSV, or JSON.
 - Outline panel, drag & drop cell reordering, and AI-generated cell names.
 
+#### Notebooks skill for coding agents
+
+Install the [Tabularis notebooks skill](skills/tabularis-notebooks/SKILL.md) from your project directory for Claude Code, Codex or Cursor. The command installs only this skill, skipping Tabularis's internal contributor skills.
+
+```bash
+npx skills add TabularisDB/tabularis --skill tabularis-notebooks
+```
+
+The skill guides your agent through creating and editing portable `.tabularis-notebook` files offline, without requiring MCP or database access, and never authorizes executing SQL. For explicitly requested live database work, use the `tabularis-database` skill.
+
+Adapt this example to your schema and reporting task.
+
+> Create a notebook with a Markdown introduction, a required start-date parameter and a daily order count. Add a short note explaining how to interpret the result. Do not execute it.
+
 ### Keyboard Shortcuts
 
 <sub>[Full reference on tabularis.dev →](https://tabularis.dev/wiki/keyboard-shortcuts)</sub>
@@ -381,6 +395,26 @@ Every release is documented in [CHANGELOG.md](./CHANGELOG.md).
 - **Cross-Database Support:** Works with PostgreSQL, MySQL/MariaDB, and SQLite using the best available `EXPLAIN` format per driver.
 - **Faster Optimization Loops:** Spot expensive scans, estimate gaps, join behavior, and optimizer choices without leaving the editor.
 
+#### Query optimization skill for coding agents
+
+Install the [Tabularis query optimization skill](skills/tabularis-query-optimization/SKILL.md) from your project directory for Claude Code, Codex or Cursor. The command installs only this skill, skipping Tabularis's internal contributor skills.
+
+```bash
+npx skills add TabularisDB/tabularis --skill tabularis-query-optimization
+```
+
+For live schema and index inspection it follows the access rules of the [database skill](skills/tabularis-database/SKILL.md), so you can install both together:
+
+```bash
+npx skills add TabularisDB/tabularis --skill tabularis-database tabularis-query-optimization
+```
+
+The skill diagnoses slow SQL, interprets supplied or estimated plans and compares rewrites and index trade-offs without running the workload, `EXPLAIN ANALYZE` or DDL.
+
+Adapt this example to your connection and query.
+
+> On Demo Store, review the plan for my monthly orders report. Can a date range replace the function on the timestamp? Compare the two versions without running the report or creating indexes.
+
 ### Data Grid
 
 <sub>[Full reference on tabularis.dev →](https://tabularis.dev/wiki/data-grid)</sub>
@@ -402,6 +436,20 @@ Tabularis is **hackable with an external plugin system**. Plugins are standalone
 - **Plugin Registry:** Browse published drivers, themes, cloud integrations and AI assistants in the [Tabularium registry](https://registry.tabularis.dev). The app also loads legacy entries from [`plugins/registry.json`](./plugins/registry.json).
 - **Developer Guide:** See [`plugins/PLUGIN_GUIDE.md`](./plugins/PLUGIN_GUIDE.md) to build your own driver in any language.
 - **Declarative themes (development):** **Settings → Appearance** supports local packages (**Import theme → Local package**), previews and personal/VS Code imports without executable plugin activation. See the [theme author guide](./packages/create-plugin/THEMES.md) for the separate `tabularis-theme` CLI, packaging and release gates; public runtime/tooling rollout is not implied by this development feature.
+
+#### Plugin development skill for coding agents
+
+Install the [Tabularis plugin development skill](skills/tabularis-plugin-development/SKILL.md) inside your standalone driver repository for Claude Code, Codex or Cursor. The command installs only this skill, skipping Tabularis's internal contributor skills (such as GitNexus and PR review).
+
+```bash
+npx skills add TabularisDB/tabularis --skill tabularis-plugin-development
+```
+
+Use it when scaffolding, implementing or validating a database driver in its own repository without checking out Tabularis. Contributors modifying the Tabularis app itself should keep using the in-repo contributor skill and `.rules/plugins.md`.
+
+Adapt this example to your target engine or data source.
+
+> Scaffold a read-only driver for a demo data source. Implement table discovery and describe how to test the first query. Advertise only capabilities the driver actually supports.
 
 ### Logging
 
@@ -456,6 +504,20 @@ tabularis --mcp
 **One-click setup** for Claude Desktop, Claude Code, Codex, Grok Build (terminal), Grok Build (formerly Cursor), Devin Desktop (formerly Windsurf) and Antigravity: open **MCP Server → Setup**, click **Install Config** next to your client, and restart it. Manual configuration is covered in the wiki.
 
 Reads run without a prompt by default. Writes, schema changes and unrecognized statements require approval in Tabularis. Enable MCP read-only mode globally or per connection to block them.
+
+#### Database skill for coding agents
+
+Install the [Tabularis database skill](skills/tabularis-database/SKILL.md) from your project directory for Claude Code, Codex or Cursor. The command selects just this skill from the repository.
+
+```bash
+npx skills add TabularisDB/tabularis --skill tabularis-database
+```
+
+The skill guides your agent through schema inspection, queries and write previews. It grants no database access. Choose which connections to expose under **MCP Server → Safety → Connection access** and connect your client using **Install Config** above.
+
+Adapt this example to your connection and table.
+
+> On Demo SQLite, show me how many pending orders would be marked as paid. Show me the SQL and leave the data unchanged.
 
 #### Available tools
 
