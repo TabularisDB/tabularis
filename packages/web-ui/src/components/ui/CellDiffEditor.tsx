@@ -1,4 +1,4 @@
-import {useEffect, useRef} from 'react';
+import {useEffect, useLayoutEffect, useRef} from 'react';
 import type {DiffOnMount} from '@monaco-editor/react';
 import {MonacoDiffEditor as DiffEditor} from './LazyMonaco';
 import type * as MonacoTypes from 'monaco-editor';
@@ -36,8 +36,24 @@ export const CellDiffEditor = ({
         }
     }, [editorTheme]);
 
+    const editorRef = useRef<MonacoTypes.editor.IStandaloneDiffEditor | null>(null);
+
+    // The wrapper disposes the models while the editor still shows them, which
+    // Monaco reports as an error. Taking them out first avoids that.
+    useLayoutEffect(
+        () => () => {
+            const models = editorRef.current?.getModel();
+            if (!models) return;
+            editorRef.current?.setModel(null);
+            models.original.dispose();
+            models.modified.dispose();
+        },
+        [renderSideBySide],
+    );
+
     const handleMount: DiffOnMount = (editor, monaco) => {
         monacoRef.current = monaco;
+        editorRef.current = editor;
         loadMonacoTheme(editorTheme, monaco);
 
         if (onChange) {
