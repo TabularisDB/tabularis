@@ -1,5 +1,9 @@
 import {describe, expect, it} from 'vitest';
-import {buildDocumentFilter, combineDocumentFilters, findStoredValue} from '@/utils/documentFilter';
+import {
+    buildDocumentFilter,
+    combineDocumentFilters,
+    resolveTypedValue,
+} from '@/utils/documentFilter';
 import {reconstructTableQuery} from '@/utils/editor';
 import type {Tab} from '@/types/editor';
 import type {DriverCapabilities} from '@/types/plugins';
@@ -9,9 +13,9 @@ const OID = '65f0c0ffee0123456789abcd';
 describe('documentFilter', () => {
     describe('buildDocumentFilter', () => {
         it('writes equality as a plain field', () => {
-            expect(buildDocumentFilter('city', '=', 'Porto', 'String')).toBe('{ city: "Porto" }');
-            expect(buildDocumentFilter('age', '=', 7, 'Int32')).toBe('{ age: 7 }');
-            expect(buildDocumentFilter('active', '=', false, 'Boolean')).toBe('{ active: false }');
+            expect(buildDocumentFilter('city', '=', 'Porto')).toBe('{ city: "Porto" }');
+            expect(buildDocumentFilter('age', '=', 7)).toBe('{ age: 7 }');
+            expect(buildDocumentFilter('active', '=', false)).toBe('{ active: false }');
         });
 
         it.each([
@@ -23,20 +27,20 @@ describe('documentFilter', () => {
             ['IS NULL', '{ age: null }'],
             ['IS NOT NULL', '{ age: { $ne: null } }'],
         ] as const)('maps %s to a query operator', (operator, expected) => {
-            expect(buildDocumentFilter('age', operator, 7, 'Int32')).toBe(expected);
+            expect(buildDocumentFilter('age', operator, 7)).toBe(expected);
         });
 
         it('matches text literally', () => {
-            expect(buildDocumentFilter('plan', 'contains', 'a.b (50%)', 'String')).toBe(
+            expect(buildDocumentFilter('plan', 'contains', 'a.b (50%)')).toBe(
                 String.raw`{ plan: { $regex: "a\\.b \\(50%\\)" } }`,
             );
-            expect(buildDocumentFilter('plan', 'not contains', 'x', 'String')).toBe(
+            expect(buildDocumentFilter('plan', 'not contains', 'x')).toBe(
                 '{ plan: { $not: { $regex: "x" } } }',
             );
-            expect(buildDocumentFilter('plan', 'starts with', 'x', 'String')).toBe(
+            expect(buildDocumentFilter('plan', 'starts with', 'x')).toBe(
                 '{ plan: { $regex: "^x" } }',
             );
-            expect(buildDocumentFilter('plan', 'ends with', 'x', 'String')).toBe(
+            expect(buildDocumentFilter('plan', 'ends with', 'x')).toBe(
                 '{ plan: { $regex: "x$" } }',
             );
         });
@@ -59,35 +63,20 @@ describe('documentFilter', () => {
             expect(filter({$timestamp: {t: 1, i: 2}})).toBe('{ v: {"$timestamp":{"t":1,"i":2}} }');
         });
 
-        it('gives text the type of its field', () => {
-            const filter = (text: string, type: string) =>
-                buildDocumentFilter('v', '=', text, type);
-            expect(filter(OID, 'ObjectId')).toBe(`{ v: ObjectId("${OID}") }`);
-            expect(filter(OID, 'String')).toBe(`{ v: "${OID}" }`);
-            expect(filter('00f5cca7-0987-4c5f-87d4-5671e95697c8', 'Binary')).toBe(
-                '{ v: UUID("00f5cca7-0987-4c5f-87d4-5671e95697c8") }',
-            );
-            expect(filter('not an id', 'ObjectId')).toBe('{ v: "not an id" }');
-            expect(filter('2026-01-01', 'Date')).toBe('{ v: ISODate("2026-01-01") }');
-            expect(filter('2026-99-99', 'Date')).toBe('{ v: "2026-99-99" }');
-            expect(filter('7', 'Int32')).toBe('{ v: 7 }');
-            expect(filter('7', 'String')).toBe('{ v: "7" }');
-            expect(filter('1.10', 'Decimal128')).toBe('{ v: NumberDecimal("1.10") }');
-            expect(filter('true', 'Boolean')).toBe('{ v: true }');
-        });
-
-        it('reads milliseconds in a date field as a date', () => {
-            expect(buildDocumentFilter('at', '>', 1777068224845, 'Date')).toBe(
-                '{ at: { $gt: ISODate(1777068224845) } }',
-            );
+        it('writes text as text, whatever it looks like', () => {
+            expect(buildDocumentFilter('v', '=', '007')).toBe('{ v: "007" }');
+            expect(buildDocumentFilter('v', '=', OID)).toBe(`{ v: "${OID}" }`);
         });
 
         it('writes a list of values, each with its type', () => {
-            expect(buildDocumentFilter('v', 'IN', ['1', '2'], 'Int32')).toBe(
-                '{ v: { $in: [1, 2] } }',
+            expect(buildDocumentFilter('_id', 'IN', [{$oid: OID}, 'x', 1])).toBe(
+                `{ _id: { $in: [ObjectId("${OID}"), "x", 1] } }`,
             );
-            expect(buildDocumentFilter('_id', 'IN', [{$oid: OID}, 'x'])).toBe(
-                `{ _id: { $in: [ObjectId("${OID}"), "x"] } }`,
+        });
+
+        it('searches the text the grid shows for a typed value', () => {
+            expect(buildDocumentFilter('v', 'contains', {$numberDecimal: '9.90'})).toBe(
+                String.raw`{ v: { $regex: "9\\.90" } }`,
             );
         });
 
@@ -112,31 +101,45 @@ describe('documentFilter', () => {
         });
     });
 
-    describe('findStoredValue', () => {
+    describe('resolveTypedValue', () => {
         const rows = [
             [{$oid: OID}, 'a'],
-            ['plain', null],
+            ['007', null],
         ];
 
         it('finds the typed value behind the text the grid shows', () => {
-            expect(findStoredValue(rows, 0, OID)).toEqual({$oid: OID});
-            expect(findStoredValue(rows, 0, 'plain')).toBe('plain');
+            expect(resolveTypedValue(rows, 0, OID)).toEqual({$oid: OID});
         });
 
-        it('finds the typed values inside a nested object', () => {
-            const plan = {total: {$numberDecimal: '9.90'}};
-            const stored = findStoredValue([[{total: {$numberDecimal: '1'}}], [plan]], 0, {
-                total: '9.90',
-            });
-            expect(stored).toBe(plan);
-            expect(buildDocumentFilter('plan', '=', stored)).toBe(
-                '{ plan: {"total":{"$numberDecimal":"9.90"}} }',
+        it('does not guess another type for text that is in the result', () => {
+            expect(resolveTypedValue(rows, 0, '007', 'Int32')).toBe('007');
+        });
+
+        it('gives other text the type of its field', () => {
+            const filter = (text: string, type: string) =>
+                buildDocumentFilter('v', '=', resolveTypedValue([], 0, text, type));
+            expect(filter(OID, 'ObjectId')).toBe(`{ v: ObjectId("${OID}") }`);
+            expect(filter(OID, 'String')).toBe(`{ v: "${OID}" }`);
+            expect(filter('00f5cca7-0987-4c5f-87d4-5671e95697c8', 'Binary')).toBe(
+                '{ v: UUID("00f5cca7-0987-4c5f-87d4-5671e95697c8") }',
             );
+            expect(filter('not an id', 'ObjectId')).toBe('{ v: "not an id" }');
+            expect(filter('2026-01-01', 'Date')).toBe('{ v: ISODate("2026-01-01") }');
+            expect(filter('2026-99-99', 'Date')).toBe('{ v: "2026-99-99" }');
+            expect(filter('7', 'Int32')).toBe('{ v: 7 }');
+            expect(filter('7.5', 'Double')).toBe('{ v: 7.5 }');
+            expect(filter('9007199254740993', 'Int64')).toBe(
+                '{ v: NumberLong("9007199254740993") }',
+            );
+            expect(filter('7', 'String')).toBe('{ v: "7" }');
+            expect(filter('1.10', 'Decimal128')).toBe('{ v: NumberDecimal("1.10") }');
+            expect(filter('true', 'Boolean')).toBe('{ v: true }');
         });
 
-        it('returns the text itself when it is not in the result', () => {
-            expect(findStoredValue(rows, 0, 'pasted')).toBe('pasted');
-            expect(findStoredValue(rows, -1, OID)).toBe(OID);
+        it('leaves text alone without a column or a type', () => {
+            expect(resolveTypedValue(rows, 0, 'pasted')).toBe('pasted');
+            expect(resolveTypedValue(rows, -1, OID)).toBe(OID);
+            expect(resolveTypedValue(rows, 0, null, 'Int32')).toBeNull();
         });
     });
 
@@ -163,13 +166,33 @@ describe('documentFilter', () => {
             'no-break\u00a0space',
             'C:\\new\\"x"  y',
         ])('keeps the value %j unchanged', (value) => {
-            const filterClause = buildDocumentFilter('name', '=', value, 'String');
+            const filterClause = buildDocumentFilter('name', '=', value);
             const query = reconstructTableQuery(
                 {activeTable: 'people', filterClause} as Tab,
                 capabilities,
             );
             const sent = /WHERE \{ name: (.*) \}$/s.exec(query)?.[1];
             expect(JSON.parse(sent ?? 'null')).toBe(value);
+        });
+
+        const sentFor = (clauses: Partial<Tab>) =>
+            reconstructTableQuery({activeTable: 'people', ...clauses} as Tab, capabilities);
+
+        it.each([
+            ['{ name: "O’Brien" }', 'O’Brien'],
+            ["{ name: '“Bob”  Smith' }", '“Bob”  Smith'],
+            [String.raw`{ name: 'it\'s \"x\"  y' }`, `it's "x"  y`],
+            ['{ name: “O’Brien” }', 'O’Brien'],
+        ])('keeps the text of a typed filter: %s', (filterClause, value) => {
+            const sent = /WHERE \{ name: (.*) \}$/s.exec(sentFor({filterClause}))?.[1] ?? '';
+            // The filter keeps its own quotes; as JSON, only double ones parse.
+            expect(JSON.parse(`"${sent.slice(1, -1)}"`)).toBe(value);
+        });
+
+        it('keeps the text of a typed sort', () => {
+            expect(sentFor({sortClause: '{ "l’âge": 1 }'})).toContain(
+                String.raw`ORDER BY { "l\u2019âge": 1 }`,
+            );
         });
     });
 });

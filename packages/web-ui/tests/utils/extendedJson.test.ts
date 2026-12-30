@@ -1,5 +1,13 @@
 import {describe, it, expect} from 'vitest';
-import {asExtendedScalar, flattenExtendedJson, formatExtendedScalar} from '@/utils/extendedJson';
+import {
+    asExtendedScalar,
+    flattenExtendedJson,
+    flattenExtendedRows,
+    formatExtendedScalar,
+    storedFields,
+    storedValue,
+} from '@/utils/extendedJson';
+import {buildPkMap, serializePkKey} from '@/utils/dataGrid';
 
 describe('extendedJson', () => {
     describe('asExtendedScalar', () => {
@@ -117,6 +125,40 @@ describe('extendedJson', () => {
             const value = {a: {$oid: 'x'}};
             flattenExtendedJson(value);
             expect(value).toEqual({a: {$oid: 'x'}});
+        });
+    });
+
+    describe('storedValue', () => {
+        const ref = {$oid: '65f0c0ffee0123456789abcd'};
+        const meta = {ref, tags: [{at: {$date: '2026-01-01T00:00:00.000Z'}}]};
+        const row = [ref, meta];
+
+        it('gives back the row and the nested values the flat ones were made from', () => {
+            const [flat] = flattenExtendedRows([row]);
+            expect(flat[0]).toBe(ref.$oid);
+            expect(storedValue(flat)).toBe(row);
+            expect(storedValue(flat[1])).toBe(meta);
+            expect(storedValue((flat[1] as typeof meta).tags)).toBe(meta.tags);
+        });
+
+        it('returns anything else as it is', () => {
+            const plain = {a: 1};
+            expect(storedValue(plain)).toBe(plain);
+            expect(storedValue(ref.$oid)).toBe(ref.$oid);
+            expect(storedValue(null)).toBeNull();
+            expect(storedValue(undefined)).toBeUndefined();
+        });
+
+        it('keeps the text of a scalar field and the types inside a nested one', () => {
+            const [flat] = flattenExtendedRows([row]);
+            expect(storedFields({_id: flat[0], meta: flat[1]})).toEqual({_id: ref.$oid, meta});
+        });
+
+        it('gives a flat row the same key as its stored row', () => {
+            const key = (cells: unknown[]) => serializePkKey(buildPkMap(['_id'], cells, [0]));
+            const [flat] = flattenExtendedRows([row]);
+            expect(key(flat)).toBe(key(row));
+            expect(buildPkMap(['_id'], flat, [0])).toEqual({_id: ref});
         });
     });
 });

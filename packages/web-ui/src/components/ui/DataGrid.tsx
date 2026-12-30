@@ -195,6 +195,8 @@ import {isPostgresDialect, quoteIdentifier} from '@/utils/identifiers';
 import {buildExportFileName} from '@/utils/exportFileName';
 import {formatRowsForExport} from '@/utils/resultExport';
 import {downloadTextFile} from '@/utils/fileDownloads';
+import {storedFields, storedValue} from '@/utils/extendedJson';
+import {useExtendedJsonRows} from '@/hooks/useExtendedJsonRows';
 import {useMaskedColumns} from '@/hooks/useMaskedColumns';
 import {
     NO_HIDDEN_COLUMNS,
@@ -281,6 +283,12 @@ interface DataGridProps {
     ref?: React.Ref<DataGridCommandTarget>;
     columns: string[];
     data: unknown[][];
+    /**
+     * `data` and the pending edits hold BSON types as Extended JSON (`{"$oid": "…"}`). The grid
+     * shows and edits them as plain text, and keeps the types in row keys, in "Filter by value",
+     * and in the values it gives to the JSON editors and to duplicated rows.
+     */
+    extendedJson?: boolean;
     tableName?: string | null;
     /**
      * Why each column of a result that spans several tables (a JOIN) can't be
@@ -311,6 +319,8 @@ interface DataGridProps {
         operator: CellValueFilterOperator,
         value: unknown,
         columnType?: string,
+        /** The cell as the driver sent it, when `value` comes from one and not from text. */
+        cell?: {storedValue: unknown},
     ) => void;
     /**
      * Loads a column's statistics for the header menu's "Column statistics"
@@ -536,7 +546,8 @@ const NO_COLUMN_FOREIGN_KEYS: ReadonlyMap<string, ForeignKey> = new Map();
 export const DataGrid = React.memo(function DataGrid({
     ref,
     columns,
-    data,
+    data: dataProp,
+    extendedJson = false,
     tableName,
     columnLocks,
     joinEdit,
@@ -558,9 +569,9 @@ export const DataGrid = React.memo(function DataGrid({
     database,
     onRefresh,
     onEditingChange,
-    pendingChanges,
+    pendingChanges: pendingChangesProp,
     pendingDeletions,
-    pendingInsertions,
+    pendingInsertions: pendingInsertionsProp,
     onPendingChange,
     onPendingInsertionChange,
     onDiscardInsertion,
@@ -608,6 +619,11 @@ export const DataGrid = React.memo(function DataGrid({
     onResetLayout,
     layoutResetVersion = 0,
 }: DataGridProps) {
+    const {data, pendingChanges, pendingInsertions} = useExtendedJsonRows(extendedJson, {
+        data: dataProp,
+        pendingChanges: pendingChangesProp,
+        pendingInsertions: pendingInsertionsProp,
+    });
     const {t} = useTranslation();
     const client = useTabularisClient();
     const platform = usePlatformCapabilities();
@@ -1094,8 +1110,8 @@ export const DataGrid = React.memo(function DataGrid({
                 }
                 await getJsonViewerSessionHost(platform).open(
                     {
-                        value,
-                        originalValue,
+                        value: storedValue(value),
+                        originalValue: storedValue(originalValue),
                         columnName: colName,
                         rowLabel,
                         readOnly: readOnly || !canSaveBack,
@@ -1617,6 +1633,7 @@ export const DataGrid = React.memo(function DataGrid({
         const estimateRowIdentityLength = (rowData: unknown[]): number | null => {
             if (!pkColumns) return null;
             const remaining = MAX_SELECTION_SUMMARY_IDENTITY_CHARACTERS - identityCharacters;
+            const storedRow = storedValue(rowData);
             let length = 2;
             for (let index = 0; index < pkColumns.length; index++) {
                 const columnName = pkColumns[index];
@@ -1626,7 +1643,7 @@ export const DataGrid = React.memo(function DataGrid({
                 const valueBudget = remaining - length - separatorLength - keyLength - 1;
                 if (valueBudget < 0) return null;
                 const valueLength = estimateIdentityValueLength(
-                    rowData[pkIndexMaps[index]],
+                    storedRow[pkIndexMaps[index]],
                     valueBudget,
                 );
                 if (valueLength === null) return null;
@@ -1862,9 +1879,9 @@ export const DataGrid = React.memo(function DataGrid({
             const mergedRow = mergedRows[rowIndex];
             if (!mergedRow) return;
             const isInsertion = mergedRow.type === 'insertion';
-            const rowData = buildRowDataWithPending(mergedRow.rowData, isInsertion);
+            const rowData = storedFields(buildRowDataWithPending(mergedRow.rowData, isInsertion));
             const originalRowData = !isInsertion
-                ? rowToRecord(columns, mergedRow.rowData)
+                ? storedFields(rowToRecord(columns, mergedRow.rowData))
                 : undefined;
 
             const colsMeta = columns.map((colName) => {
@@ -1945,8 +1962,10 @@ export const DataGrid = React.memo(function DataGrid({
         if (rightSidebar.rowEditorData?.rowIndex === rowIndex) return;
 
         const isInsertion = mergedRow.type === 'insertion';
-        const rowData = buildRowDataWithPending(mergedRow.rowData, isInsertion);
-        const originalRowData = !isInsertion ? rowToRecord(columns, mergedRow.rowData) : undefined;
+        const rowData = storedFields(buildRowDataWithPending(mergedRow.rowData, isInsertion));
+        const originalRowData = !isInsertion
+            ? storedFields(rowToRecord(columns, mergedRow.rowData))
+            : undefined;
 
         rightSidebar.updateRowEditorData({
             recordKey: recordKey(mergedRow),
@@ -3286,20 +3305,21 @@ export const DataGrid = React.memo(function DataGrid({
         const mergedRow = contextMenu.mergedRow;
         const rowData: Record<string, unknown> = {};
 
-        if (mergedRow?.type === 'insertion' && mergedRow.tempId && pendingInsertions) {
-            const insertion = pendingInsertions[mergedRow.tempId];
+        if (mergedRow?.type === 'insertion' && mergedRow.tempId && pendingInsertionsProp) {
+            const insertion = pendingInsertionsProp[mergedRow.tempId];
             if (insertion) {
                 Object.assign(rowData, insertion.data);
             }
         } else {
+            const storedRow = storedValue(contextMenu.row);
             columns.forEach((col, idx) => {
-                rowData[col] = contextMenu.row[idx];
+                rowData[col] = storedRow[idx];
             });
         }
 
         onDuplicateRow(rowData);
         setContextMenu(null);
-    }, [contextMenu, columns, pendingInsertions, onDuplicateRow]);
+    }, [contextMenu, columns, pendingInsertionsProp, onDuplicateRow]);
 
     const openSidebarEditor = useCallback(() => {
         if (!contextMenu) return;
@@ -6733,6 +6753,13 @@ export const DataGrid = React.memo(function DataGrid({
                                                     op,
                                                     isContextCellMasked ? null : contextCellValue,
                                                     colDataType || undefined,
+                                                    isContextCellMasked
+                                                        ? undefined
+                                                        : {
+                                                              storedValue: storedValue(
+                                                                  contextMenu.row,
+                                                              )[contextMenu.colIndex],
+                                                          },
                                                 );
                                                 setContextMenu(null);
                                             },

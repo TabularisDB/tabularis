@@ -124,24 +124,60 @@ function flattenScalar(scalar: ExtendedScalar): string | number {
     return scalar.text;
 }
 
+/** Flattened rows, objects and arrays, with the value each one was made from. */
+const flattenedFrom = new WeakMap<object, unknown>();
+
 /**
  * The same value with every Extended JSON wrapper replaced by plain text (the
  * id, the UUID, the ISO date). The data grid shows and edits plain text, so it
  * gets this form; the document view keeps the wrappers to show the types.
+ * {@link storedValue} gives the original back.
  */
 export function flattenExtendedJson(value: unknown): unknown {
     const scalar = asExtendedScalar(value);
     if (scalar) return flattenScalar(scalar);
-    if (Array.isArray(value)) return value.map(flattenExtendedJson);
+    if (Array.isArray(value)) {
+        const flat = value.map(flattenExtendedJson);
+        flattenedFrom.set(flat, value);
+        return flat;
+    }
     if (isPlainObject(value)) {
-        return Object.fromEntries(
-            Object.entries(value).map(([key, inner]) => [key, flattenExtendedJson(inner)]),
-        );
+        const flat = flattenFields(value);
+        flattenedFrom.set(flat, value);
+        return flat;
     }
     return value;
 }
 
+/** `flattenExtendedJson` over the values of a record of fields. */
+export function flattenFields(fields: Record<string, unknown>): Record<string, unknown> {
+    return Object.fromEntries(
+        Object.entries(fields).map(([key, inner]) => [key, flattenExtendedJson(inner)]),
+    );
+}
+
 /** `flattenExtendedJson` over every cell of a result. */
 export function flattenExtendedRows(rows: readonly (readonly unknown[])[]): unknown[][] {
-    return rows.map((row) => row.map(flattenExtendedJson));
+    return rows.map((row) => {
+        const flat = row.map(flattenExtendedJson);
+        flattenedFrom.set(flat, row);
+        return flat;
+    });
+}
+
+/**
+ * The value as the driver sent it, BSON types included, for a row, an object or an array made by
+ * {@link flattenExtendedJson}. Anything else, plain text included, comes back as it is: text does
+ * not know its type, so the type of a single cell comes from its stored row.
+ */
+export function storedValue<T>(value: T): T {
+    if (typeof value !== 'object' || value === null) return value;
+    return flattenedFrom.has(value) ? (flattenedFrom.get(value) as T) : value;
+}
+
+/** `storedValue` over the values of a record of fields. */
+export function storedFields(fields: Record<string, unknown>): Record<string, unknown> {
+    return Object.fromEntries(
+        Object.entries(fields).map(([key, inner]) => [key, storedValue(inner)]),
+    );
 }

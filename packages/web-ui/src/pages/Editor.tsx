@@ -12,7 +12,6 @@ import {
     canRenameTab,
     getTabDisplayTitle,
     getTabFullTitle,
-    normalizeSmartQuotes,
     reconstructTableQuery,
     resolveTabPageSize,
 } from '@/utils/editor';
@@ -238,7 +237,6 @@ import {formatDuration, formatTimingTooltip} from '@/utils/formatTime';
 import {useTimingLabels} from '@/hooks/useTimingLabels';
 import {useResultChartState} from '@/hooks/useResultChartState';
 import {isDocumentParadigm} from '@/utils/documentView';
-import {flattenExtendedRows} from '@/utils/extendedJson';
 import {DocumentView} from '@/components/ui/DocumentView';
 import {useHiddenColumns} from '@/hooks/useHiddenColumns';
 import {useColumnOrder} from '@/hooks/useColumnOrder';
@@ -330,7 +328,12 @@ import {
     combineFilterClauses,
     type CellValueFilterOperator,
 } from '@/utils/cellValueFilter';
-import {buildDocumentFilter, combineDocumentFilters, findStoredValue} from '@/utils/documentFilter';
+import {
+    buildDocumentFilter,
+    combineDocumentFilters,
+    resolveTypedValue,
+} from '@/utils/documentFilter';
+import {normalizeClauseQuotes} from '@/utils/smartQuotes';
 import {
     getColumnStatsSource,
     loadColumnStats,
@@ -912,16 +915,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     );
     const queryDocuments = usesQueryDocuments(activeCapabilities);
     const documentViewEnabled = isDocumentDriver && (activeTab?.result?.columns.length ?? 0) > 0;
-    // The grid shows and edits plain text, so it gets BSON types (ids, dates) without their
-    // Extended JSON wrappers; the Documents view keeps them to show the types.
-    const activeResultRows = activeTab?.result?.rows;
-    const gridRows = useMemo(
-        () =>
-            isDocumentDriver && activeResultRows
-                ? flattenExtendedRows(activeResultRows)
-                : activeResultRows,
-        [isDocumentDriver, activeResultRows],
-    );
     const resultViewEnabled = resultChartEnabled || documentViewEnabled;
     const resultViews: ResultView[] = [
         'grid',
@@ -2198,8 +2191,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 if (!mayRun) return true;
                 if (backgroundRefresh && !canApplyRefresh(targetTab)) return false;
 
-                // Check for parameters
-                const params = extractQueryParams(textToRun, activeDialect);
+                // Check for parameters. A query document has none: `:word` is text in a value.
+                const isDocumentQuery = queryDocuments && targetTab?.type === 'table';
+                const params = isDocumentQuery ? [] : extractQueryParams(textToRun, activeDialect);
                 if (params.length > 0) {
                     const storedParams = paramsOverride || targetTab.queryParams || {};
                     const missingParams = params.filter(
@@ -2594,6 +2588,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             activeConnectionId,
             updateTab,
             settings.resultPageSize,
+            queryDocuments,
             settings.notifyLongQueries,
             settings.notifyLongQueriesThresholdSec,
             fetchPkColumn,
@@ -4643,6 +4638,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             operator: CellValueFilterOperator,
             value: unknown,
             columnType?: string,
+            cell?: {storedValue: unknown},
         ) => {
             const currentTab = tabsRef.current.find((tb) => tb.id === activeTabIdRef.current);
             if (!currentTab) return;
@@ -4659,12 +4655,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (queryDocuments) {
                 const rows = currentTab.result?.rows ?? [];
                 const index = currentTab.result?.columns.indexOf(column) ?? -1;
-                const stored = Array.isArray(value)
-                    ? value.map((item) => findStoredValue(rows, index, item))
-                    : findStoredValue(rows, index, value);
+                const typed = (text: unknown) => resolveTypedValue(rows, index, text, sourceType);
+                let operand: unknown;
+                if (cell) operand = cell.storedValue;
+                else operand = Array.isArray(value) ? value.map(typed) : typed(value);
                 filter = combineDocumentFilters(
                     currentTab.filterClause,
-                    buildDocumentFilter(column, operator, stored, sourceType),
+                    buildDocumentFilter(column, operator, operand),
                 );
             } else {
                 const driver = activeCapabilities ?? activeDriver ?? null;
@@ -4746,7 +4743,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 table: currentTab.activeTable,
                 schema: activeCapabilities?.schemas === true ? currentTab.schema : undefined,
                 column,
-                where: filter ? normalizeSmartQuotes(filter) : undefined,
+                where: filter ? normalizeClauseQuotes(filter, activeCapabilities) : undefined,
                 support,
             };
             if (columnStatsSource === 'plugin') {
@@ -9129,7 +9126,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 onRevealRowHandled={clearRevealRow}
                                                 key={`${activeTab.id}-${activeTab.sortClause || 'none'}-${activeTab.filterClause || 'none'}-${activeTab.type === 'table' ? 'table' : activeTab.result?.rows.length || 0}`}
                                                 columns={gridColumnNames || []}
-                                                data={gridRows || []}
+                                                data={activeTab.result?.rows || []}
+                                                extendedJson={isDocumentDriver}
                                                 tableName={activeTab.activeTable}
                                                 columnLocks={joinColumnLocks}
                                                 joinEdit={joinEditBinding ?? undefined}

@@ -24,6 +24,7 @@ import {Editor} from '@/pages/Editor';
 import {EditorProvider} from '@/contexts/EditorProvider';
 import {useEditor} from '@/hooks/useEditor';
 import {EditorContext, type EditorContextType} from '@/contexts/EditorContext';
+import {serializePkKey} from '@/utils/dataGrid';
 import {createAutoRefreshSchedule, type AutoRefreshSchedule} from '@/utils/autoRefresh';
 import {clearFilterHistory, filterHistoryKey, readFilterHistory} from '@/utils/filterHistory';
 import type {Tab, QueryResult} from '@/types/editor';
@@ -61,7 +62,11 @@ const mocks = vi.hoisted(() => ({
         unknown
     >,
     driver: 'postgres',
-    drivers: [{id: 'postgres', is_builtin: true}] as {id: string; is_builtin?: boolean}[],
+    drivers: [{id: 'postgres', is_builtin: true}] as {
+        id: string;
+        is_builtin?: boolean;
+        paradigms?: string[];
+    }[],
     t: (key: string, options?: Record<string, unknown>) =>
         key === 'toolbar.autoRefresh.failed' ? String(options?.error) : key,
     notify: vi.fn().mockResolvedValue(undefined),
@@ -2084,7 +2089,8 @@ describe('plugin workspace editor isolation', () => {
 
 describe('query document drivers (query_documents)', () => {
     const OID = '65f0c0ffee0123456789abcd';
-    const sqlCapabilities = mocks.capabilities;
+    const {capabilities, drivers} = mocks;
+    const OTHER_OID = '65f0c0ffee0123456789abce';
     const documentTab = (filterClause = ''): Tab => ({
         ...initialTab(),
         query: 'SELECT * FROM `people`',
@@ -2097,7 +2103,7 @@ describe('query document drivers (query_documents)', () => {
             columns: ['_id', 'city'],
             rows: [
                 [{$oid: OID}, 'Porto'],
-                [{$oid: '65f0c0ffee0123456789abce'}, 'Lisboa'],
+                [{$oid: OTHER_OID}, 'Lisboa'],
             ],
         },
     });
@@ -2112,7 +2118,7 @@ describe('query document drivers (query_documents)', () => {
         );
     });
     afterEach(() => {
-        mocks.capabilities = sqlCapabilities;
+        Object.assign(mocks, {capabilities, drivers});
     });
 
     const sentQuery = async (tab: Tab, ...filter: Parameters<FilterByValue>) => {
@@ -2153,10 +2159,96 @@ describe('query document drivers (query_documents)', () => {
         );
     });
 
-    it('keeps SQL filters for a document driver that does not opt in', async () => {
-        mocks.capabilities = {schemas: false, identifier_quote: '`', sql_dialect: 'mysql'};
-        expect(await sentQuery(documentTab(), 'city', '=', 'Porto', 'String')).toMatch(
-            /WHERE `?city`? = 'Porto'/,
+    it('filters by the stored value of the clicked cell, not by what it looks like', async () => {
+        const tab = documentTab();
+        tab.result!.rows.push(['007', 'Braga']);
+        const cell = {storedValue: '007'};
+        expect(await sentQuery(tab, '_id', '=', '007', 'Int32', cell)).toContain(
+            'WHERE { _id: "007" }',
         );
+    });
+
+    it('gives clipboard text the type of its field when no row has it', async () => {
+        const values = [OID, OTHER_OID.replace('e', 'f')];
+        expect(await sentQuery(documentTab(), '_id', 'IN', values, 'ObjectId')).toContain(
+            `WHERE { _id: { $in: [ObjectId("${values[0]}"), ObjectId("${values[1]}")] } }`,
+        );
+    });
+
+    it('sends curly quotes in a typed filter as the text they are', async () => {
+        expect(await sentQuery(documentTab('{ name: “O’Brien” }'), 'city', '=', 'Porto')).toContain(
+            String.raw`{ name: "O\u2019Brien" }`,
+        );
+    });
+
+    it('does not take a :word in a document for a query parameter', async () => {
+        const {container} = render(
+            <Harness initialTabs={[documentTab('{ note: /:urgent/, city:null }')]} />,
+        );
+        fireEvent.click(container.querySelector('[data-sort-column-name="city"]')!);
+        await waitFor(() => expect(executeQueryCalls()).toHaveLength(1));
+        expect((executeQueryCalls()[0][1] as {query: string}).query).toContain(
+            'WHERE { note: /:urgent/, city:null }',
+        );
+    });
+
+    describe('with the document paradigm', () => {
+        beforeEach(() => {
+            mocks.drivers = [{id: mocks.driver, paradigms: ['document']}];
+        });
+
+        const showGrid = () =>
+            fireEvent.click(screen.getByRole('button', {name: 'editor.resultChart.viewGrid'}));
+
+        it('keeps SQL filters for a driver that does not opt in', async () => {
+            mocks.capabilities = {schemas: false, identifier_quote: '`', sql_dialect: 'mysql'};
+            render(<Harness initialTabs={[documentTab()]} />);
+            expect(screen.queryByTestId('grid')).not.toBeInTheDocument();
+            showGrid();
+            await act(async () => {
+                capturedFilterByValue?.('city', '=', 'Porto', 'String', {storedValue: 'Porto'});
+            });
+            await waitFor(() => expect(executeQueryCalls()).toHaveLength(1));
+            expect((executeQueryCalls()[0][1] as {query: string}).query).toMatch(
+                /WHERE `?city`? = 'Porto'/,
+            );
+        });
+
+        it('saves the edit of the selected row, with its id and nested types', async () => {
+            const pk = (oid: string) => ({_id: {$oid: oid}});
+            const change = (oid: string, changes: Record<string, unknown>) => ({
+                [serializePkKey(pk(oid))]: {pkOriginalValue: pk(oid), changes},
+            });
+            const meta = {count: 2, ref: {$oid: OTHER_OID}};
+            render(
+                <Harness
+                    initialTabs={[
+                        {
+                            ...documentTab(),
+                            pkColumns: ['_id'],
+                            selectedRows: [0],
+                            pendingChanges: {
+                                ...change(OID, {meta}),
+                                ...change(OTHER_OID, {city: 'Faro'}),
+                            },
+                        },
+                    ]}
+                />,
+            );
+            showGrid();
+            const submit = screen.getByRole('button', {name: 'editor.submitChanges'});
+            expect(submit).toBeEnabled();
+            expect(screen.getByRole('button', {name: 'editor.rollbackChanges'})).toBeEnabled();
+
+            fireEvent.click(submit);
+            const updates = () =>
+                vi.mocked(invoke).mock.calls.filter(([command]) => command === 'update_record');
+            await waitFor(() => expect(updates()).toHaveLength(1));
+            expect(updates()[0][1]).toMatchObject({
+                pkMap: pk(OID),
+                colName: 'meta',
+                newVal: meta,
+            });
+        });
     });
 });

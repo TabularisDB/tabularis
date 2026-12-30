@@ -854,7 +854,7 @@ describe('TableToolbar', () => {
             );
 
             expect(
-                screen.queryByRole('button', {name: /toolbar\.filters/}),
+                screen.queryByRole('button', {name: 'toolbar.toggleFilterPanel'}),
             ).not.toBeInTheDocument();
             fireEvent.change(screen.getByPlaceholderText("{ field: 'value' }"), {
                 target: {value: 'sta'},
@@ -867,7 +867,9 @@ describe('TableToolbar', () => {
 
             expect(screen.getByText('WHERE')).toBeInTheDocument();
             expect(screen.getByText('ORDER BY')).toBeInTheDocument();
-            expect(screen.getByTitle('toolbar.toggleFilterPanel')).toBeInTheDocument();
+            expect(
+                screen.getByRole('button', {name: 'toolbar.toggleFilterPanel'}),
+            ).toBeInTheDocument();
         });
     });
 
