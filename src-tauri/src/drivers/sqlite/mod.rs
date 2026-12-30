@@ -740,6 +740,20 @@ pub async fn get_table_ddl(params: &ConnectionParams, table_name: &str) -> Resul
     Ok(ddl)
 }
 
+/// Column names of a statement that returned no rows, read from the prepared
+/// statement the run just used (cached, so the SQL is not run again).
+async fn statement_column_names(conn: &mut sqlx::SqliteConnection, sql: &str) -> Vec<String> {
+    use sqlx::{Executor, Statement};
+    match conn.prepare(sql).await {
+        Ok(statement) => statement
+            .columns()
+            .iter()
+            .map(|c| c.name().to_string())
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
 /// Executes one statement against an already-acquired SQLite connection.
 /// Shared between `execute_query` and `execute_batch` so the latter can
 /// keep a single connection open for transaction (`BEGIN`/`COMMIT`) and
@@ -883,6 +897,10 @@ async fn exec_on_sqlite_conn(
 
     let (server_time, fetch_time) =
         crate::drivers::common::calculate_query_timing_from_start(start_instant, server_time_ms);
+
+    if columns.is_empty() {
+        columns = statement_column_names(conn, &final_query).await;
+    }
 
     // Apply LIMIT +1 result: if we got page_size+1 rows, has_more=true
     if let Some(ref mut p) = pagination {

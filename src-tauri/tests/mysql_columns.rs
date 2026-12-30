@@ -443,6 +443,7 @@ async fn column_lengths_are_reported() {
         exercise_defaults_survive_rename(&mut connection, &params, &schema).await;
         exercise_column_comments(&mut connection, &params, &schema).await;
         exercise_column_sources(&mut connection, &params, &schema).await;
+        exercise_empty_result_columns(&mut connection, &params, &schema).await;
         exercise_non_utf8_metadata(&mut connection, &schema).await;
     })
     .catch_unwind()
@@ -580,6 +581,66 @@ async fn exercise_column_sources(
             ]),
             "text protocol: {text_protocol}"
         );
+    }
+}
+
+/// A query that matches no rows still reports its column names (#2058). Behind a
+/// bastion (text protocol) prepares are rejected, so the names stay unknown.
+async fn exercise_empty_result_columns(
+    connection: &mut MySqlConnection,
+    params: &ConnectionParams,
+    schema: &str,
+) {
+    let db = quoted(schema);
+    execute(
+        connection,
+        &format!("CREATE TABLE {db}.probe_orders (id INT PRIMARY KEY, total INT)"),
+    )
+    .await;
+    execute(
+        connection,
+        &format!("INSERT INTO {db}.probe_orders VALUES (1, 5)"),
+    )
+    .await;
+
+    for text_protocol in [false, true] {
+        let selected = params_for_protocol(params, text_protocol);
+        for (sql, limit, page, columns) in [
+            (
+                "SELECT id, total FROM probe_orders WHERE id = 0",
+                None,
+                1,
+                vec!["id", "total"],
+            ),
+            (
+                "SELECT * FROM probe_orders WHERE false",
+                Some(100),
+                1,
+                vec!["id", "total"],
+            ),
+            (
+                "SELECT id, total FROM probe_orders",
+                Some(100),
+                5,
+                vec!["id", "total"],
+            ),
+            (
+                "SELECT 1 AS id, 2 AS id FROM DUAL WHERE 1 = 0",
+                None,
+                1,
+                vec!["id", "id"],
+            ),
+        ] {
+            let result = mysql::execute_query(&selected, sql, limit, page, Some(schema))
+                .await
+                .expect("empty query");
+            let expected: Vec<&str> = if text_protocol { vec![] } else { columns };
+            assert!(result.rows.is_empty(), "{sql}");
+            assert_eq!(
+                result.columns, expected,
+                "{sql} (text protocol: {text_protocol})"
+            );
+        }
     }
 }
 

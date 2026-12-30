@@ -576,7 +576,7 @@ Choose a format with `--format table|json|jsonl|csv`:
   [1,2]
   {"kind":"end","row_count":1,"limit":100,"truncated":false}
   ```
-- **`csv`**: the header row is always written, also for zero rows. Fields with a comma, a quote, CR or LF are quoted as in RFC 4180. NULL is an empty field and an empty string is `""`, so they differ only by quoting: a NULL in a one-column result is an empty line, which many readers skip. Use `json` or `jsonl` when NULL matters. Lines end with LF.
+- **`csv`**: the header row is always written, also for zero rows. A MySQL connection through a bastion gets no column names for zero rows, so there the header is an empty line and `json` has `"columns":[]`. Fields with a comma, a quote, CR or LF are quoted as in RFC 4180. NULL is an empty field and an empty string is `""`, so they differ only by quoting: a NULL in a one-column result is an empty line, which many readers skip. Use `json` or `jsonl` when NULL matters. Lines end with LF.
 - **`table`** (default): an aligned table for terminals. Control characters are shown as escapes such as `\n`. Bidi and zero-width characters are escaped too. The row count goes to stderr.
 
 Values are the same as in MCP results: an integer beyond ±(2^53 − 1) is a decimal string, and binary is a `BLOB:<size>:<mime>:<base64>` string.

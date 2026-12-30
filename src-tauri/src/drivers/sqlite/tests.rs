@@ -1911,3 +1911,48 @@ async fn json_objects_and_arrays_are_saved_as_text() {
     assert_eq!(stored, r#"[1,"two"]"#);
     pool.close().await;
 }
+
+/// A query that matches no rows still reports its column names, also on a page
+/// past the end and for repeated names (#2058).
+#[tokio::test]
+async fn empty_result_keeps_column_names() {
+    let (params, _file) = setup_test_db().await;
+    for (sql, limit, page, columns) in [
+        (
+            "SELECT id, name FROM users WHERE id = 0",
+            None,
+            1,
+            vec!["id", "name"],
+        ),
+        (
+            "SELECT id, name FROM users WHERE false",
+            Some(100),
+            1,
+            vec!["id", "name"],
+        ),
+        (
+            "SELECT id, name FROM users",
+            Some(100),
+            5,
+            vec!["id", "name"],
+        ),
+        (
+            "SELECT * FROM users LIMIT 1+1",
+            Some(100),
+            5,
+            vec!["id", "name"],
+        ),
+        (
+            "SELECT 1 AS id, 2 AS id WHERE 1 = 0",
+            None,
+            1,
+            vec!["id", "id"],
+        ),
+    ] {
+        let result = super::execute_query(&params, sql, limit, page)
+            .await
+            .expect("query runs");
+        assert!(result.rows.is_empty(), "{sql}");
+        assert_eq!(result.columns, columns, "{sql}");
+    }
+}
