@@ -171,11 +171,19 @@ Consider at least these differences:
      If an explicit index, trigger or view definition is missing, or the
      metadata is unavailable, mark the migration blocked and ask for the full
      schema dump; do not draft a rebuild that drops them.
-  2. Run `PRAGMA foreign_keys=OFF;` before `BEGIN` (inside a transaction it has
+     If the table has no `INTEGER PRIMARY KEY` and the application stores or
+     queries implicit `rowid` values, plan to copy `rowid` as well; otherwise
+     the copy gives rows new IDs. If the table uses `AUTOINCREMENT`, save its
+     high-water mark with `SELECT seq FROM sqlite_sequence WHERE name = '<table>';`
+     so step 4 can restore it; without it, deleted IDs can be issued again.
+  2. Record the current `PRAGMA foreign_keys` value first. Then run
+     `PRAGMA foreign_keys=OFF;` before `BEGIN` (inside a transaction it has
      no effect).
-  3. `BEGIN;` create the new table with the foreign key, `INSERT INTO new
-     SELECT ... FROM old`, drop the dependent views (`DROP VIEW ...`), drop the
-     old table, and rename the new table. Drop the views first: while a view
+  3. `BEGIN;` create the new table with the foreign key, copy rows with
+     `INSERT INTO new (...) SELECT ... FROM old` (include `rowid` in both
+     column lists when the table has an implicit row ID and the copy must
+     preserve it), drop the dependent views (`DROP VIEW ...`), drop the old
+     table, and rename the new table. Drop the views first: while a view
      still refers to the old table, the rename fails with
      `no such table: main.<old>`. Indexes and triggers on the old table are
      removed with it, so they only need recreating.
@@ -183,10 +191,14 @@ Consider at least these differences:
      rename, with their original names and definitions. This includes a view
      or a trigger on another table whose body refers to the old table: drop it
      in step 3 and recreate it here, because the rename fails the same way
-     while it still refers to the old table.
+     while it still refers to the old table. If step 1 saved an `AUTOINCREMENT`
+     high-water mark, restore it with `UPDATE sqlite_sequence SET seq = <saved>
+     WHERE name = '<table>';` (or `INSERT` if the row is missing).
   5. Run `PRAGMA foreign_key_check;` before `COMMIT;` and roll back if it
      returns any row. This check validates the new key against existing rows.
-     Commit only when it is clean, then run `PRAGMA foreign_keys=ON;`.
+     Commit only when it is clean. Restore the recorded `PRAGMA foreign_keys`
+     setting after a commit, after a rollback, or on any other failure, so
+     enforcement never stays off in the session.
   Also state the data checks to run before the rebuild and note that
   `PRAGMA foreign_key_list` does not list foreign keys on other tables that
   point at this one.
