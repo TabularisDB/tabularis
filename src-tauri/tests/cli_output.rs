@@ -3,6 +3,9 @@
 //! result and a closed pipe apart. Uses the debug-only `__output-fixture`
 //! command until a data command exists.
 
+// Release builds have no `__output-fixture` command.
+#![cfg(debug_assertions)]
+
 use serde_json::{json, Value};
 use std::io::Read;
 use std::process::{Command, Output, Stdio};
