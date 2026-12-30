@@ -2081,3 +2081,72 @@ describe('plugin workspace editor isolation', () => {
         expect(cleanup).toHaveBeenCalledOnce();
     });
 });
+
+describe('query document drivers (query_documents)', () => {
+    const OID = '65f0c0ffee0123456789abcd';
+    const sqlCapabilities = mocks.capabilities;
+    const documentTab = (filterClause = ''): Tab => ({
+        ...initialTab(),
+        query: 'SELECT * FROM `people`',
+        activeTable: 'people',
+        schema: undefined,
+        filterClause,
+        sortClause: '',
+        result: {
+            ...initialResult,
+            columns: ['_id', 'city'],
+            rows: [
+                [{$oid: OID}, 'Porto'],
+                [{$oid: '65f0c0ffee0123456789abce'}, 'Lisboa'],
+            ],
+        },
+    });
+
+    beforeEach(() => {
+        mocks.connectionId = 'connection-1';
+        mocks.capabilities = {schemas: false, identifier_quote: '`', query_documents: true};
+        capturedFilterByValue = undefined;
+        vi.mocked(invoke).mockReset();
+        vi.mocked(invoke).mockImplementation((command) =>
+            Promise.resolve(command === 'execute_query' ? initialResult : []),
+        );
+    });
+    afterEach(() => {
+        mocks.capabilities = sqlCapabilities;
+    });
+
+    const sentQuery = async (tab: Tab, ...filter: Parameters<FilterByValue>) => {
+        render(<Harness initialTabs={[tab]} />);
+        await act(async () => {
+            capturedFilterByValue?.(...filter);
+        });
+        await waitFor(() => expect(executeQueryCalls()).toHaveLength(1));
+        return (executeQueryCalls()[0][1] as {query: string}).query;
+    };
+
+    it('filters by a grid value with a query document', async () => {
+        expect(await sentQuery(documentTab(), 'city', '=', 'Porto', 'String')).toContain(
+            'WHERE { city: "Porto" }',
+        );
+    });
+
+    it('adds to the filter that is already there', async () => {
+        const tab = documentTab("{ plan: 'pro' }");
+        expect(await sentQuery(tab, 'city', '=', 'Porto', 'String')).toContain(
+            `WHERE { $and: [{ plan: 'pro' }, { city: "Porto" }] }`,
+        );
+    });
+
+    it('keeps the type of an id the grid shows as text', async () => {
+        expect(await sentQuery(documentTab(), '_id', '=', OID)).toContain(
+            `WHERE { _id: ObjectId("${OID}") }`,
+        );
+    });
+
+    it('keeps SQL filters for a document driver that does not opt in', async () => {
+        mocks.capabilities = {schemas: false, identifier_quote: '`', sql_dialect: 'mysql'};
+        expect(await sentQuery(documentTab(), 'city', '=', 'Porto', 'String')).toMatch(
+            /WHERE `?city`? = 'Porto'/,
+        );
+    });
+});

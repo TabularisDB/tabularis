@@ -330,6 +330,7 @@ import {
     combineFilterClauses,
     type CellValueFilterOperator,
 } from '@/utils/cellValueFilter';
+import {buildDocumentFilter, combineDocumentFilters, findStoredValue} from '@/utils/documentFilter';
 import {
     getColumnStatsSource,
     loadColumnStats,
@@ -4654,19 +4655,27 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
             const sourceType =
                 columnType || currentTab.columnMetadata?.find((c) => c.name === column)?.data_type;
-            const added = buildCellValueFilterClause(
-                column,
-                operator,
-                value,
-                activeCapabilities ?? activeDriver ?? null,
-                sourceType,
-            );
-            handleToolbarUpdate(
-                combineFilterClauses(
+            let filter: string;
+            if (queryDocuments) {
+                const rows = currentTab.result?.rows ?? [];
+                const index = currentTab.result?.columns.indexOf(column) ?? -1;
+                const stored = Array.isArray(value)
+                    ? value.map((item) => findStoredValue(rows, index, item))
+                    : findStoredValue(rows, index, value);
+                filter = combineDocumentFilters(
                     currentTab.filterClause,
-                    added,
-                    activeCapabilities ?? activeDriver ?? null,
-                ),
+                    buildDocumentFilter(column, operator, stored, sourceType),
+                );
+            } else {
+                const driver = activeCapabilities ?? activeDriver ?? null;
+                filter = combineFilterClauses(
+                    currentTab.filterClause,
+                    buildCellValueFilterClause(column, operator, value, driver, sourceType),
+                    driver,
+                );
+            }
+            handleToolbarUpdate(
+                filter,
                 currentTab.sortClause || '',
                 currentTab.limitClause,
                 undefined,
@@ -4676,7 +4685,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 },
             );
         },
-        [activeDriver, activeCapabilities, handleToolbarUpdate],
+        [activeDriver, activeCapabilities, queryDocuments, handleToolbarUpdate],
     );
 
     const activeResult = activeTab?.result;
