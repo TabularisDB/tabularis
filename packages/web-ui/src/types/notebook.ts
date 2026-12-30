@@ -100,6 +100,8 @@ export interface CellExecutionEntry {
     error?: string;
     executionTime: number | null;
     timestamp: number;
+    /** The connection that ran this entry. Absent in entries from older versions. */
+    connectionId?: string;
 }
 
 export interface NotebookCell {
@@ -109,6 +111,7 @@ export interface NotebookCell {
     name?: string; // Optional display name shown in header and outline
     alias?: string; // SQL only: unique result alias other cells reference as {{alias}}
     schema?: string; // SQL only: per-cell database override
+    connectionId?: string; // SQL only: per-cell connection override (absent = notebook connection)
     result?: QueryResult | null;
     error?: string;
     executionTime?: number | null;
@@ -150,6 +153,8 @@ export interface NotebookFile {
         name?: string;
         alias?: string;
         schema?: string;
+        /** SQL only: the connection the cell runs on, when it is not the notebook's. */
+        connectionId?: string;
         chartConfig?: CellChartConfig | null;
         isParallel?: boolean;
         isDisabled?: boolean;

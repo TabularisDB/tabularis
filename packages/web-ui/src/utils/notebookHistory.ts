@@ -17,6 +17,7 @@ export function createHistoryEntry(
     result: QueryResult | null,
     error: string | undefined,
     executionTime: number | null,
+    connectionId?: string,
 ): CellExecutionEntry {
     return {
         query,
@@ -24,6 +25,7 @@ export function createHistoryEntry(
         error,
         executionTime,
         timestamp: Date.now(),
+        ...(connectionId ? {connectionId} : {}),
     };
 }
 
