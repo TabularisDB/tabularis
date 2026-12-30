@@ -1041,3 +1041,244 @@ async fn tenant_live_selections_preserve_active_sessions_at_capacity_and_evict_i
     api.clear_session(sess_active_2);
     api.clear_session(sess_active_3);
 }
+
+#[tokio::test]
+async fn prune_tenant_live_selection_emptied_preserves_reduced_selection_until_disconnect() {
+    use crate::application::access_control::scope_tenant_cache;
+
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime_in(temp.path());
+    let state = std::sync::Arc::new(crate::runtime::state::ApplicationState::default());
+    let local_store = Mutex::new(LiveSelectionStore::default());
+    let saved = DatabaseSelection::Multiple(vec!["db_a".into(), "db_b".into()]);
+    let tenant = format!("tenant-emptied-{}", ulid::Ulid::new());
+    let conn_id = format!("conn-emptied-{}", ulid::Ulid::new());
+    let session_id = Uuid::new_v4();
+
+    scope_tenant_cache(Some(tenant.clone()), async {
+        let first = prune_tenant_live_selection_in(
+            &local_store,
+            &runtime,
+            &state,
+            Some(session_id),
+            &conn_id,
+            &saved,
+            "db_a",
+            false,
+            16,
+        );
+        assert!(matches!(first, RemovedDatabase::Applied { .. }));
+
+        let second = prune_tenant_live_selection_in(
+            &local_store,
+            &runtime,
+            &state,
+            Some(session_id),
+            &conn_id,
+            &saved,
+            "db_b",
+            false,
+            16,
+        );
+        assert!(matches!(second, RemovedDatabase::Emptied));
+
+        // Emptying the last database must leave the reduced selection intact
+        // rather than removing the entry and reverting to the full saved list.
+        let mut effective = saved.clone();
+        apply_live_selection_raw_in(&local_store, &runtime, &conn_id, &mut effective);
+        assert_eq!(
+            effective,
+            DatabaseSelection::Single("db_b".into()),
+            "Emptied prune must not revert tenant live selection to the full saved list"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn tenant_recovery_resolves_secrets_and_tunnels_in_tenant_scope() {
+    use crate::application::access_control::{
+        current_tenant_cache_scope, scope_tenant_request, spawn_blocking_in_tenant_scope,
+        AccessGrant, AccessGrantStore, AuthenticatedPrincipal, GrantSubjectType,
+    };
+    use crate::models::CredentialProfile;
+    use crate::pool_manager::{close_pools_for_connection_id, get_sqlite_pool_with_id, has_pool};
+    use tempfile::NamedTempFile;
+
+    let temp = tempfile::tempdir().unwrap();
+    let profile_id = format!("cred-prof-{}", ulid::Ulid::new());
+    struct ProfileSecret {
+        profile_id: String,
+    }
+    impl RuntimeSecrets for ProfileSecret {
+        fn get(&self, key: &str) -> Result<Option<String>, String> {
+            Ok(key
+                .contains(&self.profile_id)
+                .then(|| "resolved_profile_password".to_string()))
+        }
+        fn set(&self, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn delete(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    let runtime = RuntimeContext::new(
+        Arc::new(FixedRuntimePaths::new(
+            temp.path().to_path_buf(),
+            temp.path().to_path_buf(),
+        )),
+        Arc::new(NoopRuntimeEvents),
+        Arc::new(ProfileSecret {
+            profile_id: profile_id.clone(),
+        }),
+    );
+    let state = std::sync::Arc::new(crate::runtime::state::ApplicationState::default());
+
+    let db1_file = NamedTempFile::new().unwrap();
+    let db2_file = NamedTempFile::new().unwrap();
+    let db1_path = db1_file.path().to_str().unwrap().to_string();
+    let db2_path = db2_file.path().to_str().unwrap().to_string();
+
+    let conn_secret = format!("tenant-recovery-secret-{}", ulid::Ulid::new());
+    let conn_tunnel = format!("tenant-recovery-tunnel-{}", ulid::Ulid::new());
+
+    crate::persistence::save_connections_file(
+        &runtime.paths.connections_file(),
+        &ConnectionsFile {
+            connections: vec![
+                SavedConnection {
+                    id: conn_secret.clone(),
+                    name: "Secret Conn".into(),
+                    params: ConnectionParams {
+                        driver: "sqlite".into(),
+                        database: DatabaseSelection::Multiple(vec![
+                            db1_path.clone(),
+                            db2_path.clone(),
+                        ]),
+                        credential_profile_id: Some(profile_id.clone()),
+                        ..Default::default()
+                    },
+                    plugin_secret_keys: Vec::new(),
+                    group_id: None,
+                    sort_order: None,
+                    detect_json_in_text_columns: None,
+                    appearance: None,
+                    tag_ids: None,
+                    environment: None,
+                    managed: false,
+                    managed_by: None,
+                },
+                SavedConnection {
+                    id: conn_tunnel.clone(),
+                    name: "Tunnel Conn".into(),
+                    params: ConnectionParams {
+                        driver: "sqlite".into(),
+                        database: DatabaseSelection::Multiple(vec![
+                            db1_path.clone(),
+                            db2_path.clone(),
+                        ]),
+                        ssh_enabled: Some(true),
+                        ssh_connection_id: Some("missing-ssh-profile".into()),
+                        ..Default::default()
+                    },
+                    plugin_secret_keys: Vec::new(),
+                    group_id: None,
+                    sort_order: None,
+                    detect_json_in_text_columns: None,
+                    appearance: None,
+                    tag_ids: None,
+                    environment: None,
+                    managed: false,
+                    managed_by: None,
+                },
+            ],
+            credential_profiles: vec![CredentialProfile {
+                id: profile_id,
+                name: "Recovery Profile".into(),
+                username: "resolved_profile_user".into(),
+            }],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let tenant_id = format!("tenant-recovery-resolve-{}", ulid::Ulid::new());
+    let grants = std::sync::Arc::new(AccessGrantStore::empty());
+    for cid in [&conn_secret, &conn_tunnel] {
+        grants
+            .commit_upsert(
+                temp.path(),
+                AccessGrant {
+                    tenant_id: tenant_id.clone(),
+                    subject_type: GrantSubjectType::User,
+                    subject_id: "alice".into(),
+                    connection_id: cid.clone(),
+                    allowed_databases: Some(vec![db1_path.clone(), db2_path.clone()]),
+                },
+            )
+            .unwrap();
+    }
+    let alice = AuthenticatedPrincipal::new(&tenant_id, "alice").unwrap();
+    let session_id = Uuid::new_v4();
+
+    scope_tenant_request(alice, Some(grants), async {
+        // 1. `resolve_saved_connection_params_for_recovery` resolves credential
+        // profiles and preserves tenant cache scope inside `spawn_blocking_in_tenant_scope`.
+        let rt_clone = runtime.clone();
+        let cid_clone = conn_secret.clone();
+        let (observed_scope, resolved) = spawn_blocking_in_tenant_scope(move || {
+            let scope = current_tenant_cache_scope();
+            let res = crate::application::connections::resolve_saved_connection_params_for_recovery(
+                &rt_clone,
+                Some(session_id),
+                &cid_clone,
+            );
+            (scope, res)
+        })
+        .await
+        .unwrap();
+        assert_eq!(observed_scope.as_deref(), Some(tenant_id.as_str()));
+        let (_, params) = resolved.expect("credential profile recovery resolution should succeed");
+        assert_eq!(params.username.as_deref(), Some("resolved_profile_user"));
+        assert_eq!(
+            params.password.as_deref(),
+            Some("resolved_profile_password")
+        );
+
+        // 2. Recovery goes through tunnel resolution: a connection referencing a
+        // missing SSH profile fails resolution instead of opening an untunneled pool.
+        let db1_params = ConnectionParams {
+            driver: "sqlite".into(),
+            database: DatabaseSelection::Multiple(vec![db1_path.clone(), db2_path.clone()]),
+            connection_id: Some(conn_tunnel.clone()),
+            ..Default::default()
+        };
+        let db2_params = ConnectionParams {
+            driver: "sqlite".into(),
+            database: DatabaseSelection::Single(db2_path.clone()),
+            connection_id: Some(conn_tunnel.clone()),
+            ..Default::default()
+        };
+        get_sqlite_pool_with_id(&db1_params, Some(&conn_tunnel))
+            .await
+            .unwrap();
+        let recovery_done = arm_recovery_completion(&conn_tunnel);
+
+        note_missing_database(&runtime, &state, Some(session_id), &conn_tunnel, &db1_path).await;
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), recovery_done)
+            .await
+            .expect("recovery should finish after tunnel resolution failure")
+            .expect("recovery completion sender dropped");
+
+        assert!(
+            !has_pool(&db2_params, Some(&conn_tunnel)).await,
+            "recovery must not bypass failed SSH tunnel resolution"
+        );
+        clear_live_selection_for_tenant(&runtime, &tenant_id, &conn_tunnel);
+    })
+    .await;
+
+    close_pools_for_connection_id("sqlite", &conn_tunnel).await;
+}

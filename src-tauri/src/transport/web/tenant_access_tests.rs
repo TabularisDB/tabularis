@@ -4444,3 +4444,68 @@ async fn proxy_groups_header_is_ignored_by_default_and_honored_when_opted_in() {
     );
     assert_eq!(driver.calls().len(), 1);
 }
+
+#[tokio::test]
+async fn no_target_rpc_denies_when_session_invalidated_during_invocation() {
+    let harness = TenantTestHarness::start_with_proxy_groups(AccessScope::Tenant).await;
+
+    let (alice_cookie, alice_csrf, _) = harness
+        .sign_in_with_groups(Some("tenant-a"), "alice", Some("eng"))
+        .await;
+
+    let hook = harness.state.access_grants.install_test_hook(
+        "req-no-target-invalidated",
+        TenantHookPoint::BeforeResultCheck,
+    );
+
+    let client = harness.client.clone();
+    let base = harness.base_url.clone();
+    let cookie_req = alice_cookie.clone();
+    let csrf_req = alice_csrf.clone();
+    let rpc_task = tokio::spawn(async move {
+        let resp = client
+            .post(format!("{base}/api/v1/rpc/get_connections"))
+            .header("Cookie", cookie_req)
+            .header("Origin", &base)
+            .header(CSRF_HEADER_NAME, csrf_req)
+            .header(PROXY_SECRET_HEADER_NAME, PROXY_SECRET)
+            .header(PROXY_USER_HEADER_NAME, "alice")
+            .header(PROXY_TENANT_HEADER_NAME, "tenant-a")
+            .header(PROXY_GROUPS_HEADER_NAME, "eng")
+            .header("x-request-id", "req-no-target-invalidated")
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        let status = resp.status().as_u16();
+        let body: Value = resp.json().await.unwrap();
+        (status, body)
+    });
+
+    tokio::time::timeout(std::time::Duration::from_secs(5), hook.reached)
+        .await
+        .expect("timed out waiting for no-target RPC BeforeResultCheck hook")
+        .expect("no-target RPC reached BeforeResultCheck");
+
+    // Rotate Alice's session while the no-target RPC is completing.
+    let rotate_resp = harness
+        .client
+        .get(format!("{}/api/v1/session", harness.base_url))
+        .header("Cookie", &alice_cookie)
+        .header(PROXY_SECRET_HEADER_NAME, PROXY_SECRET)
+        .header(PROXY_USER_HEADER_NAME, "alice")
+        .header(PROXY_TENANT_HEADER_NAME, "tenant-a")
+        .header(PROXY_GROUPS_HEADER_NAME, "ops")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rotate_resp.status(), 200);
+
+    let _ = hook.release.send(());
+    let (status, body) = rpc_task.await.unwrap();
+    assert_eq!(
+        status, 403,
+        "no-target RPC invalidated during invocation must return 403: {body}"
+    );
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
+}

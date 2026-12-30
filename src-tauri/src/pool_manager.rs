@@ -64,6 +64,7 @@ struct PoolRegistry<T: sqlx::Database> {
     pools: HashMap<String, PoolEntry<T>>,
     detach_seq: u64,
     detach_by_scope: HashMap<(String, String), u64>,
+    detach_by_connection: HashMap<String, u64>,
     min_untracked_detach_seq: u64,
 }
 
@@ -73,19 +74,27 @@ impl<T: sqlx::Database> PoolRegistry<T> {
             pools: HashMap::new(),
             detach_seq: 0,
             detach_by_scope: HashMap::new(),
+            detach_by_connection: HashMap::new(),
             min_untracked_detach_seq: 0,
         }
     }
 
     fn detach_seq_for(&self, tenant_hash: Option<&str>, connection_id: Option<&str>) -> u64 {
-        match (tenant_hash, connection_id) {
-            (Some(tenant_hash), Some(connection_id)) => self
-                .detach_by_scope
-                .get(&(tenant_hash.to_string(), connection_id.to_string()))
-                .copied()
-                .unwrap_or(self.min_untracked_detach_seq),
-            _ => self.min_untracked_detach_seq,
+        let mut seq = self.min_untracked_detach_seq;
+        if let Some(connection_id) = connection_id {
+            if let Some(&conn_seq) = self.detach_by_connection.get(connection_id) {
+                seq = seq.max(conn_seq);
+            }
+            if let Some(tenant_hash) = tenant_hash {
+                if let Some(&scope_seq) = self
+                    .detach_by_scope
+                    .get(&(tenant_hash.to_string(), connection_id.to_string()))
+                {
+                    seq = seq.max(scope_seq);
+                }
+            }
         }
+        seq
     }
 
     fn record_detach(&mut self, tenant_hash: Option<&str>, connection_id: Option<&str>) {
@@ -101,8 +110,19 @@ impl<T: sqlx::Database> PoolRegistry<T> {
                 }
                 self.detach_by_scope.insert(scope_key, self.detach_seq);
             }
+            (None, Some(connection_id)) => {
+                if self.detach_by_connection.len() >= MAX_DETACH_EPOCH_ENTRIES
+                    && !self.detach_by_connection.contains_key(connection_id)
+                {
+                    self.detach_by_connection.clear();
+                    self.min_untracked_detach_seq = self.detach_seq;
+                }
+                self.detach_by_connection
+                    .insert(connection_id.to_string(), self.detach_seq);
+            }
             _ => {
                 self.detach_by_scope.clear();
+                self.detach_by_connection.clear();
                 self.min_untracked_detach_seq = self.detach_seq;
             }
         }
@@ -1535,8 +1555,12 @@ pub async fn close_pools_for_connection_id(driver: &str, connection_id: &str) {
     let prefix = connection_pool_prefix(driver, connection_id);
 
     match driver {
-        "mysql" => close_pools_matching(&MYSQL_POOLS, &prefix, None, None, "MySQL").await,
-        "sqlite" => close_pools_matching(&SQLITE_POOLS, &prefix, None, None, "SQLite").await,
+        "mysql" => {
+            close_pools_matching(&MYSQL_POOLS, &prefix, None, Some(connection_id), "MySQL").await
+        }
+        "sqlite" => {
+            close_pools_matching(&SQLITE_POOLS, &prefix, None, Some(connection_id), "SQLite").await
+        }
         _ => {}
     }
 }
@@ -1789,8 +1813,22 @@ pub(crate) async fn register_lazy_mysql_pool_for_session_test(
 
 #[cfg(test)]
 pub(crate) async fn evict_mysql_pool_for_session_test(
+    connection_id: &str,
     max_tenant_pools: usize,
 ) -> Option<(String, Pool<MySql>)> {
+    let prefix = connection_pool_prefix("mysql", connection_id);
     let mut reg = MYSQL_POOLS.write().await;
-    evict_lru_tenant_pool(&mut reg.pools, max_tenant_pools)
+    let matching_keys: Vec<String> = reg
+        .pools
+        .keys()
+        .filter(|key| matches_connection_pool_key(key, &prefix, None))
+        .cloned()
+        .collect();
+    let mut local: HashMap<String, PoolEntry<MySql>> = matching_keys
+        .into_iter()
+        .filter_map(|key| reg.pools.remove(&key).map(|entry| (key, entry)))
+        .collect();
+    let evicted = evict_lru_tenant_pool(&mut local, max_tenant_pools);
+    reg.pools.extend(local);
+    evicted
 }

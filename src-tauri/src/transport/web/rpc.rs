@@ -2007,6 +2007,13 @@ impl RpcDispatcher {
                     if let (Some(grant_store), Some(sid)) =
                         (self.application.access_grants(), session_id)
                     {
+                        #[cfg(test)]
+                        grant_store
+                            .run_test_hook(
+                                &request_id.0,
+                                crate::application::access_control::TenantHookPoint::BeforeResultCheck,
+                            )
+                            .await;
                         if grant_store.is_session_invalidated(sid) {
                             return tenant_denial(request_id.0);
                         }

@@ -1406,9 +1406,11 @@ mod bounded_close_tests {
 
         // 3. LRU eviction likewise preserves session IDs while a caller holds the
         // evicted handle, then drops them once the last handle is released.
-        let evicted = evict_mysql_pool_for_session_test(1).await;
+        let evicted = evict_mysql_pool_for_session_test(&conn_id, 1).await;
+        assert!(evicted.is_some(), "expected own MySQL pool to be evicted");
         drop(evicted);
         scope_tenant_cache(Some("tenant-mysql-sess".to_string()), async {
+            assert!(!has_pool(&params, Some(&conn_id)).await);
             let ids = mysql_pool_session_ids(&params).await;
             assert!(
                 ids.contains(&5201),
@@ -1418,7 +1420,6 @@ mod bounded_close_tests {
         .await;
 
         drop(held_replacement);
-        // Ensure registry entry (if another tenant pool was evicted instead) is cleaned up.
         close_pools_for_connection_id("mysql", &conn_id).await;
         scope_tenant_cache(Some("tenant-mysql-sess".to_string()), async {
             let ids = mysql_pool_session_ids(&params).await;
@@ -1502,5 +1503,90 @@ mod bounded_close_tests {
         .await;
 
         close_pools_for_connection_id("mysql", &conn_id).await;
+    }
+
+    #[tokio::test]
+    async fn close_pools_for_connection_id_does_not_block_unrelated_tenant_pool_publish() {
+        use crate::application::access_control::scope_tenant_cache;
+        use crate::pool_manager::{
+            close_pools_for_connection_id, get_sqlite_pool_with_id, install_sqlite_publish_hook,
+        };
+        use tempfile::NamedTempFile;
+
+        let db_file = NamedTempFile::new().unwrap();
+        let db_path = db_file.path().to_str().unwrap().to_string();
+        let tenant = format!("tenant-detach-iso-{}", ulid::Ulid::new());
+
+        // 1. Closing an unrelated connection Y while tenant pool X is paused at
+        // the publish hook must NOT stop X from being cached.
+        let conn_x = format!("detach-iso-x-{}", ulid::Ulid::new());
+        let conn_y = format!("detach-iso-y-{}", ulid::Ulid::new());
+        let params_x = ConnectionParams {
+            driver: "sqlite".into(),
+            database: DatabaseSelection::Single(db_path.clone()),
+            connection_id: Some(conn_x.clone()),
+            ..Default::default()
+        };
+
+        let hook_x = install_sqlite_publish_hook(&conn_x);
+        let params_x_task = params_x.clone();
+        let conn_x_task = conn_x.clone();
+        let tenant_task = tenant.clone();
+        let open_x = tokio::spawn(async move {
+            scope_tenant_cache(Some(tenant_task), async move {
+                get_sqlite_pool_with_id(&params_x_task, Some(&conn_x_task))
+                    .await
+                    .unwrap()
+            })
+            .await
+        });
+
+        tokio::time::timeout(Duration::from_secs(5), hook_x.reached)
+            .await
+            .expect("pool X should reach publish hook")
+            .expect("hook_x sender dropped");
+        close_pools_for_connection_id("sqlite", &conn_y).await;
+        let _ = hook_x.release.send(());
+        let _pool_x = open_x.await.unwrap();
+
+        scope_tenant_cache(Some(tenant.clone()), async {
+            assert!(
+                has_pool(&params_x, Some(&conn_x)).await,
+                "closing unrelated connection Y must not block caching tenant pool X"
+            );
+        })
+        .await;
+        close_pools_for_connection_id("sqlite", &conn_x).await;
+
+        // 2. Closing the SAME connection X while its tenant pool is paused at
+        // the publish hook MUST still prevent X from being cached.
+        let hook_same = install_sqlite_publish_hook(&conn_x);
+        let params_same_task = params_x.clone();
+        let conn_same_task = conn_x.clone();
+        let tenant_same_task = tenant.clone();
+        let open_same = tokio::spawn(async move {
+            scope_tenant_cache(Some(tenant_same_task), async move {
+                get_sqlite_pool_with_id(&params_same_task, Some(&conn_same_task))
+                    .await
+                    .unwrap()
+            })
+            .await
+        });
+
+        tokio::time::timeout(Duration::from_secs(5), hook_same.reached)
+            .await
+            .expect("pool X should reach publish hook")
+            .expect("hook_same sender dropped");
+        close_pools_for_connection_id("sqlite", &conn_x).await;
+        let _ = hook_same.release.send(());
+        let _pool_same = open_same.await.unwrap();
+
+        scope_tenant_cache(Some(tenant), async {
+            assert!(
+                !has_pool(&params_x, Some(&conn_x)).await,
+                "closing connection X must prevent concurrent in-flight pool X from publishing"
+            );
+        })
+        .await;
     }
 }

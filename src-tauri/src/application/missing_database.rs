@@ -927,22 +927,18 @@ async fn reopen_tenant_primary_pool(
     }
     let runtime_for_resolve = runtime.clone();
     let conn_id_owned = connection_id.to_string();
-    let resolved = tokio::task::spawn_blocking(move || {
+    let resolved = crate::application::access_control::spawn_blocking_in_tenant_scope(move || {
         crate::application::connections::resolve_saved_connection_params_for_recovery(
             &runtime_for_resolve,
             Some(session_id),
             &conn_id_owned,
         )
     })
-    .await;
+    .await
+    .map_err(|error| error.to_string())
+    .and_then(|res| res);
     let mut params = match resolved {
-        Ok(Ok((_, params))) => params,
-        Ok(Err(error)) => {
-            log::warn!(
-                "No replacement pool for {connection_id} after its current database disappeared: {error}"
-            );
-            return;
-        }
+        Ok((_, params)) => params,
         Err(error) => {
             log::warn!(
                 "No replacement pool for {connection_id} after its current database disappeared: {error}"
