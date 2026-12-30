@@ -246,7 +246,8 @@ pub struct DriverCapabilities {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub socks5_proxy: bool,
-    /// Character used to quote identifiers (e.g. `"` for PostgreSQL, `` ` `` for MySQL).
+    /// Opening character used to quote identifiers (e.g. `"` for PostgreSQL, `` ` `` for MySQL).
+    /// `[` closes with `]`, as in SQL Server.
     #[serde(default = "default_double_quote")]
     pub identifier_quote: String,
     /// Supports adding or modifying primary keys on existing tables via ALTER TABLE.

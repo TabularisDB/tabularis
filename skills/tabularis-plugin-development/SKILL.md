@@ -118,8 +118,8 @@ Watch flags that default to `true` when omitted: `manage_tables`,
 
 ### Dialect and non-SQL query languages
 
-- **SQL drivers:** always declare `capabilities.identifier_quote` (`"` or
-  `` ` ``) and `capabilities.sql_dialect` (`postgres`, `mysql`, `mssql`,
+- **SQL drivers:** always declare `capabilities.identifier_quote` (`"`,
+  `` ` `` or `[`) and `capabilities.sql_dialect` (`postgres`, `mysql`, `mssql`,
   `sqlite`, `oracle`, or `generic`) inside `capabilities`. Without
   `capabilities.sql_dialect`, the host lexes queries under every preset for
   AI/MCP read-only checks (rejecting reads whenever dialects disagree), falls
