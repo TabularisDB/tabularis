@@ -3,6 +3,7 @@
  * The app appends ?utm_src=tabularis-app when opening the link.
  */
 export const versionLinks: Record<string, string> = {
+    '0.39.0': 'https://tabularis.dev/blog/v0390-sql-quick-fixes-geometry-maps-unix-timestamps',
     '0.38.0': 'https://tabularis.dev/blog/v0380-join-edits-manual-commit-offline-maps',
     '0.37.0': 'https://tabularis.dev/blog/v0370-excel-import-multi-column-sort-notebook-aliases',
     '0.36.0': 'https://tabularis.dev/blog/v0360-postgresql-plugin-grid-edits-server-sessions',

@@ -32,7 +32,7 @@ Key options:
 
 - `--db-type`: `network` (default), `file`, `folder`, or `api` (shapes the
   connection form and starter capabilities)
-- `--quote`: `"` (default) or `` ` ``
+- `--quote`: `"` (default), `` ` `` or `[` (closes with `]`)
 - `--with-ui`: adds a `ui/` extension workspace using `@tabularis/plugin-api`
 - `--dir <path>`, `--no-git`
 - Existing `manifest.json` plugins: run
@@ -118,8 +118,8 @@ Watch flags that default to `true` when omitted: `manage_tables`,
 
 ### Dialect and non-SQL query languages
 
-- **SQL drivers:** always declare `capabilities.identifier_quote` (`"` or
-  `` ` ``) and `capabilities.sql_dialect` (`postgres`, `mysql`, `mssql`,
+- **SQL drivers:** always declare `capabilities.identifier_quote` (`"`,
+  `` ` `` or `[`) and `capabilities.sql_dialect` (`postgres`, `mysql`, `mssql`,
   `sqlite`, `oracle`, or `generic`) inside `capabilities`. Without
   `capabilities.sql_dialect`, the host lexes queries under every preset for
   AI/MCP read-only checks (rejecting reads whenever dialects disagree), falls

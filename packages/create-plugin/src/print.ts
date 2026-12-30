@@ -107,7 +107,7 @@ ${kleur.bold('Arguments:')}
 
 ${kleur.bold('Options:')}
   --db-type <kind>       network | file | folder | api   (default: network)
-  --quote <char>         "  |  \`                         (default: ")
+  --quote <char>         "  |  \`  |  [                    (default: ")
   --with-ui              Also scaffold a ui/ subworkspace using @tabularis/plugin-api
   --no-git               Skip \`git init\` on the new project
   --ci                   (migrate) Regenerate release.yml from the registry-ready template

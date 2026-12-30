@@ -393,7 +393,7 @@ export function findOpenIdentifierQuote(
         } else if (open >= 0) {
             if (ch !== closingQuote) continue;
             // A doubled closing quote is an escaped quote inside the name.
-            if (closingQuote === quoteChar && text[i + 1] === closingQuote) i++;
+            if (text[i + 1] === closingQuote) i++;
             else open = -1;
         } else {
             const rule = literalRules.find((r) => text.startsWith(r.open, i));
