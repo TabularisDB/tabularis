@@ -143,12 +143,28 @@ fn forget_session_state(session_id: Option<&str>) {
     }
 }
 
+const MAX_PLUGIN_SESSION_STATES: usize = 4096;
+
+fn remember_session_state_in(
+    states: &mut HashMap<String, bool>,
+    id: &str,
+    in_transaction: bool,
+    max_entries: usize,
+) {
+    if states.len() >= max_entries && !states.contains_key(id) {
+        // Evict only non-transactional entries so live open transactions are
+        // never wiped and reported as closed to the editor.
+        states.retain(|_, &mut open| open);
+    }
+    states.insert(id.to_string(), in_transaction);
+}
+
 fn remember_session_state(session_id: Option<&str>, in_transaction: bool) {
     if let Some(id) = session_id {
         let mut states = plugin_session_states()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        states.insert(id.to_string(), in_transaction);
+        remember_session_state_in(&mut states, id, in_transaction, MAX_PLUGIN_SESSION_STATES);
     }
 }
 
@@ -913,6 +929,16 @@ impl DatabaseDriver for RpcDriver {
 
     async fn invalidate_connection_metadata(&self, connection_id: Option<&str>) {
         self.metadata_cache.invalidate(connection_id).await;
+    }
+
+    async fn invalidate_tenant_connection_metadata(
+        &self,
+        tenant_id: &str,
+        connection_id: Option<&str>,
+    ) {
+        self.metadata_cache
+            .invalidate_for_tenant(tenant_id, connection_id)
+            .await;
     }
 
     fn bind_connection_params(&self, params: &ConnectionParams) -> Option<Arc<dyn DatabaseDriver>> {
@@ -1968,8 +1994,16 @@ impl DatabaseDriver for RpcDriver {
                 return serde_json::from_value(res).map_err(|e| e.to_string());
             }
         }
-        self.update_record(params, table, pk_map, col_name, new_val, schema, max_blob_size)
-            .await
+        self.update_record(
+            params,
+            table,
+            pk_map,
+            col_name,
+            new_val,
+            schema,
+            max_blob_size,
+        )
+        .await
     }
 
     async fn delete_record(

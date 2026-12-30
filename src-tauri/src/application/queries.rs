@@ -1231,7 +1231,7 @@ pub async fn explain_query_plan(
         &driver.manifest().capabilities,
     )?;
 
-    let task = tokio::spawn(async move {
+    let task = crate::application::access_control::spawn_in_tenant_scope(async move {
         driver
             .explain_query(&params, &sanitized_query, analyze, schema.as_deref())
             .await
@@ -1536,15 +1536,16 @@ pub(super) async fn driver_and_params(
     let connection_id = connection_id.to_string();
     let resolved = runtime.clone();
     let blocking_id = connection_id.clone();
-    let (_driver_id, mut params) = tokio::task::spawn_blocking(move || {
-        crate::application::connections::resolve_saved_connection_params(
-            &resolved,
-            session_id,
-            &blocking_id,
-        )
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let (_driver_id, mut params) =
+        crate::application::access_control::spawn_blocking_in_tenant_scope(move || {
+            crate::application::connections::resolve_saved_connection_params(
+                &resolved,
+                session_id,
+                &blocking_id,
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())??;
     // `spawn_blocking` does not carry the window scope, so the saved read-only
     // flag is still set. Apply the grant on this task, where the scope lives.
     let saved_read_only = params.read_only;
@@ -1592,7 +1593,7 @@ fn spawn_in_session<T: Send + 'static>(
     if let Some(session) = session.as_mut() {
         session.mark_sent();
     }
-    let work = tokio::spawn(work);
+    let work = crate::application::access_control::spawn_in_tenant_scope(work);
     let cancel = work.abort_handle();
     let task = tokio::spawn(async move {
         let held = session;

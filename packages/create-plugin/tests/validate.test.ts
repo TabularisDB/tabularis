@@ -65,9 +65,10 @@ describe('validateDbType', () => {
 });
 
 describe('validateQuote', () => {
-    it('accepts the two valid chars', () => {
+    it('accepts the three valid chars', () => {
         expect(validateQuote('"')).toBe('"');
         expect(validateQuote('`')).toBe('`');
+        expect(validateQuote('[')).toBe('[');
     });
 
     it('defaults to double-quote', () => {
@@ -76,5 +77,7 @@ describe('validateQuote', () => {
 
     it('throws on invalid', () => {
         expect(() => validateQuote("'")).toThrow();
+        expect(() => validateQuote(']')).toThrow();
+        expect(() => validateQuote('[]')).toThrow();
     });
 });

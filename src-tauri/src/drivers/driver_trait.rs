@@ -246,7 +246,8 @@ pub struct DriverCapabilities {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub socks5_proxy: bool,
-    /// Character used to quote identifiers (e.g. `"` for PostgreSQL, `` ` `` for MySQL).
+    /// Opening character used to quote identifiers (e.g. `"` for PostgreSQL, `` ` `` for MySQL).
+    /// `[` closes with `]`, as in SQL Server.
     #[serde(default = "default_double_quote")]
     pub identifier_quote: String,
     /// Supports adding or modifying primary keys on existing tables via ALTER TABLE.
@@ -699,6 +700,15 @@ pub trait DatabaseDriver: Send + Sync {
 
     /// Drop cached discovery results on reconnect. Static drivers do nothing.
     async fn invalidate_connection_metadata(&self, _connection_id: Option<&str>) {}
+
+    /// Drop cached discovery results for one tenant (and optional connection).
+    /// Static drivers do nothing.
+    async fn invalidate_tenant_connection_metadata(
+        &self,
+        _tenant_id: &str,
+        _connection_id: Option<&str>,
+    ) {
+    }
 
     /// Bind resolved connection params (with the browsed database already
     /// applied) to a driver snapshot, so SQL builders whose signature carries

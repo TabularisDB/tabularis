@@ -853,15 +853,16 @@ async fn saved_driver_and_params(
     }
     let runtime_for_resolution = runtime.clone();
     let connection_id_for_resolution = connection_id.to_string();
-    let (_, params) = tokio::task::spawn_blocking(move || {
-        crate::application::connections::resolve_saved_connection_params(
-            &runtime_for_resolution,
-            None,
-            &connection_id_for_resolution,
-        )
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let (_, params) =
+        crate::application::access_control::spawn_blocking_in_tenant_scope(move || {
+            crate::application::connections::resolve_saved_connection_params(
+                &runtime_for_resolution,
+                None,
+                &connection_id_for_resolution,
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())??;
     let driver = crate::drivers::registry::get_connection_driver(&params).await?;
     Ok((driver, saved.params))
 }

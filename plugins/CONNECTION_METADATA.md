@@ -133,8 +133,9 @@ overridden, and neither can `sql_syntax`: it always comes from the manifest. A
 descriptor without `extends` extends the overridden `sql_dialect`. Unknown
 fields and invalid field types are rejected. An unknown `sql_dialect` name is
 ignored with a warning and the manifest's dialect stays in force (it does not
-become `generic`). Identifier quoting currently accepts a double quote or backtick, as
-in the manifest schema. Do not forward JDBC's single-space value for unsupported
+become `generic`). Identifier quoting accepts a double quote, a backtick or `[`
+(which closes with `]`), as in the manifest schema. Tabularis 0.38.0 and older
+reject `[`. Do not forward JDBC's single-space value for unsupported
 quoting as a delimiter; omit the override and disable operations that cannot be
 implemented correctly with the fallback.
 

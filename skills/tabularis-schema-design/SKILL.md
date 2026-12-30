@@ -162,7 +162,8 @@ Consider at least these differences:
   this order:
   1. Read the table's current `CREATE TABLE` statement, and read every
      explicit index, trigger and dependent view from `sqlite_master` or
-     supplied DDL, and save their definitions and names. SQLite also creates
+     supplied DDL, including triggers on other tables whose body refers to
+     this table. Save their definitions and names. SQLite also creates
      an automatic index (`sqlite_autoindex_*`, with `sql` NULL) for every
      `UNIQUE` column and composite primary key. Those come back with the
      preserved `CREATE TABLE` statement, so do not treat a NULL index
@@ -175,11 +176,14 @@ Consider at least these differences:
   3. `BEGIN;` create the new table with the foreign key, `INSERT INTO new
      SELECT ... FROM old`, drop the dependent views (`DROP VIEW ...`), drop the
      old table, and rename the new table. Drop the views first: while a view
-     still refers to the old table, `DROP TABLE` or the rename fails with
-     `no such table: main.<old>`. Indexes and triggers are removed with the
-     table, so they only need recreating.
+     still refers to the old table, the rename fails with
+     `no such table: main.<old>`. Indexes and triggers on the old table are
+     removed with it, so they only need recreating.
   4. Recreate all explicit indexes, triggers and views from step 1 after the
-     rename, with their original names and definitions.
+     rename, with their original names and definitions. This includes a view
+     or a trigger on another table whose body refers to the old table: drop it
+     in step 3 and recreate it here, because the rename fails the same way
+     while it still refers to the old table.
   5. Run `PRAGMA foreign_key_check;` before `COMMIT;` and roll back if it
      returns any row. This check validates the new key against existing rows.
      Commit only when it is clean, then run `PRAGMA foreign_keys=ON;`.

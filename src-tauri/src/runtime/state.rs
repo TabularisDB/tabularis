@@ -16,6 +16,10 @@ pub struct ApplicationState {
     pub import_envelope_cache: Arc<ImportEnvelopeCache>,
     pub pending_explain_file: Arc<crate::explain_import::PendingExplainFile>,
     pub web_active_connections: Mutex<HashMap<Uuid, HashSet<String>>>,
+    /// Maps active Web session IDs to their authenticated tenant ID in
+    /// `--access-scope tenant` mode so disconnect cleanup can check whether
+    /// another session of the same tenant still owns a connection.
+    pub web_session_tenants: Mutex<HashMap<Uuid, String>>,
     pub web_approval_owners: Mutex<HashMap<String, Uuid>>,
     /// The last completed row preview of each write waiting for approval.
     pub approval_previews: Mutex<HashMap<String, crate::application::ai::CompletedPreview>>,
@@ -59,6 +63,7 @@ impl Default for ApplicationState {
             import_envelope_cache: Arc::new(ImportEnvelopeCache::default()),
             pending_explain_file: Arc::new(crate::explain_import::PendingExplainFile::default()),
             web_active_connections: Mutex::new(HashMap::new()),
+            web_session_tenants: Mutex::new(HashMap::new()),
             web_approval_owners: Mutex::new(HashMap::new()),
             approval_previews: Mutex::new(HashMap::new()),
             web_preferences: Mutex::new(HashMap::new()),

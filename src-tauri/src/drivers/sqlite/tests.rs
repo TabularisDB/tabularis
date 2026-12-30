@@ -1911,3 +1911,78 @@ async fn json_objects_and_arrays_are_saved_as_text() {
     assert_eq!(stored, r#"[1,"two"]"#);
     pool.close().await;
 }
+
+/// A query that matches no rows still reports its column names, also on a page
+/// past the end and for repeated names (#2058).
+#[tokio::test]
+async fn empty_result_keeps_column_names() {
+    let (params, _file) = setup_test_db().await;
+    for (sql, limit, page, columns) in [
+        (
+            "SELECT id, name FROM users WHERE id = 0",
+            None,
+            1,
+            vec!["id", "name"],
+        ),
+        (
+            "SELECT id, name FROM users WHERE false",
+            Some(100),
+            1,
+            vec!["id", "name"],
+        ),
+        (
+            "SELECT id, name FROM users",
+            Some(100),
+            5,
+            vec!["id", "name"],
+        ),
+        (
+            "SELECT * FROM users LIMIT 1+1",
+            Some(100),
+            5,
+            vec!["id", "name"],
+        ),
+        (
+            "SELECT 1 AS id, 2 AS id WHERE 1 = 0",
+            None,
+            1,
+            vec!["id", "id"],
+        ),
+    ] {
+        let result = super::execute_query(&params, sql, limit, page)
+            .await
+            .expect("query runs");
+        assert!(result.rows.is_empty(), "{sql}");
+        assert_eq!(result.columns, columns, "{sql}");
+    }
+}
+
+/// On one connection, the same empty query reports the columns after an
+/// `ALTER TABLE`, not the names cached when it first ran. Reading the names
+/// does not run a write again.
+#[tokio::test]
+async fn empty_result_columns_follow_schema_changes() {
+    let (params, _file) = setup_test_db().await;
+    let queries = [
+        "CREATE TABLE s (a INTEGER)",
+        "SELECT * FROM s",
+        "ALTER TABLE s ADD COLUMN b INTEGER",
+        "SELECT * FROM s",
+        "ALTER TABLE s RENAME COLUMN a TO c",
+        "SELECT * FROM s",
+        "WITH one AS (SELECT 1) INSERT INTO s (c) SELECT * FROM one",
+        "SELECT COUNT(*) AS n FROM s",
+    ]
+    .map(String::from);
+
+    let results = super::execute_batch(&params, &queries, Some(100), 1, None)
+        .await
+        .expect("batch runs");
+
+    let columns = |i: usize| results[i].result.as_ref().expect("result").columns.clone();
+    assert_eq!(columns(1), ["a"]);
+    assert_eq!(columns(3), ["a", "b"]);
+    assert_eq!(columns(5), ["c", "b"]);
+    let count = &results[7].result.as_ref().expect("count").rows[0][0];
+    assert_eq!(count, &serde_json::json!(1));
+}
