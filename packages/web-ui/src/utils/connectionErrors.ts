@@ -37,6 +37,8 @@ export function sanitizeErrorDetail(raw: string): string {
 const KEYCHAIN = /secure storage|keychain|keyring|secret service|org\.freedesktop\.secrets/i;
 const SSH_CONTEXT = /\bssh\b|tunnel/i;
 const SSH_TUNNEL_TIMEOUT = /timed out waiting for (?:ssh|russh) tunnel/i;
+const SSH_TRANSPORT_ERROR =
+    /^(?:the ssh host could not connect to |ssh process exited prematurely)/i;
 const SSH_AUTH =
     /\bauth(?:entication|enticated)?\b|password|passphrase|credential|permission denied|publickey|keyboard-interactive/i;
 const SSH_UNREACHABLE =
@@ -76,6 +78,13 @@ export function classifyConnectionError(
     // or `-v` debug lines mentioning `keyring`, `publickey`, or `password`), so
     // classify them as unreachable before scanning for keychain or auth terms.
     if (SSH_TUNNEL_TIMEOUT.test(raw)) return build('ssh-unreachable');
+    // SSH transport and bastion-forward messages can contain remote hostnames
+    // such as `bastion-keyring.internal:22`, so classify them before KEYCHAIN.
+    if (SSH_TRANSPORT_ERROR.test(raw)) {
+        if (SSH_AUTH.test(raw)) return build('ssh-auth');
+        if (SSH_UNREACHABLE.test(raw)) return build('ssh-unreachable');
+        return build('ssh');
+    }
     if (KEYCHAIN.test(raw)) return build('keychain');
     if (SSH_CONTEXT.test(raw)) {
         if (SSH_AUTH.test(raw)) return build('ssh-auth');
