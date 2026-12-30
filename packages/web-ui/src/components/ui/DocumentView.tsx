@@ -80,6 +80,7 @@ function TextValue({
             {preview.truncated && (
                 <button
                     type="button"
+                    aria-expanded={full}
                     onClick={() => setFull((current) => !current)}
                     className={clsx(INLINE_BUTTON_CLASS, 'shrink-0')}
                 >

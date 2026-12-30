@@ -116,15 +116,28 @@ function commentEnd(source: string, start: number): number | null {
  * comments are dropped, because their line breaks and quotes would not survive.
  */
 export function normalizeDocumentText(source: string): string {
+    // Mixed or missing delimiters: folding every quote is the best guess left.
+    return rewriteDocument(source, (literal) => literal.text) ?? normalizeSmartQuotes(source);
+}
+
+/** The query document as typed, without its comments, ready to go inside another document. */
+export function stripDocumentComments(source: string): string {
+    return rewriteDocument(source, (literal, start) => source.slice(start, literal.end)) ?? source;
+}
+
+/** Drops comments and rewrites the literals, or null when a string has no end. */
+function rewriteDocument(
+    source: string,
+    writeLiteral: (literal: Literal, start: number) => string,
+): string | null {
     let out = '';
     let i = 0;
     while (i < source.length) {
         const quote = straightQuote(source[i]);
         if (quote) {
             const literal = readString(source, i, quote);
-            // Mixed or missing delimiters: folding every quote is the best guess left.
-            if (!literal) return normalizeSmartQuotes(source);
-            out += literal.text;
+            if (!literal) return null;
+            out += writeLiteral(literal, i);
             i = literal.end;
             continue;
         }
@@ -137,7 +150,7 @@ export function normalizeDocumentText(source: string): string {
         // A `/` starts a regular expression where a value can start.
         const regex =
             source[i] === '/' && /[:,[(]\s*$/.test(out.slice(-64)) ? readRegex(source, i) : null;
-        out += regex ? regex.text : source[i];
+        out += regex ? writeLiteral(regex, i) : source[i];
         i = regex ? regex.end : i + 1;
     }
     return out;

@@ -8,7 +8,11 @@ import {serializePkKey} from '@/utils/dataGrid';
 // out (row keys, JSON editors, duplicated rows, filters) keeps the types. The mocks follow
 // DataGrid.joinEdit.test.tsx.
 
-const mocks = vi.hoisted(() => ({openJson: vi.fn(), openRowEditor: vi.fn()}));
+const mocks = vi.hoisted(() => ({
+    openJson: vi.fn(),
+    openRowEditor: vi.fn(),
+    downloadFile: vi.fn(),
+}));
 
 vi.mock('lucide-react', async (importOriginal) => await importOriginal());
 vi.mock('@/hooks/useDatabase', () => ({
@@ -16,7 +20,9 @@ vi.mock('@/hooks/useDatabase', () => ({
 }));
 vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: vi.fn()})}));
 vi.mock('@/hooks/useTabularisClient', () => ({useTabularisClient: () => ({call: vi.fn()})}));
-vi.mock('@/hooks/usePlatformCapabilities', () => ({usePlatformCapabilities: () => ({})}));
+vi.mock('@/hooks/usePlatformCapabilities', () => ({
+    usePlatformCapabilities: () => ({downloadFile: mocks.downloadFile}),
+}));
 vi.mock('@/platform/secondaryWindowSessions', () => ({
     getJsonViewerSessionHost: () => ({open: mocks.openJson}),
 }));
@@ -195,6 +201,115 @@ describe('DataGrid with Extended JSON rows', () => {
             const editor = screen.getByLabelText<HTMLTextAreaElement>('Expanded value');
             expect(JSON.parse(editor.value)).toEqual(META);
         });
+
+        it('keeps the type of a single value staged in place of a nested one', () => {
+            const price = {$numberDecimal: '1.50'};
+            const {cell} = renderGrid({
+                transposed,
+                pendingChanges: {
+                    [serializePkKey(PK)]: {pkOriginalValue: PK, changes: {meta: price}},
+                },
+            });
+            expect(cell(0, 2)).toHaveTextContent('1.50');
+            expect(cell(0, 2)).not.toHaveTextContent('$numberDecimal');
+
+            fireEvent.doubleClick(cell(0, 2));
+            expect(mocks.openJson.mock.calls[0][0]).toMatchObject({
+                value: price,
+                originalValue: META,
+            });
+            fireEvent.click(cell(0, 2).querySelector('[aria-label="jsonCell.expand"]')!);
+            // A changed value opens as a diff.
+            fireEvent.click(screen.getByRole('button', {name: 'jsonInput.diff', pressed: true}));
+            const editor = screen.getByLabelText<HTMLTextAreaElement>('Expanded value');
+            expect(JSON.parse(editor.value)).toEqual(price);
+        });
+    });
+
+    describe('edit selection', () => {
+        const OTHER_ID = {$oid: '65f0c0ffee0123456789abc2'};
+        const OTHER_PK = {_id: OTHER_ID};
+        const editRows = async (
+            action: string,
+            props: Partial<ComponentProps<typeof OrderedDataGrid>>,
+        ) => {
+            const grid = renderGrid(props);
+            fireEvent.contextMenu(grid.cell(0, 1));
+            fireEvent.click(await screen.findByText('dataGrid.editSelection'));
+            fireEvent.click(await screen.findByText(action));
+            return grid;
+        };
+
+        it('fills down values with their types', async () => {
+            const {onPendingChange} = await editRows('dataGrid.fillDown', {
+                data: [
+                    [ID, REF, META],
+                    [OTHER_ID, 'Rui', null],
+                ],
+                selectedRows: new Set([0, 1]),
+            });
+            expect(onPendingChange.mock.calls).toEqual([
+                [OTHER_PK, 'name', REF],
+                [OTHER_PK, 'meta', META],
+            ]);
+        });
+
+        it('fills down a pending edit into a new row with its type', async () => {
+            const data = {_id: null, name: 'Eva', meta: null};
+            const {onPendingInsertionChange} = await editRows('dataGrid.fillDown', {
+                pendingChanges: {
+                    [serializePkKey(PK)]: {pkOriginalValue: PK, changes: {name: REF}},
+                },
+                pendingInsertions: {t1: {tempId: 't1', data, displayIndex: 1}},
+                selectedRows: new Set([0, 1]),
+            });
+            expect(onPendingInsertionChange.mock.calls).toEqual([
+                ['t1', 'name', REF],
+                ['t1', 'meta', META],
+            ]);
+        });
+
+        it('fills down the values of a new row with their types', async () => {
+            const row = (tempId: string, name: unknown, displayIndex: number) => ({
+                tempId,
+                data: {_id: null, name, meta: null},
+                displayIndex,
+            });
+            const {onPendingInsertionChange} = await editRows('dataGrid.fillDown', {
+                data: [],
+                pendingInsertions: {t1: row('t1', REF, 0), t2: row('t2', 'Eva', 1)},
+                selectedRows: new Set([0, 1]),
+            });
+            expect(onPendingInsertionChange.mock.calls).toEqual([['t2', 'name', REF]]);
+        });
+
+        it('changes the case of text only, not of an id shown as text', async () => {
+            const {onPendingChange} = await editRows('dataGrid.upperCase', {
+                data: [
+                    [ID, REF, META],
+                    [OTHER_ID, 'Rui', null],
+                ],
+                selectedRows: new Set([0, 1]),
+            });
+            expect(onPendingChange.mock.calls).toEqual([[OTHER_PK, 'name', 'RUI']]);
+        });
+    });
+
+    it('exports the selected rows as JSON with the types of their values', async () => {
+        mocks.downloadFile.mockResolvedValue(true);
+        const data = {_id: null, name: 'Eva', meta: REF};
+        const {pickMenuItem} = renderGrid({
+            pendingInsertions: {t1: {tempId: 't1', data, displayIndex: 1}},
+            selectedRows: new Set([0, 1]),
+        });
+        await pickMenuItem(0, 1, 'dataGrid.exportSelectedRows');
+        fireEvent.click(await screen.findByText('dataGrid.exportSelectedRowsJson'));
+        await waitFor(() => expect(mocks.downloadFile).toHaveBeenCalledOnce());
+        const {contents} = mocks.downloadFile.mock.calls[0][0];
+        expect(JSON.parse(new TextDecoder().decode(contents))).toEqual([
+            {_id: ID, name: 'Ana', meta: META},
+            data,
+        ]);
     });
 
     it('duplicates a row with the types of its values', async () => {

@@ -3,6 +3,7 @@ import {
     asExtendedScalar,
     flattenExtendedJson,
     flattenExtendedRows,
+    flattenFields,
     formatExtendedScalar,
     storedFields,
     storedValue,
@@ -129,6 +130,13 @@ describe('extendedJson', () => {
     });
 
     describe('storedValue', () => {
+        it('gives the single values of a record of fields back', () => {
+            const fields = {ref: {$oid: '65f0c0ffee0123456789abcd'}};
+            const flat = flattenFields(fields);
+            expect(flat).toEqual({ref: fields.ref.$oid});
+            expect(storedValue(flat)).toBe(fields);
+        });
+
         const ref = {$oid: '65f0c0ffee0123456789abcd'};
         const meta = {ref, tags: [{at: {$date: '2026-01-01T00:00:00.000Z'}}]};
         const row = [ref, meta];

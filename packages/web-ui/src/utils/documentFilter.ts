@@ -6,7 +6,7 @@
 import type {CellValueFilterOperator} from './cellValueFilter';
 import {asExtendedScalar, flattenExtendedJson} from './extendedJson';
 import {isNumericColumnType} from './foreignKeys';
-import {normalizeDocumentText} from './smartQuotes';
+import {normalizeDocumentText, stripDocumentComments} from './smartQuotes';
 
 const PLAIN_KEY = /^[A-Za-z_$][\w$]*$/;
 const OBJECT_ID = /^[0-9a-f]{24}$/i;
@@ -134,9 +134,12 @@ export function buildDocumentFilter(
     return `{ ${documentKey(field)}: ${condition(operator, value)} }`;
 }
 
-/** Both filters at once. `$and` keeps the existing one whole, even on the same field. */
+/**
+ * Both filters at once. `$and` keeps the existing one whole, even on the same field, except for
+ * its comments: a trailing `// note` would swallow the added filter.
+ */
 export function combineDocumentFilters(existing: string | undefined | null, added: string): string {
-    const current = existing?.trim() ?? '';
+    const current = stripDocumentComments(existing ?? '').trim();
     if (!current || /^\{\s*\}$/.test(current)) return added;
     return `{ $and: [${current}, ${added}] }`;
 }

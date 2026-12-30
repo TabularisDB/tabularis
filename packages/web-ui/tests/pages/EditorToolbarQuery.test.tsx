@@ -2160,11 +2160,12 @@ describe('query document drivers (query_documents)', () => {
     });
 
     it('filters by the stored value of the clicked cell, not by what it looks like', async () => {
+        // The id of the first row reads the same, but it is an ObjectId.
         const tab = documentTab();
-        tab.result!.rows.push(['007', 'Braga']);
-        const cell = {storedValue: '007'};
-        expect(await sentQuery(tab, '_id', '=', '007', 'Int32', cell)).toContain(
-            'WHERE { _id: "007" }',
+        tab.result!.rows.push([OID, 'Braga']);
+        const cell = {storedValue: OID};
+        expect(await sentQuery(tab, '_id', '=', OID, 'ObjectId', cell)).toContain(
+            `WHERE { _id: "${OID}" }`,
         );
     });
 

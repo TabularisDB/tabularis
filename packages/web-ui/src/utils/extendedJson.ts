@@ -142,18 +142,18 @@ export function flattenExtendedJson(value: unknown): unknown {
         return flat;
     }
     if (isPlainObject(value)) {
-        const flat = flattenFields(value);
-        flattenedFrom.set(flat, value);
-        return flat;
+        return flattenFields(value);
     }
     return value;
 }
 
 /** `flattenExtendedJson` over the values of a record of fields. */
 export function flattenFields(fields: Record<string, unknown>): Record<string, unknown> {
-    return Object.fromEntries(
+    const flat = Object.fromEntries(
         Object.entries(fields).map(([key, inner]) => [key, flattenExtendedJson(inner)]),
     );
+    flattenedFrom.set(flat, fields);
+    return flat;
 }
 
 /** `flattenExtendedJson` over every cell of a result. */
@@ -166,9 +166,10 @@ export function flattenExtendedRows(rows: readonly (readonly unknown[])[]): unkn
 }
 
 /**
- * The value as the driver sent it, BSON types included, for a row, an object or an array made by
- * {@link flattenExtendedJson}. Anything else, plain text included, comes back as it is: text does
- * not know its type, so the type of a single cell comes from its stored row.
+ * The value as the driver sent it, BSON types included, for a row, a record of fields, an object
+ * or an array made by {@link flattenExtendedJson}. Anything else, plain text included, comes back
+ * as it is: text does not know its type, so the type of a single cell comes from its stored row,
+ * and the type of a pending edit from its stored record.
  */
 export function storedValue<T>(value: T): T {
     if (typeof value !== 'object' || value === null) return value;

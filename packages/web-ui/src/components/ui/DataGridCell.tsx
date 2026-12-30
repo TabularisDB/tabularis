@@ -797,25 +797,25 @@ export function DataGridExpansionRow({
 
     const expColName = columns[expandedCell.colIndex];
     const mergedRow = mergedRows[rowIndex];
-    // The editor works on the stored value, so nested BSON types survive a save.
-    const pendingExpansionValue = storedValue(
-        (() => {
-            if (!mergedRow) return undefined;
-            if (mergedRow.type === 'existing' && pkIndexMaps.length > 0 && pkColumns) {
-                const pkMapVal = buildPkMap(pkColumns, mergedRow.rowData, pkIndexMaps);
-                const pkKeyStr = serializePkKey(pkMapVal);
-                const pendingVal = pendingChanges?.[pkKeyStr]?.changes?.[expColName];
-                if (pendingVal !== undefined) return pendingVal;
-            }
-            return mergedRow.rowData?.[expandedCell.colIndex];
-        })(),
-    );
+    // The JSON editor works on the stored value, so BSON types survive a save. The text editor
+    // works on the text the grid shows.
+    const source = <T,>(value: T): T => (expandedCell.kind === 'json' ? storedValue(value) : value);
+    const pendingExpansionValue = (() => {
+        if (!mergedRow) return undefined;
+        if (mergedRow.type === 'existing' && pkIndexMaps.length > 0 && pkColumns) {
+            const pkMapVal = buildPkMap(pkColumns, mergedRow.rowData, pkIndexMaps);
+            const pkKeyStr = serializePkKey(pkMapVal);
+            const pendingVal = source(pendingChanges?.[pkKeyStr]?.changes)?.[expColName];
+            if (pendingVal !== undefined) return pendingVal;
+        }
+        return source(mergedRow.rowData)?.[expandedCell.colIndex];
+    })();
     // A cell a join result can't write is inspectable, not editable.
     const expansionReadOnly =
         (readonlyProp ?? false) || (joinEdit?.isCellLocked(rowIndex, expColName) ?? false);
     const expansionOriginalValue =
         mergedRow?.type === 'existing'
-            ? storedValue(mergedRow?.rowData?.[expandedCell.colIndex])
+            ? source(mergedRow.rowData)?.[expandedCell.colIndex]
             : undefined;
     const persistExpansionSave = (next: unknown) => {
         if (!mergedRow) return;

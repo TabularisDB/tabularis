@@ -16,7 +16,8 @@ function mapValues<T>(record: Record<string, T>, change: (value: T) => T): Recor
 
 /**
  * The rows and pending edits of a grid as it shows them: with `enabled`, Extended JSON becomes
- * plain text. `storedValue` gives the original of a row, an object or an array back.
+ * plain text. `storedValue` gives the original of a row, a record of changes, an object or an
+ * array back.
  */
 export function useExtendedJsonRows(
     enabled: boolean,

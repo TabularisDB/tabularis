@@ -9112,6 +9112,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     ) : showDocumentView && activeTab.result ? (
                                         <div className="flex-1 min-h-0 overflow-hidden">
                                             <DocumentView
+                                                key={activeTab.id}
                                                 columns={activeTab.result.columns}
                                                 rows={activeTab.result.rows}
                                                 tableName={activeTab.activeTable}

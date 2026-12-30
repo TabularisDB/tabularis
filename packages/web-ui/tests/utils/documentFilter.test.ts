@@ -99,6 +99,26 @@ describe('documentFilter', () => {
                 `{ $and: [{ city: { $ne: 'Lisboa' } }, ${added}] }`,
             );
         });
+
+        it('leaves out comments, which would swallow the added filter', () => {
+            const both = `{ $and: [{ plan: 'pro' }, ${added}] }`;
+            expect(combineDocumentFilters("{ plan: 'pro' } // note", added)).toBe(both);
+            expect(combineDocumentFilters("{ plan: 'pro' } /* note", added)).toBe(both);
+            expect(combineDocumentFilters('// { plan: 1 }', added)).toBe(added);
+            expect(combineDocumentFilters('{} // all', added)).toBe(added);
+        });
+
+        it('keeps the text of the existing filter as it was typed', () => {
+            for (const existing of [
+                '{ url: "http://a.b/c" }',
+                '{ name: “O’Brien  // x” }',
+                String.raw`{ path: /a\/\/b/i }`,
+            ]) {
+                expect(combineDocumentFilters(existing, added)).toBe(
+                    `{ $and: [${existing}, ${added}] }`,
+                );
+            }
+        });
     });
 
     describe('resolveTypedValue', () => {

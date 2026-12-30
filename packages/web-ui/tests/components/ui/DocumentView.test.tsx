@@ -128,10 +128,14 @@ describe('DocumentView', () => {
         expect(container.innerHTML.length).toBeLessThan(2000);
         expect(container.textContent).toContain('…');
 
-        fireEvent.click(screen.getByRole('button', {name: 'documentView.showFull'}));
+        fireEvent.click(
+            screen.getByRole('button', {name: 'documentView.showFull', expanded: false}),
+        );
         expect(container.textContent).toContain(text);
 
-        fireEvent.click(screen.getByRole('button', {name: 'documentView.showPreview'}));
+        fireEvent.click(
+            screen.getByRole('button', {name: 'documentView.showPreview', expanded: true}),
+        );
         expect(container.textContent).not.toContain(text);
     });
 
