@@ -61,6 +61,36 @@ describe('DocumentView', () => {
         expect(screen.queryByText('"red"')).not.toBeInTheDocument();
     });
 
+    it.each([
+        ['added before it', ['0', '1', '2'], 1],
+        ['removed before it', ['2'], 0],
+        ['in another order', ['2', '1'], 1],
+    ])('keeps a field open on its document with rows %s', (_, ids, position) => {
+        const view = (rows: unknown[][]) => (
+            <DocumentView columns={columns} rows={rows} keyColumns={['_id']} />
+        );
+        const openId = ids.includes('1') ? '1' : '2';
+        const {rerender} = render(view([row('1'), row('2')]));
+        const card = screen.getAllByRole('listitem')[Number(openId) - 1];
+        fireEvent.click(within(card).getAllByRole('button', {name: 'documentView.expand'})[0]);
+
+        rerender(view(ids.map((id) => row(id))));
+        const isOpen = screen
+            .getAllByRole('listitem')
+            .map((item) => within(item).queryByText('"a"') !== null);
+        expect(isOpen).toEqual(ids.map((_id, index) => index === position));
+    });
+
+    it('closes the fields of a document that is gone', () => {
+        const view = (rows: unknown[][]) => (
+            <DocumentView columns={columns} rows={rows} keyColumns={['_id']} />
+        );
+        const {rerender} = render(view([row('1'), row('2')]));
+        fireEvent.click(screen.getAllByRole('button', {name: 'documentView.expand'})[0]);
+        rerender(view([row('2')]));
+        expect(screen.queryByText('"a"')).not.toBeInTheDocument();
+    });
+
     it('names array items by index', () => {
         render(<DocumentView columns={['owners']} rows={[[['x', 'y']]]} />);
         fireEvent.click(screen.getByRole('button', {name: 'documentView.expand'}));

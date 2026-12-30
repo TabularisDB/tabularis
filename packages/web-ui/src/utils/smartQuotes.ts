@@ -73,25 +73,30 @@ function readString(source: string, start: number, quote: Quote): Literal | null
     return null;
 }
 
-function readRegex(source: string, start: number): Literal | null {
-    let inClass = false;
-    let end = start + 1;
-    for (; end < source.length && (inClass || source[end] !== '/'); end++) {
-        if (source[end] === '\\') end++;
-        else if (source[end] === '[') inClass = true;
-        else if (source[end] === ']') inClass = false;
-    }
-    if (end >= source.length) return null;
-    // The `x` flag ignores plain whitespace, so there it must not become a literal one.
-    const isExtended = /^[a-z]*x/.test(source.slice(end + 1));
-    let text = '/';
-    let previous = '';
+/** The `x` option inside a group such as `(?x)`, `(?-x:…)` or `(?^:…)`, and where it applies. */
+function groupOptions(group: string, isExtended: boolean) {
+    const match = /^\(\?(\^?)([a-zA-Z]*)(?:-([a-zA-Z]*))?([:)])/.exec(group);
+    if (!match) return {inside: isExtended, after: isExtended};
+    const [, reset, on, off = '', closer] = match;
+    const inside = !off.includes('x') && (on.includes('x') || (isExtended && !reset));
+    return {inside, after: closer === ')' ? inside : isExtended};
+}
+
+/** The source of a regex (PCRE syntax) with its quotes and fragile whitespace escaped. */
+function escapeRegexBody(source: string, isExtendedByFlag: boolean): string {
+    // The `x` option ignores plain whitespace, so there it must not become a literal one.
+    let isExtended = isExtendedByFlag;
+    const extendedAfterGroup: boolean[] = [];
     // Between `\Q` and `\E` everything is literal, escapes included, so an escape goes outside.
     let isQuoted = false;
     // What closes the comment being read. In a comment `\Q` and escapes mean nothing.
     let commentCloser: string | null = null;
-    inClass = false;
-    for (let i = start + 1; i < end; i++) {
+    let inClass = false;
+    // Index of the `]` that belongs to the class instead of closing it: `[]a]`, `[[:alpha:]]`.
+    let memberBracket = -1;
+    let text = '';
+    let previous = '';
+    for (let i = 0; i < source.length; i++) {
         const isEscaped =
             source[i] === '\\' && !commentCloser && (!isQuoted || source[i + 1] === 'E');
         if (isEscaped) i++;
@@ -101,19 +106,50 @@ function readRegex(source: string, start: number): Literal | null {
             const escape = regexEscape(character);
             text += isQuoted ? `\\E${escape}\\Q` : escape;
         } else text += isEscaped ? `\\${character}` : character;
+        previous = character;
+
         if (commentCloser) {
             if (character === commentCloser) commentCloser = null;
         } else if (isEscaped) {
             if (character === 'Q' || character === 'E') isQuoted = character === 'Q';
-        } else if (!isQuoted) {
-            if (inClass) inClass = character !== ']';
-            else if (character === '[') inClass = true;
-            else if (source.startsWith('(?#', i)) commentCloser = ')';
-            else if (isExtended && character === '#') commentCloser = '\n';
+        } else if (isQuoted) {
+            continue;
+        } else if (inClass) {
+            const posixName = /^\[:\^?[a-z]+:\]/.exec(source.slice(i, i + 16));
+            if (posixName) memberBracket = i + posixName[0].length - 1;
+            else if (character === ']' && i !== memberBracket) inClass = false;
+        } else if (character === '[') {
+            inClass = true;
+            memberBracket = source[i + 1] === '^' ? i + 2 : i + 1;
+        } else if (source.startsWith('(?#', i)) {
+            commentCloser = ')';
+        } else if (character === '(') {
+            const {inside, after} = groupOptions(source.slice(i, i + 32), isExtended);
+            extendedAfterGroup.push(after);
+            isExtended = inside;
+        } else if (character === ')') {
+            isExtended = extendedAfterGroup.pop() ?? isExtended;
+        } else if (isExtended && character === '#') {
+            commentCloser = '\n';
         }
-        previous = character;
     }
-    return {text: `${text}/`, end: end + 1};
+    return text;
+}
+
+function readRegex(source: string, start: number): Literal | null {
+    // A class ends at its first `]` here, even in `[]/]`: the MongoDB plugin looks for the end of
+    // the literal in the same way, and both have to stop at the same `/`.
+    let inClass = false;
+    let end = start + 1;
+    for (; end < source.length && (inClass || source[end] !== '/'); end++) {
+        if (source[end] === '\\') end++;
+        else if (source[end] === '[') inClass = true;
+        else if (source[end] === ']') inClass = false;
+    }
+    if (end >= source.length) return null;
+    const isExtended = /^[a-z]*x/.test(source.slice(end + 1));
+    const body = escapeRegexBody(source.slice(start + 1, end), isExtended);
+    return {text: `/${body}/`, end: end + 1};
 }
 
 /** Index just after the comment that starts at `start`, or null when none starts there. */

@@ -51,6 +51,15 @@ describe('smartQuotes', () => {
             ["{ a: /a # \\Q\n'/x }", '{ a: /a # \\Q\n\\x{27}/x }'],
             [String.raw`{ a: /# \Q'/ }`, String.raw`{ a: /# \Q\E\x{27}\Q/ }`],
             [String.raw`{ a: /[#(?#]\Q'/x }`, String.raw`{ a: /[#(?#]\Q\E\x{27}\Q/x }`],
+            // A `]` that belongs to the class does not close it.
+            [String.raw`{ a: /[]#]\Qit's\E/x }`, String.raw`{ a: /[]#]\Qit\E\x{27}\Qs\E/x }`],
+            [String.raw`{ a: /[^]#]\Q'/x }`, String.raw`{ a: /[^]#]\Q\E\x{27}\Q/x }`],
+            [String.raw`{ a: /[[:alpha:]#]\Q'/x }`, String.raw`{ a: /[[:alpha:]#]\Q\E\x{27}\Q/x }`],
+            // The `x` option of a group counts only where it applies.
+            [String.raw`{ a: /(?-x:#\Qit's\E)/x }`, String.raw`{ a: /(?-x:#\Qit\E\x{27}\Qs\E)/x }`],
+            [String.raw`{ a: /(?-x:a)#\Q'/x }`, String.raw`{ a: /(?-x:a)#\Q\x{27}/x }`],
+            [String.raw`{ a: /(?x)a  #\Q'/ }`, String.raw`{ a: /(?x)a  #\Q\x{27}/ }`],
+            [String.raw`{ a: /((?x)a)  b/ }`, String.raw`{ a: /((?x)a) \x{20}b/ }`],
             // Comments.
             ["{ a: 1, // it's\n b: 2 }", '{ a: 1,  \n b: 2 }'],
             ['{ a: 1 /* “x */ }', '{ a: 1   }'],

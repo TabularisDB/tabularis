@@ -1,5 +1,7 @@
 /** Helpers for the document view: one result row rendered as a nested document. */
 
+import {buildPkMap, serializePkKey} from './dataGrid';
+
 export type DocumentValueKind = 'string' | 'number' | 'boolean' | 'null' | 'object' | 'array';
 
 /** Longest value shown inline before it is cut with an ellipsis. */
@@ -51,6 +53,27 @@ export function rowToDocument(
     row: readonly unknown[],
 ): [string, unknown][] {
     return columns.map((column, index): [string, unknown] => [column, row[index]]);
+}
+
+/**
+ * A key for each row that follows its document when others come or go. Without key columns, or
+ * with one missing from the result, a row is known only by its position.
+ */
+export function documentKeys(
+    columns: readonly string[],
+    rows: readonly (readonly unknown[])[],
+    keyColumns: readonly string[] | null | undefined,
+): string[] {
+    const names = [...(keyColumns ?? [])];
+    const indexes = names.map((name) => columns.indexOf(name));
+    if (names.length === 0 || indexes.includes(-1)) return rows.map((_, index) => String(index));
+    const seen = new Map<string, number>();
+    return rows.map((row) => {
+        const key = serializePkKey(buildPkMap(names, [...row], indexes));
+        const count = seen.get(key) ?? 0;
+        seen.set(key, count + 1);
+        return count === 0 ? key : `${key}#${count}`;
+    });
 }
 
 /** A string cut to `max` characters, with whether it was cut. */

@@ -9115,6 +9115,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 key={activeTab.id}
                                                 columns={activeTab.result.columns}
                                                 rows={activeTab.result.rows}
+                                                keyColumns={rowIdentity?.columns}
                                                 tableName={activeTab.activeTable}
                                                 connectionId={activeConnectionId}
                                             />

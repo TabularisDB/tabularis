@@ -1,5 +1,6 @@
 import {describe, it, expect} from 'vitest';
 import {
+    documentKeys,
     DOCUMENT_STRING_PREVIEW,
     documentValueKind,
     isDocumentParadigm,
@@ -10,6 +11,33 @@ import {
 } from '@/utils/documentView';
 
 describe('documentView', () => {
+    describe('documentKeys', () => {
+        const rows = [
+            [{$oid: 'a1'}, 1],
+            ['a1', 2],
+        ];
+
+        it('follows the key of the document, type included', () => {
+            const keys = documentKeys(['_id', 'n'], rows, ['_id']);
+            expect(new Set(keys).size).toBe(2);
+            expect(documentKeys(['_id', 'n'], [...rows].reverse(), ['_id'])).toEqual(
+                [...keys].reverse(),
+            );
+        });
+
+        it('stays unique when a key repeats', () => {
+            const keys = documentKeys(['_id'], [['x'], ['x'], ['x']], ['_id']);
+            expect(new Set(keys).size).toBe(3);
+        });
+
+        it.each([[null], [undefined], [[]], [['missing']]])(
+            'uses the position with key columns %j',
+            (keyColumns) => {
+                expect(documentKeys(['_id', 'n'], rows, keyColumns)).toEqual(['0', '1']);
+            },
+        );
+    });
+
     describe('isDocumentParadigm', () => {
         it('is true when document is the primary paradigm', () => {
             expect(isDocumentParadigm(['document', 'search'])).toBe(true);

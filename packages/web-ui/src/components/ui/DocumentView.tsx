@@ -1,10 +1,11 @@
-import {memo, useState} from 'react';
+import {memo, useMemo, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import clsx from 'clsx';
 import {ChevronRight} from 'lucide-react';
 import {
     DOCUMENT_RENDER_LIMIT,
     NESTED_RENDER_LIMIT,
+    documentKeys,
     documentValueKind,
     isNestedValue,
     nestedEntries,
@@ -22,6 +23,8 @@ import {useFieldMasking, type IsFieldMasked} from '@/hooks/useFieldMasking';
 interface DocumentViewProps {
     columns: readonly string[];
     rows: readonly (readonly unknown[])[];
+    /** Columns that identify a document, so its open fields stay with it when the rows change. */
+    keyColumns?: readonly string[] | null;
     /** Table and connection the rows come from, for the per-connection masking overrides. */
     tableName?: string | null;
     connectionId?: string | null;
@@ -240,11 +243,21 @@ const DocumentCard = memo(function DocumentCard({columns, row, isMasked}: Docume
  * fields on their own lines, objects and arrays folded until opened. Masked fields stay masked;
  * revealing them is up to the grid.
  */
-export function DocumentView({columns, rows, tableName, connectionId}: DocumentViewProps) {
+export function DocumentView({
+    columns,
+    rows,
+    keyColumns,
+    tableName,
+    connectionId,
+}: DocumentViewProps) {
     const {t} = useTranslation();
     const isMasked = useFieldMasking(tableName, connectionId);
     const [limit, setLimit] = useState(DOCUMENT_RENDER_LIMIT);
-    const shown = rows.slice(0, limit);
+    const shown = useMemo(() => rows.slice(0, limit), [rows, limit]);
+    const keys = useMemo(
+        () => documentKeys(columns, shown, keyColumns),
+        [columns, shown, keyColumns],
+    );
     const hidden = rows.length - shown.length;
 
     if (rows.length === 0) {
@@ -258,7 +271,7 @@ export function DocumentView({columns, rows, tableName, connectionId}: DocumentV
             className="h-full select-text space-y-1.5 overflow-auto bg-base p-2 font-mono text-[12px]"
         >
             {shown.map((row, index) => (
-                <DocumentCard key={index} columns={columns} row={row} isMasked={isMasked} />
+                <DocumentCard key={keys[index]} columns={columns} row={row} isMasked={isMasked} />
             ))}
             {hidden > 0 && (
                 <button
