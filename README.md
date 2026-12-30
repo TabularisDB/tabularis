@@ -558,7 +558,7 @@ For a query that takes long, `start_query` returns a `job_id` at once and the cl
 
 ### CLI Output Formats
 
-The CLI data commands (`connections`, `capabilities` and `query`) share one output contract, so scripts can tell an empty result from a failed or a cut one. stdout holds only data. Logs, `--debug` output, the table footer and truncation notes go to stderr.
+This is the output contract that the CLI data commands will use (#2055, #2057), so scripts can tell an empty result from a failed or a cut one. stdout holds only data. Logs, the table footer and truncation notes go to stderr.
 
 Choose a format with `--format table|json|jsonl|csv`:
 
@@ -568,7 +568,7 @@ Choose a format with `--format table|json|jsonl|csv`:
   {"columns":[{"name":"id"},{"name":"id"}],"rows":[[1,2]],"row_count":1,"limit":100,"truncated":false}
   ```
 
-  `limit` is the row cap, or `null`. When rows or values are missing, `truncated` is `true` and `truncated_by` is `limit`, `driver` or `value` (a binary value is only its 10 KiB preview).
+  `limit` is the row cap, or `null`. When rows or values are missing, `truncated` is `true` and `truncated_by` gives one reason, in this priority: `limit`, `driver`, `result_sets` (the statement returned more result sets, as a MySQL `CALL` can; only the first is shown), `value` (a binary value is only its 10 KiB preview).
 - **`jsonl`**: a header line, one array per row, then an end line. If the end line is missing, the output stopped early.
 
   ```
@@ -576,8 +576,8 @@ Choose a format with `--format table|json|jsonl|csv`:
   [1,2]
   {"kind":"end","row_count":1,"limit":100,"truncated":false}
   ```
-- **`csv`**: the header row is always written, also for zero rows. Fields with a comma, a quote, CR or LF are quoted as in RFC 4180. NULL is an empty field and an empty string is `""`. Lines end with LF.
-- **`table`** (default): an aligned table for terminals. Control characters are shown as escapes such as `\n`. The row count goes to stderr.
+- **`csv`**: the header row is always written, also for zero rows. Fields with a comma, a quote, CR or LF are quoted as in RFC 4180. NULL is an empty field and an empty string is `""`, so they differ only by quoting: a NULL in a one-column result is an empty line, which many readers skip. Use `json` or `jsonl` when NULL matters. Lines end with LF.
+- **`table`** (default): an aligned table for terminals. Control characters are shown as escapes such as `\n`. Bidi and zero-width characters are escaped too. The row count goes to stderr.
 
 Values are the same as in MCP results: an integer beyond ±(2^53 − 1) is a decimal string, and binary is a `BLOB:<size>:<mime>:<base64>` string.
 
@@ -589,7 +589,7 @@ Values are the same as in MCP results: an integer beyond ±(2^53 − 1) is a dec
 | 3 | Connection not found, or CLI access is off. A hidden connection looks like a missing one. |
 | 4 | Connection or query failed |
 | 5 | Incomplete output: what was written is valid, but rows or values were cut. Put a `LIMIT` in the SQL if you only want a sample. |
-| 130 | Interrupted (SIGINT) |
+| 130 | Reserved for commands that can be interrupted (SIGINT). No command uses it yet. |
 | 141 | The reader closed stdout, for example `\| head -n 1`. Tabularis stops without a message. |
 
 ## Tech Stack
