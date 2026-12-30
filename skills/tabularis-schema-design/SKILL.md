@@ -4,8 +4,7 @@ description: >-
   Review database schemas and draft schema changes: relationships, keys,
   constraints, indexes and migration plans. Use when the user asks for a schema
   review or a DDL proposal, including from supplied DDL or through authorized
-  Tabularis MCP inspection. Do not use for routine data queries or executing DDL
-  (use tabularis-database for those).
+  Tabularis MCP inspection. Do not use for routine data queries or executing DDL.
 ---
 
 # Tabularis schema design
@@ -14,10 +13,10 @@ Review relationships, keys and constraints, then draft schema changes for the
 target SQL dialect. A design request produces a draft only. Never apply DDL,
 alter data or bypass access controls.
 
-Use `tabularis-database` for ordinary queries, schema browsing and writes the
-user asks to run. Use this skill for schema review and design proposals. When a
-request mixes both, finish the design review first and hand execution to
-`tabularis-database` only if the user asks to apply something.
+Use this skill for schema review and design proposals. If the user also asks
+to run ordinary queries or apply a change, finish the design review first and
+hand execution to an explicit request with Tabularis's approval gates, or to a
+query skill when one is installed.
 
 ## Review boundaries
 
@@ -25,8 +24,8 @@ request mixes both, finish the design review first and hand execution to
   `run_query` with `CREATE`, `ALTER`, `DROP`, `TRUNCATE` or any statement that
   changes schema or data, even when the user supplied the DDL. If the user
   asks to apply a proposal, explain that applying it needs their action in
-  Tabularis (or a separate explicit request handled with `tabularis-database`
-  and its approval gates).
+  Tabularis (or a separate explicit request through a tool with approval
+  gates).
 - **Respect Tabularis access controls.** Never bypass hidden connections,
   saved database selections, read-only mode, a global MCP pause or approval
   gates. Never ask for credentials in chat or look for them in project files.
@@ -57,72 +56,123 @@ under **MCP Server -> Setup**), then wait. Do not switch to a direct database
 client.
 
 1. Call `list_connections` and match the user's exact connection name or ID.
-   Pass its ID as `connection_id`. If the target is missing or ambiguous, stop
-   and ask. Never infer a production target.
-2. For a multi-database connection, check the `database` selection returned by
-   `list_connections`. Only offer or use selected databases. Ask if the target
-   is unclear and stop if it is unavailable. Pass the same explicit `database`
-   to every tool call. Omit `database` for file-based and single-database
-   drivers; passing it there is an error. `list_databases` can list databases
-   outside the selection, so do not use it to widen access.
+   Pass its ID as `connection_id`. Each entry returns only `id`, `name`,
+   `driver`, `host` and `database`; it does not list SQL dialect, capabilities
+   or identifier quoting. If the target is missing or ambiguous, stop and ask.
+   Never infer a production target.
+2. For the `database` selection returned by `list_connections`:
+   - A non-empty list names the selected databases. Only offer or use those.
+     Pass the same explicit `database` to every tool call. Ask if the target is
+     unclear and stop if it is unavailable.
+   - An empty list means the connection is configured for all databases (for
+     example a network connection with no fixed database). The user may name
+     a database; pass it and let the server's scope check accept or reject it.
+     Do not assume an empty selection grants access to every database.
+   - Omit `database` for file-based, folder-based, single-database and other
+     connections that refuse an override (connections whose URI or keychain
+     connection string names the database, and drivers that need no
+     connection). Passing `database` there is an error. If unsure, omit it
+     unless the user names one, then report the server error. `list_databases`
+     can list databases outside the selection, so do not use it to widen
+     access.
 3. On a connection with named schemas, use `list_schemas` and `list_objects`
    to confirm the schema (`public` by default on PostgreSQL) and check which
-   object kinds the connection supports. `list_tables` and `describe_table`
-   take an optional `schema`; pass it explicitly when the schema is not the
-   default.
-4. Use `list_tables` with `table_name` on `describe_table` for every table in
-   scope. Read columns, types, nullability, primary keys, unique keys, indexes
-   and foreign keys from the result. Use `run_query` only for read-only checks
-   the user needs, with a small `limit`, and follow the paging and reporting
-   rules from `tabularis-database`.
+   object kinds the connection supports. `list_schemas` returns only
+   `supports_schemas` and `object_kinds` in addition to schema names; it does
+   not list driver capabilities. `list_tables` and `describe_table` take an
+   optional `schema`; pass it explicitly when the schema is not the default.
+4. Call `list_tables` to find the tables in scope, then call `describe_table`
+   with `table_name` (and `schema` when needed) for each table. The result has
+   only three keys:
+   - `columns`: name, type, nullability, default and primary-key flags.
+   - `foreign_keys`: declared foreign keys that the driver reports.
+   - `indexes`: indexes with `is_unique` (and primary/unique flags where the
+     driver reports them).
+   Check constraints are never returned by any driver over MCP, and unique
+   constraints appear only as indexes with `is_unique`. Treat check
+   constraints as unavailable metadata, not as "none observed". If a table
+   has no `foreign_keys` key or an empty array, check whether the driver
+   reports them at all before concluding there are none.
+5. Use `run_query` only for read-only checks the user needs, with a small row
+   limit. When results are paged, continue with the paging tool or cursor the
+   server returns until the check is complete; do not claim a check passed on a
+   partial page. Report the row counts and any paging you did.
 
 ## Separate observed facts from inferences
 
 Before proposing anything, sort findings into three groups and show this split
 in the answer:
 
-- **Observed constraints:** items returned by `describe_table` or explicitly
-  written in the supplied DDL, such as primary keys, unique constraints check
-  constraints, indexes and declared foreign keys. Name where each fact came
-  from.
+- **Observed constraints:** items returned by `list_schemas`, `list_objects`
+  and `describe_table`, or explicitly written in the supplied DDL. Over MCP
+  this means columns, declared foreign keys and indexes (with `is_unique`).
+  Name where each fact came from.
 - **Inferred relationships:** links you suspect from naming, repeated values,
   indexes or column types (for example `orders.customer_id` matching
   `customers.id`) that are not declared as a constraint. Mark each one as
   inferred and give the read check that would confirm or reject it.
-- **Unavailable metadata:** anything the tools did not return. Plugin drivers
-  and some engines do not report foreign keys, check constraints, index
-  details or views. Missing output is not proof that a constraint is absent.
-  State what is unavailable, ask for it (DDL dump or catalog query), and list
-  the checks that still need to be run.
+- **Unavailable metadata:** anything the tools did not return. Check
+  constraints are always unavailable over MCP. Plugin drivers and some engines
+  do not report foreign keys, index details, unique flags or views. Missing
+  output is not proof that a constraint is absent. State what is unavailable,
+  ask for it (DDL dump or catalog query), and list the checks that still need
+  to be run.
 
 ## Dialect-aware proposals
 
-Write proposals for the dialect the connection uses, based on its SQL dialect
-capability and identifier quoting, not on a driver name. Plugin drivers can
-use another id and still speak the same dialect; when a behaviour depends on
-a capability (for example `alter_column` or `manage_tables`), say what works,
-what is reduced and what is unknown for that driver. If the dialect is not
-known, ask for it or give named variants.
+Write proposals for the dialect the connection uses. Over MCP the agent sees
+the `driver` id from `list_connections`, not a capability list or identifier
+quoting rule. Use the driver id as a hint for the built-in engines
+(PostgreSQL, MySQL/MariaDB, SQLite and the other engines Tabularis ships) and
+map it to a SQL dialect. When the driver id is a plugin you do not recognise,
+or a built-in driver can speak more than one dialect, ask the user for the SQL
+dialect and how identifiers are quoted. Do not guess capabilities such as
+`alter_column`, `manage_tables` or `create_foreign_keys` from the driver id:
+they are not visible over MCP, so state what is known, what is unknown, and
+ask when a proposal depends on one. `create_foreign_keys` is the capability
+that matters most for foreign key proposals.
 
 Consider at least these differences:
 
 - **PostgreSQL:** `ALTER TABLE ... ADD CONSTRAINT ... FOREIGN KEY ... NOT VALID`
-  followed by `VALIDATE CONSTRAINT` separates the check from the lock. Adding a
-  unique or primary key also needs a matching unique index. `ALTER COLUMN ...
-  TYPE` may rewrite the table. `IDENTITY` and `GENERATED` columns differ from
-  serial defaults.
-- **MySQL/MariaDB:** an InnoDB foreign key needs an index on the referencing
-  columns (MySQL creates one only in some cases) and matching column types,
-  character sets and collations. `ALGORITHM=INPLACE, LOCK=NONE` is not valid for
+  followed by `VALIDATE CONSTRAINT` separates the check from the lock. `ADD
+  CONSTRAINT ... UNIQUE` or `PRIMARY KEY` builds its own index; do not draft a
+  separate `CREATE UNIQUE INDEX` for it. For a low-lock unique constraint, the
+  optional route is `CREATE UNIQUE INDEX CONCURRENTLY` followed by `ADD
+  CONSTRAINT ... USING INDEX`. A foreign key requires the referenced columns
+  to have a primary key or unique constraint. `ALTER COLUMN ... TYPE` may
+  rewrite the table. `IDENTITY` and `GENERATED` columns differ from serial
+  defaults.
+- **MySQL/MariaDB:** InnoDB creates the index on the referencing columns
+  automatically when no existing index has them as a leftmost prefix. The
+  gap that bites is the referenced side, which must already be indexed before
+  the foreign key is added. Matching column types, character sets and
+  collations are also required. `ALGORITHM=INPLACE, LOCK=NONE` is not valid for
   every change; check before proposing it.
 - **SQLite:** `ALTER TABLE` cannot add or drop a foreign key or change column
-  types in place. Propose the table-rebuild pattern (create a new table, copy
-  rows, drop the old table, rename) inside a transaction with foreign keys
-  disabled according to the SQLite procedure, and state the data checks
-  required first.
+  types in place. Adding a foreign key needs the table-rebuild pattern, in
+  this order:
+  1. Read the table's current `CREATE TABLE` statement, and read every index,
+     trigger and view that depends on it from `sqlite_master` or supplied DDL.
+     If a definition is missing or the metadata is unavailable, mark the
+     migration blocked and ask for the full schema dump; do not draft a
+     rebuild that drops them.
+  2. Run `PRAGMA foreign_keys=OFF;` before `BEGIN` (inside a transaction it has
+     no effect).
+  3. `BEGIN;` create the new table with the foreign key, `INSERT INTO new
+     SELECT ... FROM old`, drop the old table, and rename the new table.
+  4. Recreate all indexes, triggers and views from step 1 after the rename,
+     with their original names.
+  5. Run `PRAGMA foreign_key_check;` before `COMMIT;` and roll back if it
+     returns any row. This check validates the new key against existing rows.
+     Commit only when it is clean, then run `PRAGMA foreign_keys=ON;`.
+  Also state the data checks to run before the rebuild and note that
+  `PRAGMA foreign_key_list` does not list foreign keys on other tables that
+  point at this one.
 - **SQL Server / Oracle / generic:** identity and sequence syntax, deferred or
-  disabled constraints, and online DDL support differ. Say which clause is
-  specific to the dialect and give a portable fallback or mark it unavailable.
+  disabled constraints, identifier quoting and online DDL support differ. Say
+  which clause is specific to the dialect and give a portable fallback or mark
+  it unavailable.
 - **Other dialects and plugins:** follow the same pattern; do not assume a
   clause from one engine works in another.
 
@@ -132,15 +182,16 @@ Produce a draft in this order, adapted to the request:
 
 1. **Target:** connection, database, schema and tables in scope.
 2. **Observed, inferred and unavailable metadata** as described above.
-3. **Proposed change:** dialect-specific draft DDL, with the intent of each
-   statement in one line. Do not present it as applied.
+3. **Proposed change:** dialect-specific draft DDL, with the intent and
+   locking behaviour of each statement in one line. Do not present it as
+   applied.
 4. **Data preconditions and read checks:** the conditions the existing data
    must meet (nulls, orphan rows, duplicates, type conflicts, default
    backfills). Give concrete read-only `SELECT` queries for each check, for
    example:
 
    ```sql
-   -- Orphan orders that would fail a foreign key to customers(id)
+   -- PostgreSQL, MySQL, SQLite: orphan orders that would fail a foreign key
    SELECT o.id, o.customer_id
    FROM orders AS o
    LEFT JOIN customers AS c ON c.id = o.customer_id
@@ -148,6 +199,8 @@ Produce a draft in this order, adapted to the request:
    LIMIT 100;
    ```
 
+   For SQL Server or Oracle, rewrite without `LIMIT` (for example `SELECT TOP
+   100` or `FETCH FIRST 100 ROWS ONLY`) and without `AS` on table aliases.
    Say which checks you ran (only if the user asked for live checks) and which
    still need to be run.
 5. **Migration risks:** locks and long-running scans, table rewrites, backfill
@@ -167,11 +220,14 @@ For a request like "Review `orders` and `customers` on Demo Store. Propose a
 foreign key and show how to check for orphan rows. Leave the database
 unchanged":
 
-- Resolve `Demo Store` through `list_connections`, then inspect both tables
-  with `describe_table`.
+- Resolve `Demo Store` through `list_connections`, confirm its database and
+  schema, then inspect both tables with `describe_table`.
 - Report the existing keys and indexes on both tables, mark any undeclared
-  `orders.customer_id` link as inferred, and note anything the driver does not
-  report.
-- Provide the dialect-specific `ALTER TABLE` draft, its `ON DELETE` choice as
+  `orders.customer_id` link as inferred, and state that check constraints are
+  unavailable over MCP and anything else the driver does not report.
+- Provide the dialect-specific draft: for PostgreSQL, `ADD CONSTRAINT ...
+  FOREIGN KEY ... NOT VALID` and `VALIDATE CONSTRAINT`, with no extra unique
+  index; for SQLite, the rebuild steps above with index and trigger
+  recreation and `PRAGMA foreign_key_check`. Include the `ON DELETE` choice as
   a question or a stated default, the orphan-row query, the lock and validation
   risks, and the checks to run before and after. Apply nothing.

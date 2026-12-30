@@ -465,7 +465,13 @@ Install the [Tabularis schema design skill](skills/tabularis-schema-design/SKILL
 npx skills add TabularisDB/tabularis --skill tabularis-schema-design
 ```
 
-The skill drafts schema reviews and DDL proposals for the target dialect, from supplied DDL or authorized schema inspection through Tabularis MCP. It never applies DDL or changes data. Use `tabularis-database` for ordinary queries.
+The skill drafts schema reviews and DDL proposals for the target dialect, from supplied DDL or authorized schema inspection through Tabularis MCP. It never applies DDL or changes data, and it works on its own with supplied DDL or a live MCP inspection.
+
+Once `tabularis-database` (from [#2170](https://github.com/TabularisDB/tabularis/pull/2170)) is also on the default branch, you can install both skills together and hand ordinary queries to it:
+
+```bash
+npx skills add TabularisDB/tabularis --skill tabularis-database tabularis-schema-design
+```
 
 Adapt this example to your connection and tables.
 
