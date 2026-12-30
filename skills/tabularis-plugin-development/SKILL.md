@@ -65,9 +65,9 @@ Required and core fields:
 - `executable`: binary filename or relative path inside the **installed plugin
   folder** (for example `"my-driver-plugin"`, never `target/release/...`),
   without `.exe` (Windows appends `.exe` automatically).
-- `default_port`: TCP port integer for network drivers; **omit** `default_port`
-  (do not leave it as `null`) for `file`, `folder`, and `api` drivers so the
-  manifest passes the live registry schema.
+- `default_port`: TCP port integer for network drivers; for `file`, `folder`,
+  and `api` drivers, the scaffold writes `"default_port": null` — **remove**
+  the field so `.tabularium` passes the live registry schema.
 - `capabilities` (including connection-mode flags such as `file_based`,
   `folder_based`, or `no_connection_required` matching `--db-type`) and
   `data_types` (with `name`, `category`, `requires_length`,
@@ -83,12 +83,16 @@ registry rejects invalid manifests with HTTP 422 on submission.
 
 ## Make capabilities, dialect, and write support explicit
 
-Advertise **only** capabilities backed by working handlers. Never turn on
-`views`, `materialized_views`, `routines`, `routine_management`, `triggers`,
-`explain`, `manage_tables`, `alter_primary_key`, `alter_column`,
-`create_foreign_keys`, `manual_commit`, `query_timeout`,
-`optimistic_concurrency`, `socks5_proxy`, `supports_ssl`, or `server_sessions`
-until their RPC contract is implemented.
+Advertise **only** capabilities backed by working handlers. Always include the
+required capability keys (`schemas`, `views`, `routines`, `file_based`,
+`identifier_quote`, and `alter_primary_key`) — set unsupported boolean flags to
+`false` rather than omitting them, because `schemas`, `views`, `routines`, and
+`file_based` have no host default and a missing key stops the plugin from
+loading. Never set `views`, `materialized_views`, `routines`,
+`routine_management`, `triggers`, `explain`, `manage_tables`,
+`alter_primary_key`, `alter_column`, `create_foreign_keys`, `manual_commit`,
+`query_timeout`, `optimistic_concurrency`, `socks5_proxy`, `supports_ssl`, or
+`server_sessions` to `true` until their RPC contract is implemented.
 
 Watch flags that default to `true` when omitted: `manage_tables`,
 `alter_primary_key`, `connection_string`, `server_session_cancel` (when
@@ -109,7 +113,8 @@ Watch flags that default to `true` when omitted: `manage_tables`,
   database- or session-enforced write protection. Fail closed: never fall back
   to `execute_query` on error, timeout, or unsupported mode, and restore or
   discard the physical connection afterward. Honor `params.read_only` across
-  initialization and metadata calls as well.
+  connection setup, `test_connection`, and metadata calls as well (`initialize`
+  carries only `params.settings`).
 
 ### Dialect and non-SQL query languages
 
@@ -137,8 +142,12 @@ Watch flags that default to `true` when omitted: `manage_tables`,
    one single-line JSON-RPC response to `stdout`, and flush immediately.
 2. Exit cleanly when `stdin` reaches EOF (MCP or host teardown may close
    `stdin` without another signal).
-3. Handle `cancel` notifications (no `id` field) silently: never write a
-   response line to `stdout` for a notification, and ignore unknown request IDs.
+3. Handle `cancel` notifications (requests with no `id` field) silently: never
+   write a response line to `stdout` for a notification, and ignore unknown
+   request IDs. Note that the fresh scaffold's `rpc.rs` responds to every input
+   line (turning a missing `id` into `null` and replying `-32601`), so update
+   `main.rs` / `rpc.rs` to skip writing responses for notifications before
+   running the `cancel` smoke test.
 4. Read saved connection settings from `params.params` (`ConnectionParams`) and
    plugin settings from `initialize` (`params.settings`, returning `null`).
 5. Replace placeholder handlers in priority order using Tabularis's wire
@@ -166,10 +175,11 @@ Watch flags that default to `true` when omitted: `manage_tables`,
 
 - **Separate diagnostics from protocol traffic:** `stdout` is strictly for
   JSON-RPC responses. Write all logs, debug output, and warnings to `stderr`
-  (Tabularis captures `stderr` separately without corrupting framing). Silence
-  or redirect third-party driver logging or startup banners away from `stdout`,
-  and catch runtime errors so they return structured JSON-RPC errors (`-32602`
-  / `-32603`) instead of raw panic text.
+  (Tabularis inherits the plugin's `stderr` into the app's own `stderr` — not
+  the in-app log viewer — keeping diagnostics off the JSON-RPC `stdout`
+  stream). Silence or redirect third-party driver logging or startup banners
+  away from `stdout`, and catch runtime errors so they return structured
+  JSON-RPC errors (`-32602` / `-32603`) instead of raw panic text.
 - **Never expose secrets:** never log, echo, embed in JSON-RPC errors, hardcode
   in `.tabularium`, or commit in tests/examples any credential — including
   `password`, `connection_uri`, `socks5_proxy_password`, `ssl_key`, SSH
