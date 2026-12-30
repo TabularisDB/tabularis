@@ -902,6 +902,25 @@ describe('SettingsProvider', () => {
         expect(invoke).not.toHaveBeenCalledWith('save_config', expect.anything());
     });
 
+    it('catches a title bar change made before it was listening', async () => {
+        let saved = {overlayTitleBar: false};
+        vi.mocked(invoke).mockImplementation((cmd: string) =>
+            cmd === 'get_config'
+                ? Promise.resolve(saved)
+                : Promise.reject(new Error(`Unexpected command: ${cmd}`)),
+        );
+        vi.mocked(listen).mockImplementation((event) => {
+            // Another window saves while this listener is still being registered.
+            if (event === 'tabularis://title-bar-changed') saved = {overlayTitleBar: true};
+            return Promise.resolve(() => {});
+        });
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(SettingsProvider, null, children);
+        const {result} = renderHook(() => useSettings(), {wrapper});
+
+        await waitFor(() => expect(result.current.settings.overlayTitleBar).toBe(true));
+    });
+
     describe('tabularis://plugin-activated', () => {
         it('re-reads activeExternalDrivers from the backend without resending the stale settings snapshot', async () => {
             // The initial load captures a snapshot with no active external
