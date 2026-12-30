@@ -723,6 +723,7 @@ async fn write_dump(
         },
     );
 
+    let mut recreated = Vec::new();
     for (index, table) in tables.iter().enumerate() {
         if options.structure {
             writeln!(
@@ -737,6 +738,7 @@ async fn write_dump(
                     writeln!(writer, "{}", dialect.drop_table_if_exists(schema, table))
                         .map_err(|error| error.to_string())?;
                     writeln!(writer, "{}\n", ddl).map_err(|error| error.to_string())?;
+                    recreated.push(table.clone());
                 }
                 Err(error) => {
                     writeln!(
@@ -772,6 +774,17 @@ async fn write_dump(
                 current_operation: format!("Dumped table {table}"),
             },
         );
+    }
+    // A restore drops each table it recreates, and its triggers with it. They
+    // come after all the rows, so that the restored rows don't fire them.
+    let triggers = match driver {
+        _ if recreated.is_empty() => String::new(),
+        "mysql" => mysql::triggers::dump_triggers(params, &recreated).await?,
+        "sqlite" => sqlite::dump_triggers(params, &recreated).await?,
+        _ => String::new(),
+    };
+    if !triggers.is_empty() {
+        write!(writer, "-- Triggers\n{triggers}").map_err(|error| error.to_string())?;
     }
     writer.flush().map_err(|error| error.to_string())?;
     drop(writer);
@@ -1399,6 +1412,7 @@ fn delimiter_argument(line: &str) -> Option<&str> {
 ///
 /// After a `DELIMITER` command, a statement ends at that delimiter instead and
 /// keeps all its lines, so the body of a trigger or routine arrives as written.
+/// So does a SQLite `CREATE TRIGGER`, which ends after the `END` of its body.
 struct SqlStatementStream<R: BufRead> {
     reader: R,
     rules: SqlScanRules,
@@ -1491,7 +1505,8 @@ impl<R: BufRead> SqlStatementStream<R> {
                         continue;
                     }
                 }
-                let in_body = self.delimiter.is_some() && !self.current_statement.is_empty();
+                let in_body = !self.current_statement.is_empty()
+                    && (self.delimiter.is_some() || scanner.in_trigger());
                 if !in_body && (trimmed.starts_with("--") || trimmed.is_empty()) {
                     continue;
                 }
