@@ -31,6 +31,15 @@ fn stderr(output: &Output) -> &str {
     std::str::from_utf8(&output.stderr).unwrap()
 }
 
+/// stderr without the logger's lines: the notes the CLI writes itself.
+fn notes(output: &Output) -> String {
+    stderr(output)
+        .lines()
+        .filter(|line| !line.starts_with("[Logger]") && !line.starts_with("[LOG]"))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
 fn json_stdout(output: &Output) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
@@ -40,7 +49,7 @@ fn json_keeps_duplicate_ids_null_empty_text_and_large_integers() {
     let output = run("mixed", "json");
 
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(stderr(&output), "");
+    assert_eq!(notes(&output), "");
     assert_eq!(
         json_stdout(&output),
         json!({
@@ -63,7 +72,7 @@ fn jsonl_writes_one_record_per_line() {
     let output = run("mixed", "jsonl");
 
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(stderr(&output), "");
+    assert_eq!(notes(&output), "");
     let lines: Vec<Value> = stdout(&output)
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
@@ -83,7 +92,7 @@ fn csv_quotes_fields_and_tells_null_from_empty_text() {
     let output = run("mixed", "csv");
 
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(stderr(&output), "");
+    assert_eq!(notes(&output), "");
     assert_eq!(
         stdout(&output),
         "id,id,note,total\n\
@@ -99,7 +108,7 @@ fn table_puts_the_footer_on_stderr() {
     let output = run("mixed", "table");
 
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(stderr(&output), "(4 rows)\n");
+    assert_eq!(notes(&output), "(4 rows)\n");
     assert!(stdout(&output).contains("| say \"hi\", then\\nbye |"));
     assert!(stdout(&output).contains("| id | id |"));
 }
@@ -133,7 +142,7 @@ fn a_truncated_result_exits_with_5_in_every_format() {
         ),
         (json!(true), json!("limit"))
     );
-    assert_eq!(stderr(&json), "");
+    assert_eq!(notes(&json), "");
     let end = stdout(&jsonl).lines().last().unwrap();
     assert_eq!(
         serde_json::from_str::<Value>(end).unwrap(),
@@ -141,7 +150,7 @@ fn a_truncated_result_exits_with_5_in_every_format() {
     );
     assert_eq!(stdout(&csv), "id\n1\n2\n");
     assert_eq!(
-        stderr(&csv),
+        notes(&csv),
         "Truncated: the output stops at the row limit of 2 rows.\n"
     );
 }
@@ -154,14 +163,30 @@ fn a_closed_pipe_exits_with_141_quietly() {
         .spawn()
         .unwrap();
 
-    // Like `| head -c 1`: read one byte, then close the pipe.
+    // Like `| head -c 3`: read a few bytes, then close the pipe.
     let mut stdout = child.stdout.take().unwrap();
-    stdout.read_exact(&mut [0; 1]).unwrap();
+    let mut first = [0; 3];
+    stdout.read_exact(&mut first).unwrap();
     drop(stdout);
     let output = child.wait_with_output().unwrap();
 
     assert_eq!(output.status.code(), Some(141));
-    assert_eq!(stderr(&output), "");
+    assert_eq!(&first, b"id\n");
+    let stderr = stderr(&output);
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert!(!stderr.to_lowercase().contains("broken pipe"), "{stderr}");
+}
+
+#[test]
+fn the_logger_banner_goes_to_stderr() {
+    let output = run("mixed", "csv");
+
+    assert!(
+        stderr(&output).starts_with("[Logger]"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(stdout(&output).starts_with("id,id,note,total\n"));
 }
 
 #[test]
@@ -174,5 +199,9 @@ fn debug_logs_stay_off_stdout() {
 
     assert_eq!(debug.status.code(), Some(0));
     assert_eq!(debug.stdout, plain.stdout);
-    assert!(stderr(&debug).contains("[LOG]"), "{}", stderr(&debug));
+    assert!(
+        stderr(&debug).contains("level: Debug"),
+        "{}",
+        stderr(&debug)
+    );
 }

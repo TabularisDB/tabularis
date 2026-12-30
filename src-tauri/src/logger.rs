@@ -163,7 +163,7 @@ pub fn format_timestamp() -> String {
     datetime.format("%Y-%m-%d %H:%M:%S%.3f").to_string()
 }
 
-/// Custom logger that captures logs to a buffer and writes them to stderr
+/// Custom logger that captures logs to a buffer and outputs to stdout
 pub struct CapturingLogger {
     buffer: SharedLogBuffer,
     level: log::LevelFilter,
@@ -216,8 +216,10 @@ pub fn init_logger(buffer: SharedLogBuffer, level: log::LevelFilter) {
     match log::set_boxed_logger(Box::new(logger)) {
         Ok(_) => {
             log::set_max_level(level);
-            // Debug only: CLI data commands keep stderr for their own notes.
-            log::debug!("Capturing logger initialized with level: {level:?}");
+            eprintln!(
+                "[Logger] Capturing logger initialized successfully with level: {:?}",
+                level
+            );
         }
         Err(e) => {
             eprintln!(
