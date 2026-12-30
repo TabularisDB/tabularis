@@ -161,10 +161,11 @@ fn table_escapes_control_characters() {
     assert!(output.contains("| c\\r "));
 }
 
-/// Bidi overrides and isolates, the LTR/RTL marks and zero-width characters.
-const INVISIBLE: [char; 15] = [
-    '\u{200b}', '\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}',
-    '\u{202d}', '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', '\u{feff}',
+/// Bidi overrides, isolates and marks, zero-width and invisible operator characters.
+const INVISIBLE: [char; 22] = [
+    '\u{061c}', '\u{180e}', '\u{200b}', '\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}', '\u{202a}',
+    '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}', '\u{2060}', '\u{2061}', '\u{2062}', '\u{2063}',
+    '\u{2064}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', '\u{feff}',
 ];
 
 #[test]
@@ -174,9 +175,11 @@ fn table_escapes_bidi_and_zero_width_characters() {
     let output = rendered(&table(&["c"], vec![vec![json!(text)]]), OutputFormat::Table);
 
     assert!(!output.contains(INVISIBLE), "{output:?}");
-    assert!(output.contains("\\u{202e}\\u{2066}"));
+    assert!(output.contains("\\u{202e}\\u{2060}"));
     assert!(output.contains("\\u{200b}"));
     assert!(output.contains("\\u{feff}"));
+    assert!(output.contains("\\u{61c}\\u{180e}"));
+    assert!(output.contains("\\u{2060}\\u{2061}\\u{2062}\\u{2063}\\u{2064}"));
 }
 
 #[test]

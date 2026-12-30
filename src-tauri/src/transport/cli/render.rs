@@ -191,12 +191,19 @@ pub(super) fn sanitize_text(text: &str) -> String {
     out
 }
 
-/// Bidi embeddings, overrides, isolates and marks, zero-width characters
-/// and the BOM.
+/// Bidi embeddings, overrides, isolates and marks (with the Arabic letter
+/// mark), zero-width characters, the word joiner, the invisible operators and
+/// the BOM.
 fn is_invisible_format(c: char) -> bool {
     matches!(
         c,
-        '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}'
+        '\u{061c}'
+            | '\u{180e}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{feff}'
     )
 }
 
