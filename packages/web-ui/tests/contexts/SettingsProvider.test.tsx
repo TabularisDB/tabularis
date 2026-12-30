@@ -921,6 +921,35 @@ describe('SettingsProvider', () => {
         await waitFor(() => expect(result.current.settings.overlayTitleBar).toBe(true));
     });
 
+    it('ignores an older title bar read that finishes last', async () => {
+        const reads: ((config: Partial<Settings>) => void)[] = [];
+        vi.mocked(invoke).mockResolvedValueOnce({overlayTitleBar: false});
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(SettingsProvider, null, children);
+        vi.mocked(listen).mockImplementation((event, handler) => {
+            eventHandlers[event as string] = handler as EventCallback<unknown>;
+            if (event === 'tabularis://title-bar-changed')
+                vi.mocked(invoke).mockImplementation((cmd: string) =>
+                    cmd === 'get_config'
+                        ? new Promise((resolve) => reads.push(resolve))
+                        : Promise.reject(new Error(`Unexpected command: ${cmd}`)),
+                );
+            return Promise.resolve(() => {});
+        });
+        const {result} = renderHook(() => useSettings(), {wrapper});
+        await waitFor(() => expect(reads).toHaveLength(1));
+        eventHandlers['tabularis://title-bar-changed']({
+            event: 'tabularis://title-bar-changed',
+            id: 1,
+            payload: null,
+        });
+        expect(reads).toHaveLength(2);
+
+        await act(async () => reads[1]({overlayTitleBar: true}));
+        await act(async () => reads[0]({overlayTitleBar: false}));
+        expect(result.current.settings.overlayTitleBar).toBe(true);
+    });
+
     describe('tabularis://plugin-activated', () => {
         it('re-reads activeExternalDrivers from the backend without resending the stale settings snapshot', async () => {
             // The initial load captures a snapshot with no active external

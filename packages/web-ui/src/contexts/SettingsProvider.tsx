@@ -321,20 +321,24 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
     // The backend restyles the title bar of every window, so each page has to follow.
     useEffect(() => {
         if (isLoading) return;
-        const refresh = () =>
-            client
+        let latestRefresh = 0;
+        const refresh = () => {
+            const current = ++latestRefresh;
+            return client
                 .call('get_config', undefined)
-                .then(({windowDecorations, overlayTitleBar, titleBarItems}) =>
+                .then(({windowDecorations, overlayTitleBar, titleBarItems}) => {
+                    if (current !== latestRefresh) return; // a newer read is on its way
                     setSettings((prev) => ({
                         ...prev,
                         windowDecorations,
                         overlayTitleBar,
                         titleBarItems,
-                    })),
-                )
+                    }));
+                })
                 .catch((error: unknown) =>
                     console.error('Failed to refresh title bar settings:', error),
                 );
+        };
         const subscription = client.subscribe('tabularis://title-bar-changed', refresh);
         // Read once more: a change since the startup read had no listener here yet.
         subscription
