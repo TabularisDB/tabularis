@@ -89,9 +89,9 @@ impl ConnectionCapabilityOverrides {
         result.server_session_cancel =
             base.server_session_cancel && self.server_session_cancel.unwrap_or(true);
         if let Some(quote) = &self.identifier_quote {
-            if !matches!(quote.as_str(), "\"" | "`") {
+            if !matches!(quote.as_str(), "\"" | "`" | "[") {
                 return Err(
-                    "connection metadata identifier_quote must be a double quote or backtick"
+                    "connection metadata identifier_quote must be a double quote, a backtick or ["
                         .into(),
                 );
             }

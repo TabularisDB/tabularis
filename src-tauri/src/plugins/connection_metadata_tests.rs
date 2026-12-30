@@ -130,10 +130,28 @@ fn invalid_types_quotes_and_dialects_are_rejected() {
     }
     for payload in [
         json!({"capabilities": {"identifier_quote": " "}}),
+        json!({"capabilities": {"identifier_quote": "]"}}),
+        json!({"capabilities": {"identifier_quote": "[]"}}),
         json!({"data_types": [{"name": "", "category": "string", "requires_length": false, "requires_precision": false}]}),
     ] {
         let overrides: ConnectionMetadataOverrides = serde_json::from_value(payload).unwrap();
         assert!(overrides.resolve(&manifest(), &types()).is_err());
+    }
+}
+
+#[test]
+fn metadata_accepts_the_identifier_quotes_of_the_manifest_schema() {
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../../../plugins/manifest.schema.json")).unwrap();
+    let quotes = schema["properties"]["capabilities"]["properties"]["identifier_quote"]["enum"]
+        .as_array()
+        .unwrap();
+    assert!(quotes.contains(&json!("[")));
+    for quote in quotes {
+        let overrides: ConnectionMetadataOverrides =
+            serde_json::from_value(json!({"capabilities": {"identifier_quote": quote}})).unwrap();
+        let resolved = overrides.resolve(&manifest(), &types()).unwrap();
+        assert_eq!(json!(resolved.capabilities.identifier_quote), *quote);
     }
 }
 
