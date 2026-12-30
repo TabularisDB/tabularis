@@ -179,7 +179,11 @@ Consider at least these differences:
   2. Record the current `PRAGMA foreign_keys` value first. Then run
      `PRAGMA foreign_keys=OFF;` before `BEGIN` (inside a transaction it has
      no effect).
-  3. `BEGIN IMMEDIATE;` so the transaction holds its write lock, then create
+  3. Start with `BEGIN IMMEDIATE;` on an idle connection. If it fails because
+     another transaction is already open, do not roll that transaction back:
+     it did not belong to the rebuild. Stop and require an idle connection
+     before retrying. Once `BEGIN IMMEDIATE;` succeeds, the transaction holds
+     its write lock. Then create
      the new table with the foreign key. If the table uses `AUTOINCREMENT`,
      read and save its high-water mark now, after the write lock is held and
      before the old table is dropped: `SELECT seq FROM sqlite_sequence WHERE
@@ -202,11 +206,12 @@ Consider at least these differences:
      WHERE name = '<table>';` (or `INSERT` if the row is missing).
   5. Run `PRAGMA foreign_key_check;` before `COMMIT;` and roll back if it
      returns any row. This check validates the new key against existing rows.
-     Commit only when it is clean. On any failure that leaves a transaction
-     open, roll back first. Then restore the recorded `PRAGMA foreign_keys`
-     setting after a commit, after a rollback or on any other failure, and
-     confirm it with `PRAGMA foreign_keys;` so enforcement never stays off in
-     the session.
+     Commit only when it is clean. On any failure after `BEGIN IMMEDIATE;`
+     succeeded that leaves this transaction open, roll back first. Never roll
+     back a transaction the rebuild did not start. Then restore the recorded
+     `PRAGMA foreign_keys` setting after a commit, after a rollback or on any
+     other failure, including a failed `BEGIN IMMEDIATE;`, and confirm it with
+     `PRAGMA foreign_keys;` so enforcement never stays off in the session.
   Also state the data checks to run before the rebuild and note that
   `PRAGMA foreign_key_list` does not list foreign keys on other tables that
   point at this one.
