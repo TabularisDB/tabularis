@@ -2,6 +2,7 @@ import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import type {ComponentProps} from 'react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {OrderedDataGrid} from '@/components/ui/OrderedDataGrid';
+import {KeybindingsContext} from '@/contexts/KeybindingsContext';
 import {serializePkKey} from '@/utils/dataGrid';
 
 // Rows of a document database: the grid shows BSON types as plain text, and everything it hands
@@ -108,6 +109,15 @@ const METADATA = [
     metadata('meta', 'Object'),
 ];
 
+const KEYBINDINGS = {
+    matchesShortcut: (event: KeyboardEvent, id: string) =>
+        id === 'find_in_grid' && event.ctrlKey && event.key === 'f',
+    saveOverride: async () => {},
+    resetOverride: async () => {},
+    overrides: {},
+    isMac: false,
+};
+
 function renderGrid(props: Partial<ComponentProps<typeof OrderedDataGrid>> = {}) {
     const handlers = {
         onPendingChange: vi.fn(),
@@ -129,6 +139,13 @@ function renderGrid(props: Partial<ComponentProps<typeof OrderedDataGrid>> = {})
             {...handlers}
             {...props}
         />,
+        {
+            wrapper: ({children}) => (
+                <KeybindingsContext.Provider value={KEYBINDINGS}>
+                    {children}
+                </KeybindingsContext.Provider>
+            ),
+        },
     );
     const cell = (rowIndex: number, colIndex: number) =>
         container.querySelector<HTMLElement>(
@@ -200,6 +217,37 @@ describe('DataGrid with Extended JSON rows', () => {
             fireEvent.click(cell(0, 2).querySelector('[aria-label="jsonCell.expand"]')!);
             const editor = screen.getByLabelText<HTMLTextAreaElement>('Expanded value');
             expect(JSON.parse(editor.value)).toEqual(META);
+        });
+
+        it('replaces text only where the stored value is text', () => {
+            const ids = ['1', '2', '3', '4'].map((n) => ({$oid: `65f0c0ffee0123456789abd${n}`}));
+            const pending = (index: number, name: unknown) => {
+                const pk = {_id: ids[index]};
+                return [serializePkKey(pk), {pkOriginalValue: pk, changes: {name}}];
+            };
+            const {cell, onPendingChange} = renderGrid({
+                transposed,
+                data: [
+                    [ids[0], REF, null],
+                    [ids[1], REF.$oid, null],
+                    [ids[2], REF.$oid, null],
+                    [ids[3], REF, null],
+                ],
+                pendingChanges: Object.fromEntries([pending(2, REF), pending(3, REF.$oid)]),
+            });
+            fireEvent.keyDown(cell(0, 1), {key: 'f', ctrlKey: true});
+            fireEvent.change(screen.getByRole('searchbox', {name: 'dataGrid.find.label'}), {
+                target: {value: REF.$oid},
+            });
+            fireEvent.click(screen.getByRole('button', {name: 'dataGrid.find.replaceOptions'}));
+            fireEvent.change(screen.getByRole('textbox', {name: 'dataGrid.find.replacement'}), {
+                target: {value: 'new'},
+            });
+            fireEvent.click(screen.getByRole('button', {name: 'dataGrid.find.replaceAll'}));
+            expect(onPendingChange.mock.calls).toEqual([
+                [{_id: ids[1]}, 'name', 'new'],
+                [{_id: ids[3]}, 'name', 'new'],
+            ]);
         });
 
         it('keeps the type of a single value staged in place of a nested one', () => {

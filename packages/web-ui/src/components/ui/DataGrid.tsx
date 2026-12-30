@@ -4637,10 +4637,16 @@ export const DataGrid = React.memo(function DataGrid({
                 }
                 const rowKey = rowKeys[rowIndex];
                 if (rowKey == null || pendingDeletions?.[rowKey] !== undefined) return null;
-                const pending = pendingChanges?.[rowKey]?.changes[colName];
-                const value = pending === undefined ? row.rowData[colIndex] : pending;
+                const changes = pendingChanges?.[rowKey]?.changes;
+                const isPending = changes?.[colName] !== undefined;
+                const value = isPending ? changes[colName] : row.rowData[colIndex];
+                const stored = isPending
+                    ? storedValue(changes)[colName]
+                    : storedValue(row.rowData)[colIndex];
                 const columnType = columnTypeMap?.get(colName);
                 const columnLength = columnLengthMap?.get(colName);
+                // An ObjectId or a date reads as text here, but text would replace its type.
+                if (isStructuredValue(stored)) return null;
                 // Never write the grid's formatted representation back to a typed cell.
                 if (
                     typeof value !== 'string' ||

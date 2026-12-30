@@ -45,6 +45,12 @@ describe('smartQuotes', () => {
             [String.raw`{ a: /\Qa  b\E  c/x }`, String.raw`{ a: /\Qa \E\x{20}\Qb\E  c/x }`],
             [String.raw`{ a: /\Qa\'b/ }`, String.raw`{ a: /\Qa\\E\x{27}\Qb/ }`],
             [String.raw`{ a: /\\Qit's/ }`, String.raw`{ a: /\\Qit\x{27}s/ }`],
+            // In a comment, or after an escaped backslash, \Q quotes nothing.
+            [String.raw`{ a: /(?#\Q)^it's$/ }`, String.raw`{ a: /(?#\Q)^it\x{27}s$/ }`],
+            [String.raw`{ a: /(?#\)\Qit's/ }`, String.raw`{ a: /(?#\)\Qit\E\x{27}\Qs/ }`],
+            ["{ a: /a # \\Q\n'/x }", '{ a: /a # \\Q\n\\x{27}/x }'],
+            [String.raw`{ a: /# \Q'/ }`, String.raw`{ a: /# \Q\E\x{27}\Q/ }`],
+            [String.raw`{ a: /[#(?#]\Q'/x }`, String.raw`{ a: /[#(?#]\Q\E\x{27}\Q/x }`],
             // Comments.
             ["{ a: 1, // it's\n b: 2 }", '{ a: 1,  \n b: 2 }'],
             ['{ a: 1 /* “x */ }', '{ a: 1   }'],

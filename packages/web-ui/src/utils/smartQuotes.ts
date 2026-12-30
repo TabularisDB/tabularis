@@ -88,8 +88,12 @@ function readRegex(source: string, start: number): Literal | null {
     let previous = '';
     // Between `\Q` and `\E` everything is literal, escapes included, so an escape goes outside.
     let isQuoted = false;
+    // What closes the comment being read. In a comment `\Q` and escapes mean nothing.
+    let commentCloser: string | null = null;
+    inClass = false;
     for (let i = start + 1; i < end; i++) {
-        const isEscaped = source[i] === '\\' && (!isQuoted || source[i + 1] === 'E');
+        const isEscaped =
+            source[i] === '\\' && !commentCloser && (!isQuoted || source[i + 1] === 'E');
         if (isEscaped) i++;
         const character = source[i];
         const isFragile = (isQuoted || !isExtended) && isFragileSpace(character, previous);
@@ -97,7 +101,16 @@ function readRegex(source: string, start: number): Literal | null {
             const escape = regexEscape(character);
             text += isQuoted ? `\\E${escape}\\Q` : escape;
         } else text += isEscaped ? `\\${character}` : character;
-        if (isEscaped && (character === 'Q' || character === 'E')) isQuoted = character === 'Q';
+        if (commentCloser) {
+            if (character === commentCloser) commentCloser = null;
+        } else if (isEscaped) {
+            if (character === 'Q' || character === 'E') isQuoted = character === 'Q';
+        } else if (!isQuoted) {
+            if (inClass) inClass = character !== ']';
+            else if (character === '[') inClass = true;
+            else if (source.startsWith('(?#', i)) commentCloser = ')';
+            else if (isExtended && character === '#') commentCloser = '\n';
+        }
         previous = character;
     }
     return {text: `${text}/`, end: end + 1};
