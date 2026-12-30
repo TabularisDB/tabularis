@@ -561,7 +561,7 @@ For a query that takes long, `start_query` returns a `job_id` at once and the cl
 
 This is the output contract that the CLI data commands will use (#2055, #2057), so scripts can tell an empty result from a failed or a cut one. stdout holds only data. Logs, the table footer and truncation notes go to stderr.
 
-Choose a format with `--format table|json|jsonl|csv`:
+No released command takes `--format` yet. Each data command takes `--format table|json|jsonl|csv` when it lands:
 
 - **`json`**: one object. Rows are arrays in column order, so two columns with the same name keep both values:
 
