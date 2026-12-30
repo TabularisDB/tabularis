@@ -453,7 +453,7 @@ Tabularis includes a built-in **MCP (Model Context Protocol) server** that lets 
 tabularis --mcp
 ```
 
-**One-click setup** for Claude Desktop, Claude Code, Codex, Grok Build (formerly Cursor), Windsurf and Antigravity: open **MCP Server → Setup**, click **Install Config** next to your client, and restart it. Manual configuration is covered in the wiki.
+**One-click setup** for Claude Desktop, Claude Code, Codex, Grok Build (terminal), Grok Build (formerly Cursor), Devin Desktop (formerly Windsurf) and Antigravity: open **MCP Server → Setup**, click **Install Config** next to your client, and restart it. Manual configuration is covered in the wiki.
 
 Reads run without a prompt by default. Writes, schema changes and unrecognized statements require approval in Tabularis. Enable MCP read-only mode globally or per connection to block them.
 
