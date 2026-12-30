@@ -71,6 +71,20 @@ pub struct Args {
 pub enum Command {
     /// Start the browser-based Web UI
     Web(WebArgs),
+    /// Print a test result (debug builds only, for the output tests)
+    #[cfg(debug_assertions)]
+    #[command(name = "__output-fixture", hide = true)]
+    OutputFixture(OutputFixtureArgs),
+}
+
+#[cfg(debug_assertions)]
+#[derive(Debug, ClapArgs)]
+pub struct OutputFixtureArgs {
+    #[arg(value_enum)]
+    pub fixture: crate::transport::cli::fixtures::Fixture,
+
+    #[arg(long, value_enum, default_value_t)]
+    pub format: crate::transport::cli::OutputFormat,
 }
 
 #[derive(Debug, ClapArgs)]

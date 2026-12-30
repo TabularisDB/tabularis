@@ -34,8 +34,8 @@ use crate::commands::TransactionalCancelSignal;
 use crate::drivers::cancellable::{Cancellable, CancellableQuery};
 use crate::drivers::common::parse_unsafe_bigint_string;
 use crate::models::{
-    ConnectionParams, ForeignKey, Index, Pagination, QueryResult, RoutineInfo, RoutineParameter,
-    TableColumn, TableInfo, TriggerInfo, ViewInfo,
+    ColumnSource, ConnectionParams, ForeignKey, Index, Pagination, QueryResult, RoutineInfo,
+    RoutineParameter, TableColumn, TableInfo, TriggerInfo, ViewInfo,
 };
 use crate::pool_manager::get_mysql_pool;
 use bit_values::{bit_number_for_column, bit_numbers_for_columns, typed_bit_number};
@@ -1813,6 +1813,33 @@ async fn acquire_mysql_conn(
     Ok(cancel::InFlight::new(conn, &pool))
 }
 
+/// Column names and sources of a query that returned no rows: `sqlx` reads them
+/// from the first row, so they come from describing the statement instead.
+/// `describe` prepares without the statement cache, which would keep the names
+/// from before an `ALTER TABLE`. Behind a bastion prepares are rejected, and
+/// the names stay unknown.
+async fn empty_result_columns(
+    conn: &mut sqlx::MySqlConnection,
+    sql: &str,
+    text: TextProto,
+) -> (Vec<String>, Vec<Option<ColumnSource>>) {
+    use sqlx::Executor;
+    if text.enabled {
+        return Default::default();
+    }
+    match conn.describe(sql).await {
+        Ok(described) => described
+            .columns()
+            .iter()
+            .map(|c| {
+                let source = c.source().map(multi_result::column_source_from_mysql);
+                (c.name().to_string(), source)
+            })
+            .unzip(),
+        Err(_) => Default::default(),
+    }
+}
+
 /// Executes one statement on an already-acquired connection. Used by both
 /// `execute_query` (one statement, one connection) and `execute_batch`
 /// (many statements, one shared connection — required for session-local
@@ -1992,8 +2019,12 @@ async fn exec_on_mysql_conn(
     } else {
         result_sets.remove(0)
     };
-    let columns = primary.columns;
-    let column_sources = Some(primary.column_sources).filter(|s| !s.is_empty());
+    let (columns, column_sources) = if primary.columns.is_empty() && result_sets.is_empty() {
+        empty_result_columns(conn, &final_query, text).await
+    } else {
+        (primary.columns, primary.column_sources)
+    };
+    let column_sources = Some(column_sources).filter(|s| !s.is_empty());
     let mut json_rows = primary.rows;
     if primary.truncated {
         truncated = true;
