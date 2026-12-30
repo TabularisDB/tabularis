@@ -2,11 +2,12 @@
 /**
  * Local MCP launcher bundled with the Tabularis Claude Code and Codex plugins.
  *
- * Resolves the locally installed Tabularis executable and starts it in MCP
- * stdio mode (`--mcp`). Never requests database credentials or modifies
- * Tabularis connection exposure, read-only settings, or approval rules.
+ * Resolves the locally installed Tabularis executable (or Flatpak app on Linux)
+ * and starts it in MCP stdio mode (`--mcp`). Never requests database
+ * credentials or modifies Tabularis connection exposure, read-only settings, or
+ * approval rules.
  */
-import {spawn} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
 import {accessSync, constants, realpathSync, statSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {delimiter, extname, join, resolve} from 'node:path';
@@ -14,6 +15,7 @@ import {fileURLToPath} from 'node:url';
 
 const DOWNLOAD_URL = 'https://tabularis.dev/download';
 const MCP_WIKI_URL = 'https://tabularis.dev/wiki/mcp-server';
+export const FLATPAK_APP_ID = 'dev.tabularis.Tabularis';
 
 /**
  * Checks whether a candidate filesystem path points to an existing executable file.
@@ -83,21 +85,55 @@ export function getStandardExecutablePaths({
 }
 
 /**
+ * Checks whether the Flatpak build of Tabularis (`dev.tabularis.Tabularis`) is
+ * installed on Linux and returns the `flatpak` binary path if available.
+ *
+ * @param {object} [options]
+ * @param {NodeJS.ProcessEnv} [options.env]
+ * @param {NodeJS.Platform} [options.platform]
+ * @param {(path: string, platform: NodeJS.Platform) => boolean} [options.checkExecutable]
+ * @returns {string | null}
+ */
+export function detectFlatpakInstall({
+    env = process.env,
+    platform = process.platform,
+    checkExecutable = isExecutableFile,
+} = {}) {
+    if (platform !== 'linux') return null;
+
+    const pathDirs = (env.PATH || '')
+        .split(delimiter)
+        .map((dir) => dir.trim())
+        .filter(Boolean);
+    const flatpakCandidates = [...pathDirs.map((dir) => join(dir, 'flatpak')), '/usr/bin/flatpak'];
+    const flatpakBin = flatpakCandidates.find((candidate) => checkExecutable(candidate, platform));
+    if (!flatpakBin) return null;
+
+    const probe = spawnSync(flatpakBin, ['info', FLATPAK_APP_ID], {
+        stdio: 'ignore',
+        timeout: 5000,
+    });
+    return probe.status === 0 ? flatpakBin : null;
+}
+
+/**
  * Resolves the local Tabularis executable path across explicit overrides, PATH,
- * and standard platform install directories.
+ * standard platform install directories, and Linux Flatpak installs.
  *
  * @param {object} [options]
  * @param {NodeJS.Platform} [options.platform]
  * @param {NodeJS.ProcessEnv} [options.env]
  * @param {string} [options.homeDir]
  * @param {(path: string, platform: NodeJS.Platform) => boolean} [options.checkExecutable]
- * @returns {{executable: string | null, source: string | null, searched: string[], overrideInvalid: boolean}}
+ * @param {(opts: {env: NodeJS.ProcessEnv, platform: NodeJS.Platform, checkExecutable: (path: string, platform: NodeJS.Platform) => boolean}) => string | null} [options.detectFlatpak]
+ * @returns {{executable: string | null, argsPrefix: string[], source: string | null, searched: string[], overrideInvalid: boolean}}
  */
 export function resolveTabularisExecutable({
     platform = process.platform,
     env = process.env,
     homeDir = homedir(),
     checkExecutable = isExecutableFile,
+    detectFlatpak = detectFlatpakInstall,
 } = {}) {
     const searched = [];
     const override = (env.TABULARIS_EXECUTABLE || env.TABULARIS_BIN || '').trim();
@@ -107,6 +143,7 @@ export function resolveTabularisExecutable({
         if (checkExecutable(resolvedOverride, platform)) {
             return {
                 executable: resolvedOverride,
+                argsPrefix: [],
                 source: 'env',
                 searched,
                 overrideInvalid: false,
@@ -114,6 +151,7 @@ export function resolveTabularisExecutable({
         }
         return {
             executable: null,
+            argsPrefix: [],
             source: null,
             searched,
             overrideInvalid: true,
@@ -131,6 +169,7 @@ export function resolveTabularisExecutable({
             if (checkExecutable(candidate, platform)) {
                 return {
                     executable: candidate,
+                    argsPrefix: [],
                     source: 'path',
                     searched,
                     overrideInvalid: false,
@@ -144,7 +183,22 @@ export function resolveTabularisExecutable({
         if (checkExecutable(candidate, platform)) {
             return {
                 executable: candidate,
+                argsPrefix: [],
                 source: 'standard',
+                searched,
+                overrideInvalid: false,
+            };
+        }
+    }
+
+    if (platform === 'linux') {
+        searched.push(`flatpak:${FLATPAK_APP_ID}`);
+        const flatpakBin = detectFlatpak({env, platform, checkExecutable});
+        if (flatpakBin) {
+            return {
+                executable: flatpakBin,
+                argsPrefix: ['run', FLATPAK_APP_ID],
+                source: 'flatpak',
                 searched,
                 overrideInvalid: false,
             };
@@ -153,6 +207,7 @@ export function resolveTabularisExecutable({
 
     return {
         executable: null,
+        argsPrefix: [],
         source: null,
         searched,
         overrideInvalid: false,
@@ -165,20 +220,25 @@ export function resolveTabularisExecutable({
  * explicitly through `cmd.exe` with verbatim quoting so paths containing spaces
  * execute reliably without relying on shell heuristics.
  *
- * @param {string} executable
+ * @param {string | {executable: string, argsPrefix?: string[]}} target
  * @param {object} [options]
  * @param {NodeJS.Platform} [options.platform]
  * @param {NodeJS.ProcessEnv} [options.env]
  * @returns {{command: string, args: string[], options: import('node:child_process').SpawnOptions}}
  */
-export function buildSpawnSpec(executable, {platform = process.platform, env = process.env} = {}) {
+export function buildSpawnSpec(target, {platform = process.platform, env = process.env} = {}) {
+    const executable = typeof target === 'string' ? target : target.executable;
+    const argsPrefix = typeof target === 'string' ? [] : target.argsPrefix || [];
+    const args = [...argsPrefix, '--mcp'];
+
     const extension = extname(executable).toLowerCase();
     if (platform === 'win32' && (extension === '.cmd' || extension === '.bat')) {
         const comspec = env.ComSpec || env.COMSPEC || 'cmd.exe';
         const escapedExe = executable.replace(/"/g, '""');
+        const quotedArgs = args.join(' ');
         return {
             command: comspec,
-            args: ['/d', '/s', '/c', `""${escapedExe}" --mcp"`],
+            args: ['/d', '/s', '/c', `""${escapedExe}" ${quotedArgs}"`],
             options: {
                 stdio: 'inherit',
                 windowsVerbatimArguments: true,
@@ -188,7 +248,7 @@ export function buildSpawnSpec(executable, {platform = process.platform, env = p
 
     return {
         command: executable,
-        args: ['--mcp'],
+        args,
         options: {
             stdio: 'inherit',
         },
@@ -212,7 +272,7 @@ export function formatMissingExecutableGuidance(resolution) {
         lines.push('Tabularis MCP launcher: local Tabularis executable was not found.');
         lines.push(`1. Install Tabularis from ${DOWNLOAD_URL} if it is not installed yet.`);
         lines.push(
-            '2. Ensure `tabularis` is on PATH, or set TABULARIS_EXECUTABLE to the full path of the Tabularis binary.',
+            '2. Ensure `tabularis` is on PATH (or installed via Flatpak/Snap), or set TABULARIS_EXECUTABLE to the full path of the Tabularis binary.',
         );
     }
     lines.push(`3. For manual client setup or troubleshooting, see ${MCP_WIKI_URL}.`);
@@ -220,7 +280,7 @@ export function formatMissingExecutableGuidance(resolution) {
 }
 
 /**
- * Runs the launcher as a CLI entrypoint, spawning `<executable> --mcp` with stdio inherited.
+ * Runs the launcher as a CLI entrypoint, spawning Tabularis in `--mcp` mode with stdio inherited.
  */
 function main() {
     const resolution = resolveTabularisExecutable();
@@ -229,7 +289,7 @@ function main() {
         process.exit(127);
     }
 
-    const spec = buildSpawnSpec(resolution.executable);
+    const spec = buildSpawnSpec(resolution);
     const child = spawn(spec.command, spec.args, spec.options);
 
     const forwardSignal = (signal) => {
@@ -250,7 +310,7 @@ function main() {
     child.on('error', (error) => {
         detachSignalHandlers();
         process.stderr.write(
-            `Tabularis MCP launcher: failed to start "${resolution.executable} --mcp": ${error.message}\n`,
+            `Tabularis MCP launcher: failed to start "${spec.command} ${spec.args.join(' ')}": ${error.message}\n`,
         );
         process.exit(1);
     });

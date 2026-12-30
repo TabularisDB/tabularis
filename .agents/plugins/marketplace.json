@@ -8,7 +8,7 @@
     {
       "name": "tabularis",
       "source": "./agent-plugins/codex",
-      "description": "Connect Codex to your local Tabularis MCP server and load the Tabularis database skill."
+      "description": "Connect Codex to your local Tabularis MCP server and load the Tabularis database skill. If you already used MCP Server -> Setup -> Install Config, remove that user-level tabularis entry first to avoid duplicate servers."
     }
   ]
 }

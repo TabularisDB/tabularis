@@ -2,8 +2,8 @@
 
 Tabularis ships first-party host agent plugin packages for **Claude Code** and **OpenAI Codex**. Each plugin bundles:
 
-1. The public [`tabularis-database`](../skills/tabularis-database/SKILL.md) skill (packaged directly from the single canonical source—never shipping internal contributor skills from `.claude/skills` or `.agents/skills`).
-2. A local MCP server registration (`tabularis`) that launches your locally installed Tabularis executable in MCP mode (`tabularis --mcp`).
+1. The public [`tabularis-database`](../skills/tabularis-database/SKILL.md) skill (synced directly from the single canonical source and verified byte-identical in CI—never shipping internal contributor skills from `.claude/skills` or `.agents/skills`).
+2. A local MCP server registration (`tabularis`) that launches your locally installed Tabularis executable in MCP mode (`tabularis --mcp`, including Linux Flatpak installs via `flatpak run dev.tabularis.Tabularis --mcp`).
 
 > [!NOTE]
 > These are **host agent plugins** for coding-agent clients (Claude Code and Codex). They are separate from [Tabularis database driver plugins](../plugins/PLUGIN_GUIDE.md).
@@ -12,7 +12,7 @@ Tabularis ships first-party host agent plugin packages for **Claude Code** and *
 
 | Component | Supported versions | Platforms |
 | --- | --- | --- |
-| **Tabularis Desktop** | `0.39.0+` (any release supporting `tabularis --mcp`) | macOS, Linux, Windows |
+| **Tabularis Desktop** | `0.39.0+` (any release supporting `tabularis --mcp`) | macOS, Linux (native, Snap, Flatpak), Windows |
 | **Claude Code** | `2.1+` (plugin marketplace & `.claude-plugin/plugin.json` support) | macOS, Linux, Windows |
 | **OpenAI Codex** | `0.122+` (verified lower bound supporting `.codex-plugin/plugin.json` & string-form `.agents/plugins/marketplace.json` sources) | macOS, Linux, Windows |
 | **Node.js** | `18.17+` (runs the cross-platform `tabularis-mcp-launcher.mjs` wrapper) | macOS, Linux, Windows |
@@ -26,21 +26,30 @@ agent-plugins/
 ├── claude-code/
 │   ├── .claude-plugin/plugin.json       # Claude Code plugin manifest
 │   ├── .mcp.json                        # MCP server definition (${CLAUDE_PLUGIN_ROOT})
-│   ├── bin/tabularis-mcp-launcher.mjs   # Symlink -> scripts/agent-plugins/tabularis-mcp-launcher.mjs
-│   └── skills/tabularis-database        # Symlink -> skills/tabularis-database
+│   ├── bin/tabularis-mcp-launcher.mjs   # Synced regular file (verified byte-identical in CI)
+│   └── skills/tabularis-database/
+│       └── SKILL.md                     # Synced regular file (verified byte-identical in CI)
 └── codex/
     ├── .codex-plugin/plugin.json        # Codex plugin manifest
     ├── .mcp.json                        # MCP server definition (cwd: "." + ./bin/tabularis-mcp-launcher.mjs)
-    ├── bin/tabularis-mcp-launcher.mjs   # Synced regular file (verified byte-identical to canonical launcher)
+    ├── bin/tabularis-mcp-launcher.mjs   # Synced regular file (verified byte-identical in CI)
     └── skills/tabularis-database/
-        └── SKILL.md                     # Synced regular file (verified byte-identical to skills/tabularis-database/SKILL.md)
+        └── SKILL.md                     # Synced regular file (verified byte-identical in CI)
 ```
 
-Codex's local-path plugin installer copies only regular files and directories (skipping symlinks), so `agent-plugins/codex/` contains generated regular files kept in sync with `skills/tabularis-database/SKILL.md` and `scripts/agent-plugins/tabularis-mcp-launcher.mjs` via `node scripts/agent-plugins/manage-agent-plugin.mjs sync` and verified by SHA-256 parity tests.
+Both packages ship regular files so Windows checkouts (`core.symlinks=false`) and Codex's local plugin installer always receive real runnable files. Contributors who edit `skills/tabularis-database/SKILL.md` or `scripts/agent-plugins/tabularis-mcp-launcher.mjs` should run `node scripts/agent-plugins/manage-agent-plugin.mjs sync`; CI runs `pnpm test:agent-plugins` to prevent any drift.
 
-## Preflight Check (Executable & Duplicate MCP Detection)
+## Avoid Duplicate `tabularis` MCP Servers
 
-Before installing, run the non-destructive preflight helper to verify that the local Tabularis binary is discoverable and check whether a user-managed `tabularis` MCP server is already registered:
+> [!IMPORTANT]
+> If you previously ran **MCP Server → Setup → Install Config** in Tabularis (or added `tabularis` manually via `claude mcp add` / `codex mcp add`), remove that user-level entry **before** installing the plugin so your client does not register two `tabularis` MCP servers at once:
+>
+> - **Claude Code:** `claude mcp remove tabularis`
+> - **Codex:** `codex mcp remove tabularis`
+>
+> Alternatively, keep your existing MCP registration and install only the skill (`npx skills add TabularisDB/tabularis --skill tabularis-database`).
+
+You can also run the read-only preflight check from a local clone before installing:
 
 ```bash
 # Claude Code
@@ -50,11 +59,7 @@ node scripts/agent-plugins/manage-agent-plugin.mjs check --client claude-code
 node scripts/agent-plugins/manage-agent-plugin.mjs check --client codex
 ```
 
-The preflight check:
-
-- Searches `TABULARIS_EXECUTABLE` (or `TABULARIS_BIN`), `PATH`, and standard macOS/Linux/Windows install paths for the Tabularis binary. If missing, it prints install instructions and exits non-zero.
-- Inspects `~/.claude.json` (both user-scope `mcpServers.tabularis` and local-scope `projects.<path>.mcpServers.tabularis`) for Claude Code, or `~/.codex/config.toml` (`mcp_servers.tabularis`) for Codex without modifying them.
-- Warns when an existing `tabularis` MCP entry is present so you do not end up with duplicate `tabularis` MCP servers.
+The preflight check verifies local Tabularis executable discovery (including Flatpak on Linux), canonical file parity, and inspects `~/.claude.json` (both user scope and local project scopes) or `${CODEX_HOME:-~/.codex}/config.toml` without modifying them.
 
 ## Installation, Discovery & Removal
 
@@ -67,18 +72,10 @@ The preflight check:
 /plugin install tabularis@tabularis
 ```
 
-**Or stage a standalone local plugin directory (works on Windows even with `core.symlinks=false`):**
+**Or load directly from a local checkout:**
 
 ```bash
-node scripts/agent-plugins/manage-agent-plugin.mjs install \
-  --client claude-code \
-  --target /path/to/local-plugins/tabularis-claude-code
-```
-
-Staging only writes the self-contained plugin files and does not automatically register or enable the plugin. Load the staged directory in Claude Code with `--plugin-dir`:
-
-```bash
-claude --plugin-dir /path/to/local-plugins/tabularis-claude-code
+claude --plugin-dir ./agent-plugins/claude-code
 ```
 
 **Verify discovery:**
@@ -92,14 +89,6 @@ claude --plugin-dir /path/to/local-plugins/tabularis-claude-code
 /plugin uninstall tabularis@tabularis
 ```
 
-Or for a locally staged directory:
-
-```bash
-node scripts/agent-plugins/manage-agent-plugin.mjs uninstall \
-  --client claude-code \
-  --target /path/to/local-plugins/tabularis-claude-code
-```
-
 Removing the plugin leaves any user-managed entries in `~/.claude.json` untouched.
 
 ### OpenAI Codex
@@ -110,42 +99,24 @@ Removing the plugin leaves any user-managed entries in `~/.claude.json` untouche
 2. Codex discovers `.agents/plugins/marketplace.json`, which references `./agent-plugins/codex` with regular files for both `skills/tabularis-database/SKILL.md` and `bin/tabularis-mcp-launcher.mjs`.
 3. Enable or install the `tabularis` plugin from Codex's plugin manager / `/plugins` UI.
 
-**Or stage a standalone local plugin directory into your own workspace:**
-
-```bash
-node scripts/agent-plugins/manage-agent-plugin.mjs install \
-  --client codex \
-  --target /path/to/local-plugins/tabularis-codex
-```
-
-Staging only writes the self-contained plugin files and does not register the plugin automatically. Point your workspace's `.agents/plugins/marketplace.json` entry at the staged directory (for example `"source": "./local-plugins/tabularis-codex"` when staged inside that workspace) and enable `tabularis` in Codex.
-
 **Verify discovery:**
 
 - Confirm `tabularis` appears in Codex's installed plugins list and that the `tabularis-database` skill and `tabularis` MCP server tools are loaded.
 
 **Remove:**
 
-Remove or disable the plugin in Codex's plugin manager, or for a locally staged directory:
-
-```bash
-node scripts/agent-plugins/manage-agent-plugin.mjs uninstall \
-  --client codex \
-  --target /path/to/local-plugins/tabularis-codex
-```
-
-Removing the plugin leaves any user-managed entries in `~/.codex/config.toml` untouched.
-
-## Coexistence with MCP Server → Setup (`Install Config`)
-
-Tabularis also offers one-click MCP registration in **MCP Server → Setup → Install Config** (see the [MCP Server wiki](https://tabularis.dev/wiki/mcp-server)). Both entry points can coexist safely, but you should avoid registering two `tabularis` MCP servers in the same client at once:
-
-- If you already ran **Install Config** (which adds `tabularis` to `~/.claude.json` or `~/.codex/config.toml`), either remove that manual entry (`claude mcp remove tabularis` or `codex mcp remove tabularis`) before enabling the plugin, or keep your existing MCP registration and install only the skill (`npx skills add TabularisDB/tabularis --skill tabularis-database`).
-- Uninstalling the plugin never removes or modifies user-managed MCP entries in `~/.claude.json` or `~/.codex/config.toml`.
+Remove or disable the plugin in Codex's plugin manager. Removing the plugin leaves any user-managed entries in `${CODEX_HOME:-~/.codex}/config.toml` untouched.
 
 ## Missing Executable & Custom Install Paths
 
-If Tabularis is installed in a non-standard location (such as an AppImage or custom build directory), set `TABULARIS_EXECUTABLE` in your environment before starting Claude Code or Codex:
+The bundled launcher searches in order:
+
+1. `TABULARIS_EXECUTABLE` (or `TABULARIS_BIN`) environment override
+2. `tabularis` on `PATH`
+3. Standard macOS (`/Applications/Tabularis.app/...`), Linux (`/usr/local/bin/tabularis`, `/usr/bin/tabularis`, `/snap/bin/tabularis`, `~/.local/bin/tabularis`), and Windows (`%LOCALAPPDATA%\Tabularis\tabularis.exe`, `%ProgramFiles%\Tabularis\tabularis.exe`) paths
+4. On Linux, the official Flatpak app (`dev.tabularis.Tabularis`, launched via `flatpak run dev.tabularis.Tabularis --mcp`)
+
+If Tabularis is installed in another location (such as an AppImage or custom build directory), set `TABULARIS_EXECUTABLE` before starting Claude Code or Codex:
 
 ```bash
 export TABULARIS_EXECUTABLE="/path/to/tabularis"
@@ -161,7 +132,7 @@ When the executable cannot be found, `tabularis-mcp-launcher.mjs` writes actiona
 
 ## Automated Verification
 
-Run the automated test suite (covering manifests, canonical parity, exclusion of contributor skills, missing executable guidance, pre-existing MCP registration detection, safe atomic install/uninstall, signal forwarding, and read + blocked write against a disposable read-only MCP profile):
+Run the automated test suite (also enforced in CI):
 
 ```bash
 pnpm test:agent-plugins

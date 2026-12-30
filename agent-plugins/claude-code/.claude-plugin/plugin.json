@@ -2,7 +2,7 @@
   "name": "tabularis",
   "displayName": "Tabularis",
   "version": "0.39.0",
-  "description": "Inspect schemas, answer data questions, preview changes, and run SQL on saved connections through your local Tabularis MCP server.",
+  "description": "Inspect schemas, answer data questions, preview changes, and run SQL on saved connections through your local Tabularis MCP server. If you already ran MCP Server -> Setup -> Install Config, remove that user-level tabularis entry first to avoid duplicate servers.",
   "author": {
     "name": "TabularisDB",
     "url": "https://tabularis.dev"
