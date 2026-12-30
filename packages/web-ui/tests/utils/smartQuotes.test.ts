@@ -37,6 +37,14 @@ describe('smartQuotes', () => {
             ["{ a: /it's “x”/i }", String.raw`{ a: /it\x{27}s \x{201c}x\x{201d}/i }`],
             [String.raw`{ a: /a\’  [/"]/ }`, String.raw`{ a: /a\x{2019} \x{20}[/\x{22}]/ }`],
             ['{ a: /a  b/x }', '{ a: /a  b/x }'],
+            // An escape between \Q and \E would be literal text.
+            [
+                String.raw`{ a: /\Qit's\E 'x'/ }`,
+                String.raw`{ a: /\Qit\E\x{27}\Qs\E \x{27}x\x{27}/ }`,
+            ],
+            [String.raw`{ a: /\Qa  b\E  c/x }`, String.raw`{ a: /\Qa \E\x{20}\Qb\E  c/x }`],
+            [String.raw`{ a: /\Qa\'b/ }`, String.raw`{ a: /\Qa\\E\x{27}\Qb/ }`],
+            [String.raw`{ a: /\\Qit's/ }`, String.raw`{ a: /\\Qit\x{27}s/ }`],
             // Comments.
             ["{ a: 1, // it's\n b: 2 }", '{ a: 1,  \n b: 2 }'],
             ['{ a: 1 /* “x */ }', '{ a: 1   }'],

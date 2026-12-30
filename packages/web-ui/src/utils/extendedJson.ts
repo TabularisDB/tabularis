@@ -175,10 +175,3 @@ export function storedValue<T>(value: T): T {
     if (typeof value !== 'object' || value === null) return value;
     return flattenedFrom.has(value) ? (flattenedFrom.get(value) as T) : value;
 }
-
-/** `storedValue` over the values of a record of fields. */
-export function storedFields(fields: Record<string, unknown>): Record<string, unknown> {
-    return Object.fromEntries(
-        Object.entries(fields).map(([key, inner]) => [key, storedValue(inner)]),
-    );
-}

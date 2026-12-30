@@ -254,6 +254,17 @@ describe('DataGrid with Extended JSON rows', () => {
             ]);
         });
 
+        it('fills down a text id over the ObjectId that reads the same', async () => {
+            const {onPendingChange} = await editRows('dataGrid.fillDown', {
+                data: [
+                    [ID, REF.$oid, null],
+                    [OTHER_ID, REF, null],
+                ],
+                selectedRows: new Set([0, 1]),
+            });
+            expect(onPendingChange.mock.calls).toEqual([[OTHER_PK, 'name', REF.$oid]]);
+        });
+
         it('fills down a pending edit into a new row with its type', async () => {
             const data = {_id: null, name: 'Eva', meta: null};
             const {onPendingInsertionChange} = await editRows('dataGrid.fillDown', {
@@ -345,6 +356,22 @@ describe('DataGrid with Extended JSON rows', () => {
         const record = {_id: ID.$oid, name: 'Ana', meta: META};
         expect(mocks.openRowEditor).toHaveBeenCalledWith(
             expect.objectContaining({rowData: record, originalRowData: record}),
+        );
+    });
+
+    it('opens the row editor with the type of a value staged in place of a nested one', async () => {
+        const price = {$numberDecimal: '1.50'};
+        const {pickMenuItem} = renderGrid({
+            pendingChanges: {
+                [serializePkKey(PK)]: {pkOriginalValue: PK, changes: {meta: price, name: REF}},
+            },
+        });
+        await pickMenuItem(0, 1, 'contextMenu.openSidebar');
+        expect(mocks.openRowEditor).toHaveBeenCalledWith(
+            expect.objectContaining({
+                rowData: {_id: ID.$oid, name: REF.$oid, meta: price},
+                originalRowData: {_id: ID.$oid, name: 'Ana', meta: META},
+            }),
         );
     });
 

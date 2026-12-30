@@ -5,7 +5,6 @@ import {
     flattenExtendedRows,
     flattenFields,
     formatExtendedScalar,
-    storedFields,
     storedValue,
 } from '@/utils/extendedJson';
 import {buildPkMap, serializePkKey} from '@/utils/dataGrid';
@@ -159,7 +158,7 @@ describe('extendedJson', () => {
 
         it('keeps the text of a scalar field and the types inside a nested one', () => {
             const [flat] = flattenExtendedRows([row]);
-            expect(storedFields({_id: flat[0], meta: flat[1]})).toEqual({_id: ref.$oid, meta});
+            expect([storedValue(flat[0]), storedValue(flat[1])]).toEqual([ref.$oid, meta]);
         });
 
         it('gives a flat row the same key as its stored row', () => {

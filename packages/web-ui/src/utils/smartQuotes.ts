@@ -86,13 +86,18 @@ function readRegex(source: string, start: number): Literal | null {
     const isExtended = /^[a-z]*x/.test(source.slice(end + 1));
     let text = '/';
     let previous = '';
+    // Between `\Q` and `\E` everything is literal, escapes included, so an escape goes outside.
+    let isQuoted = false;
     for (let i = start + 1; i < end; i++) {
-        const isEscaped = source[i] === '\\';
+        const isEscaped = source[i] === '\\' && (!isQuoted || source[i + 1] === 'E');
         if (isEscaped) i++;
         const character = source[i];
-        const isFragile = !isExtended && isFragileSpace(character, previous);
-        if (straightQuote(character) || isFragile) text += regexEscape(character);
-        else text += isEscaped ? `\\${character}` : character;
+        const isFragile = (isQuoted || !isExtended) && isFragileSpace(character, previous);
+        if (straightQuote(character) || isFragile) {
+            const escape = regexEscape(character);
+            text += isQuoted ? `\\E${escape}\\Q` : escape;
+        } else text += isEscaped ? `\\${character}` : character;
+        if (isEscaped && (character === 'Q' || character === 'E')) isQuoted = character === 'Q';
         previous = character;
     }
     return {text: `${text}/`, end: end + 1};
