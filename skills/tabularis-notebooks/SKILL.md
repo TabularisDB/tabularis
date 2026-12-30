@@ -26,7 +26,10 @@ Never embed credentials, connection strings, tokens, `result` payloads,
 
 Top-level JSON object:
 
-- `version`: integer — write `2` for new files (`1` and `2` are supported).
+- `version`: integer — write `2` for new files (current Tabularis writes `2`
+  and reads `1` and `2`; the importer accepts any numeric `version` without
+  warning, so treat `version > 2` as an agent safeguard rather than an app
+  rejection).
 - `title`: string — notebook title.
 - `createdAt`: ISO-8601 UTC timestamp string (e.g. `"2026-01-15T00:00:00.000Z"`).
 - `cells`: ordered array of cell objects (`type`: `"markdown"` | `"sql"`,
@@ -59,7 +62,9 @@ Optional cell fields:
 ## Parameters and cell references
 
 - Every parameter needs `name` (`^\w+$`) and **`value` as a string** (even for
-  numbers and booleans — non-string values are silently dropped on import).
+  numbers and booleans). On import, a non-string `value`, non-boolean
+  `isNull`/`required`, or non-string-array `options` drops the **entire
+  parameter entry**, not just that field.
 - **Raw parameter** (omit `type`): `value` is pasted verbatim into SQL.
 - **Typed parameter** (`type`: `"text"` | `"number"` | `"boolean"` | `"date"` |
   `"select"`):
@@ -71,23 +76,34 @@ Optional cell fields:
   - `select`: requires non-empty `options` string array; `value` must be one of
     `options` (unless `isNull: true` and not required).
   - Optional booleans: `required: true` (rejects empty string and `isNull`),
-    `isNull: true`.
+    `isNull: true`. For an optional `number`, `date`, or `select` parameter
+    with no value, set `isNull: true` — leaving `value: ""` without `isNull`
+    blocks execution (`emptyNeedsNull`) even when not required.
   - Typed parameters work on PostgreSQL, MySQL/MariaDB, and SQLite dialects;
     other drivers support raw parameters only.
 - **Referencing parameters in SQL:** write `@name` or `${name}` directly in SQL
   code (`@@name` is ignored as a server variable). Never wrap a typed `${name}`
   inside quotes (`'${start_date}'` fails at run time — write `>= @start_date`).
-- **Referencing cell results:** in SQL, use `{{alias}}` (preferred because it
-  survives cell reordering) or 1-based `{{cell_N}}`. In Markdown, use
-  `{{value:<cell name>.column}}` for a unique SQL cell name (matching `name`,
-  not `alias`, e.g. `{{value:Revenue.total}}`; quote names containing `.`, such
-  as `{{value:"Revenue.2026".total}}`) or 1-based `{{value:cell_N.column}}`.
-  Use a positional `{{value:cell_N.column}}` reference for names containing
-  backslashes or quotes (Markdown preview strips an escape layer before
-  resolving the reference) and for names matching `cell_N` (which always
-  resolve positionally even when quoted).
+- **Referencing cell results:**
+  - In SQL, use `{{alias}}` on drivers with a declared SQL dialect (preferred
+    because it survives cell reordering), or 1-based `{{cell_N}}` (which also
+    works on plugins without a declared dialect; 1-based indices count **all**
+    cells, Markdown included).
+  - In Markdown, write `{{value:<cell name>.column}}` or 1-based
+    `{{value:cell_N.column}}` **outside inline code and code blocks** (text
+    inside backticks renders literally). The target SQL cell must return
+    **exactly one row** (such as an aggregate query — zero or multiple rows
+    render a placeholder), and name uniqueness counts **all** cells, Markdown
+    included (matching `name`, not `alias`; quote names containing `.`, e.g.
+    `{{value:"Revenue.2026".total}}`). Use positional
+    `{{value:cell_N.column}}` for names containing backslashes, quotes, or
+    Markdown formatting characters (`*`, `_`, etc.), and for names matching
+    `cell_N` (which always resolve positionally even when quoted).
 
 ## Minimal importable example
+
+PostgreSQL / MySQL example (on SQLite, use `date(created_at)` instead of
+`CAST(created_at AS DATE)`):
 
 ```json
 {
@@ -126,29 +142,34 @@ Optional cell fields:
 ## Editing an existing notebook safely
 
 1. **Inspect before writing:** parse the existing JSON and verify `version` is
-   `1` or `2`, `title` is a string, `cells` is an array of valid
-   `sql`/`markdown` entries with string `content`, and SQL `alias` values are
-   valid and case-insensitively unique.
+   a number (flagging `version > 2` as potentially newer), `title` is a string,
+   `cells` is an array of valid `sql`/`markdown` entries with string `content`,
+   and SQL `alias` values are valid and case-insensitively unique.
 2. **Warn before overwriting on risky input:** if JSON parsing fails, required
-   fields are invalid, `version > 2` (newer unsupported format), or aliases
-   collide, **stop and warn the user** before overwriting the file.
+   fields are invalid, `version > 2` (agent precaution — Tabularis's importer
+   accepts any numeric `version`, so overwriting could still drop newer
+   unrecognized fields), or aliases collide, **stop and warn the user** before
+   overwriting the file.
 3. **Preserve unrelated state:** keep every untouched cell in order along with
    its `name`, `alias`, `schema`, `chartConfig`, `isChartVisible`, `kpiConfig`,
    `isKpiVisible`, `rowCountCheck`, collapse/parallel/disabled/report flags,
    top-level `stopOnError`, and all unrelated `params` (including unknown
    non-empty `params[].type` or `chartConfig.type` strings that a newer build
    may have written — preserve them verbatim and flag them to the user).
-4. **Watch positional references:** if inserting, removing, or reordering cells
-   shifts 1-based indices, update affected `{{cell_N}}` and
-   `{{value:cell_N.col}}` references (including any cell whose name matches
+4. **Watch positional references:** because 1-based `{{cell_N}}` and
+   `{{value:cell_N.col}}` indices count **all** cells (Markdown included),
+   inserting, removing, or reordering any cell shifts later indices. Update
+   affected positional references (including any cell whose name matches
    `cell_N`, which always resolves positionally even when quoted; otherwise
-   prefer `alias` in SQL and a unique non-`cell_N` `name` in Markdown).
+   prefer `alias` in SQL on dialect-declared drivers and a unique plain `name`
+   in Markdown).
 
 ### Targeted edit example
 
-Adding a summary Markdown cell after a charted SQL cell preserves the existing
-`params`, `stopOnError`, `alias`, `chartConfig`, `kpiConfig`, and
-`rowCountCheck` untouched:
+Adding a single-row totals SQL cell and a summary Markdown cell after an
+existing charted SQL cell preserves `params`, `stopOnError`, `alias`,
+`chartConfig`, and `rowCountCheck` untouched, and uses an unquoted Markdown
+scalar reference outside backticks:
 
 ```json
 {
@@ -173,9 +194,14 @@ Adding a summary Markdown cell after a charted SQL cell preserves the existing
       "rowCountCheck": { "kind": "atLeastOne" }
     },
     {
+      "type": "sql",
+      "name": "Totals",
+      "content": "SELECT SUM(revenue) AS total_revenue FROM {{category_revenue}};"
+    },
+    {
       "type": "markdown",
       "name": "Takeaways",
-      "content": "Top category revenue is tracked in `{{category_revenue}}`. Run cells in Tabularis to populate the bar chart."
+      "content": "Combined qualifying revenue: {{value:Totals.total_revenue}}. Run cells in Tabularis to populate the bar chart and headline total."
     }
   ]
 }
