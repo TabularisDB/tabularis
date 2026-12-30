@@ -1071,6 +1071,110 @@ async fn database_dump_restores_triggers() {
     }
 }
 
+/// A trigger created with the database in its name (`CREATE TRIGGER src.trg ...
+/// ON src.tbl`) restores into the database that receives the dump, not the
+/// source. MySQL 5.7 and MariaDB keep that qualifier in `SHOW CREATE TRIGGER`,
+/// so without the header rewrite the restore targets the source and the target
+/// database ends up without the trigger (or the restore fails outright).
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn database_dump_restores_a_schema_qualified_trigger_into_another_database() {
+    assert_eq!(required_env(""), "1", "set TABULARIS_TEST_MYSQL=1");
+    let host = required_env("_HOST");
+    let port: u16 = required_env("_PORT").parse().expect("valid MySQL port");
+    let username = required_env("_USER");
+    let password = required_env("_PASSWORD");
+    let options = MySqlConnectOptions::new()
+        .host(&host)
+        .port(port)
+        .username(&username)
+        .password(&password)
+        .ssl_mode(MySqlSslMode::Required);
+    let mut connection = MySqlConnection::connect_with(&options)
+        .await
+        .expect("cannot connect to the explicitly configured TLS test server");
+
+    tabularis_lib::drivers::registry::register_driver(mysql::MysqlDriver::new()).await;
+    let source = format!("tabularis_qualified_{}", uuid::Uuid::new_v4().simple());
+    let target = format!("{source}_copy");
+    let params = ConnectionParams {
+        driver: "mysql".into(),
+        host: Some(host),
+        port: Some(port),
+        username: Some(username),
+        password: Some(password),
+        database: DatabaseSelection::Single(source.clone()),
+        ssl_mode: Some("required".into()),
+        ..Default::default()
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path(), &params);
+    let path = temp.path().join("dump.sql");
+    for database in [&source, &target] {
+        let sql = format!("CREATE DATABASE {}", quoted(database));
+        execute(&mut connection, &sql).await;
+    }
+
+    let outcome = AssertUnwindSafe(async {
+        let src = quoted(&source);
+        execute(&mut connection, &format!("USE {src}")).await;
+        execute(&mut connection, "CREATE TABLE orders (id INT PRIMARY KEY)").await;
+        execute(&mut connection, "INSERT INTO orders VALUES (1)").await;
+        // Created with the database spelled into the name, as MySQL Workbench
+        // writes it. On 5.7 and MariaDB `SHOW CREATE TRIGGER` keeps it.
+        execute(
+            &mut connection,
+            &format!(
+                "CREATE TRIGGER {src}.audit AFTER INSERT ON {src}.orders \
+                 FOR EACH ROW SET @tabularis_test = 1"
+            ),
+        )
+        .await;
+
+        dump(&runtime, &path, &["orders"]).await;
+        restore(&runtime, &path, &target)
+            .await
+            .expect("restore of a schema-qualified trigger into another database");
+
+        let present = format!(
+            "SELECT CAST(COUNT(*) AS CHAR) FROM information_schema.TRIGGERS \
+             WHERE TRIGGER_SCHEMA = '{target}' AND TRIGGER_NAME = 'audit' \
+             AND EVENT_OBJECT_TABLE = 'orders'"
+        );
+        assert_eq!(
+            text_rows(&mut connection, &present).await,
+            [[Some("1".to_string())]],
+            "the trigger should belong to the target database"
+        );
+        // The source still has its own trigger, untouched.
+        let source_still = format!(
+            "SELECT CAST(COUNT(*) AS CHAR) FROM information_schema.TRIGGERS \
+             WHERE TRIGGER_SCHEMA = '{source}' AND TRIGGER_NAME = 'audit'"
+        );
+        assert_eq!(
+            text_rows(&mut connection, &source_still).await,
+            [[Some("1".to_string())]]
+        );
+    })
+    .catch_unwind()
+    .await;
+
+    for database in [&source, &target] {
+        close_pool(&ConnectionParams {
+            connection_id: Some("mysql".into()),
+            database: DatabaseSelection::Single(database.clone()),
+            ..params.clone()
+        })
+        .await;
+        let sql = format!("DROP DATABASE IF EXISTS {}", quoted(database));
+        execute(&mut connection, &sql).await;
+    }
+    connection.close().await.expect("close fixture connection");
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 /// A value whose `HEX()` is longer than `max_allowed_packet` is never written
 /// as NULL: MySQL still returns it, and the dump fails where MariaDB does not.
 #[tokio::test]

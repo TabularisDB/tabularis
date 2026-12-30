@@ -1,4 +1,91 @@
-use super::{collation_name, render_triggers, table_requested, Trigger};
+use super::{collation_name, render_triggers, strip_database_qualifier, table_requested, Trigger};
+
+#[test]
+fn strips_the_source_database_from_a_trigger_header() {
+    // name and ON table qualified, every quoting and spacing form.
+    let cases = [
+        (
+            "CREATE DEFINER=`root`@`localhost` TRIGGER `src`.`trg` BEFORE INSERT ON `src`.`tbl` FOR EACH ROW SET @x = 1",
+            "CREATE DEFINER=`root`@`localhost` TRIGGER `trg` BEFORE INSERT ON `tbl` FOR EACH ROW SET @x = 1",
+        ),
+        (
+            "CREATE TRIGGER src.trg BEFORE INSERT ON src.tbl FOR EACH ROW SET @x = 1",
+            "CREATE TRIGGER trg BEFORE INSERT ON tbl FOR EACH ROW SET @x = 1",
+        ),
+        (
+            "CREATE TRIGGER \"src\".\"trg\" AFTER UPDATE ON \"src\".\"tbl\" FOR EACH ROW SET @x = 1",
+            "CREATE TRIGGER \"trg\" AFTER UPDATE ON \"tbl\" FOR EACH ROW SET @x = 1",
+        ),
+        (
+            "CREATE TRIGGER `src` . `trg` BEFORE INSERT ON `src` . `tbl` FOR EACH ROW SET @x = 1",
+            "CREATE TRIGGER `trg` BEFORE INSERT ON `tbl` FOR EACH ROW SET @x = 1",
+        ),
+        (
+            "CREATE TRIGGER src /*c*/ . /*d*/ trg BEFORE INSERT ON src/*e*/./*f*/tbl FOR EACH ROW SET @x = 1",
+            "CREATE TRIGGER trg BEFORE INSERT ON tbl FOR EACH ROW SET @x = 1",
+        ),
+        (
+            "CREATE TRIGGER IF NOT EXISTS src.trg BEFORE INSERT ON src.tbl FOR EACH ROW SET @x = 1",
+            "CREATE TRIGGER IF NOT EXISTS trg BEFORE INSERT ON tbl FOR EACH ROW SET @x = 1",
+        ),
+        (
+            "create definer=`r`@`h` trigger SRC.TRG before insert on SRC.TBL for each row set @x = 1",
+            "create definer=`r`@`h` trigger TRG before insert on TBL for each row set @x = 1",
+        ),
+        (
+            "CREATE TRIGGER `база`.`триггер` BEFORE INSERT ON `база`.`таблица` FOR EACH ROW SET @x = 1",
+            "CREATE TRIGGER `триггер` BEFORE INSERT ON `таблица` FOR EACH ROW SET @x = 1",
+        ),
+        // A database name with a dot, a space, or a doubled backtick in it.
+        (
+            "CREATE TRIGGER `a.b`.`trg` BEFORE INSERT ON `a.b`.`tbl` FOR EACH ROW SET @x = 1",
+            "CREATE TRIGGER `trg` BEFORE INSERT ON `tbl` FOR EACH ROW SET @x = 1",
+        ),
+        (
+            "CREATE TRIGGER `a b`.`trg` BEFORE INSERT ON `a b`.`tbl` FOR EACH ROW SET @x = 1",
+            "CREATE TRIGGER `trg` BEFORE INSERT ON `tbl` FOR EACH ROW SET @x = 1",
+        ),
+        (
+            "CREATE TRIGGER `a``b`.`trg` BEFORE INSERT ON `a``b`.`tbl` FOR EACH ROW SET @x = 1",
+            "CREATE TRIGGER `trg` BEFORE INSERT ON `tbl` FOR EACH ROW SET @x = 1",
+        ),
+        // Only the ON table is qualified.
+        (
+            "CREATE TRIGGER trg BEFORE INSERT ON src.tbl FOR EACH ROW SET @x = 1",
+            "CREATE TRIGGER trg BEFORE INSERT ON tbl FOR EACH ROW SET @x = 1",
+        ),
+    ];
+    for (input, expected) in cases {
+        assert_eq!(strip_database_qualifier(input), expected, "{input}");
+    }
+}
+
+#[test]
+fn leaves_the_body_and_unqualified_headers_untouched() {
+    // `src.tbl` in the body (after FOR EACH ROW) is not a header name.
+    let body = "CREATE TRIGGER src.trg BEFORE INSERT ON src.tbl FOR EACH ROW \
+                SET @x = (SELECT c FROM src.tbl WHERE n = 'src.tbl')";
+    assert_eq!(
+        strip_database_qualifier(body),
+        "CREATE TRIGGER trg BEFORE INSERT ON tbl FOR EACH ROW \
+         SET @x = (SELECT c FROM src.tbl WHERE n = 'src.tbl')"
+    );
+    // A trigger-order clause after FOR EACH ROW keeps its qualified reference.
+    let order =
+        "CREATE TRIGGER src.trg BEFORE INSERT ON src.tbl FOR EACH ROW FOLLOWS src.other SET @x = 1";
+    assert_eq!(
+        strip_database_qualifier(order),
+        "CREATE TRIGGER trg BEFORE INSERT ON tbl FOR EACH ROW FOLLOWS src.other SET @x = 1"
+    );
+    // Already unqualified, and non-trigger text: returned byte for byte.
+    for unchanged in [
+        "CREATE DEFINER=`root`@`localhost` TRIGGER `trg` BEFORE INSERT ON `tbl` FOR EACH ROW SET @x = 1",
+        "CREATE TRIGGER trg BEFORE INSERT ON tbl FOR EACH ROW SET @x = 1",
+        "SELECT 1",
+    ] {
+        assert_eq!(strip_database_qualifier(unchanged), unchanged, "{unchanged}");
+    }
+}
 
 #[test]
 fn table_match_follows_lower_case_table_names() {
