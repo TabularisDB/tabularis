@@ -16,6 +16,7 @@ import {
     compareIssueKey,
     compareTabTitle,
     createCompareConfig,
+    isCompareBlocked,
     isCompareReady,
     sameComparison,
     type CompareConfig,
@@ -66,6 +67,8 @@ export function DataCompareView({
         error: planError,
         loading: planning,
         reload: reloadPlan,
+        unchecked,
+        answer: planAnswer,
     } = useComparePlan(config, {active: isActive, ready});
     const running = session.run !== null;
     const defaultTitle = t('dataCompare.tabTitle');
@@ -141,15 +144,34 @@ export function DataCompareView({
         });
     };
 
-    const start = () => {
-        void startCompare(client, tab.id, latest.current).then(reloadPlan);
-    };
-
     const issue = ({code, column}: CompareIssue) =>
         t(compareIssueKey({code}), {code, column: column ?? ''});
     const {result, run} = session;
     const isStale = result !== null && !sameComparison(result.config, config);
     const shownWarnings = new Set(plan?.warnings.map(issue));
+
+    const mounted = useRef(false);
+    useEffect(() => {
+        mounted.current = true;
+        return () => {
+            mounted.current = false;
+        };
+    }, []);
+    const start = async () => {
+        const asked = latest.current;
+        if (unchecked) {
+            // The click that leaves a filter comes before the check of it. What
+            // the filter could do has to be read before it is run.
+            const checked = await planAnswer();
+            const isNew = (item: CompareIssue) =>
+                item.code === 'filterCanWrite' && !shownWarnings.has(issue(item));
+            if (!mounted.current || latest.current !== asked || !checked) return;
+            if (isCompareBlocked(checked) || checked.warnings.some(isNew)) return;
+        }
+        await startCompare(client, tab.id, asked);
+        reloadPlan();
+    };
+
     const errors = [...new Set([planError, session.error])].filter((error) => error !== null);
 
     return (
@@ -169,7 +191,7 @@ export function DataCompareView({
                     databases.target.reload();
                     reloadPlan();
                 }}
-                onRun={start}
+                onRun={() => void start()}
                 onCancel={() => void cancelCompare(client, tab.id)}
             />
             {errors.map((error) => (

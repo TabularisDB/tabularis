@@ -533,6 +533,83 @@ describe('DataCompareView', () => {
         );
     });
 
+    describe('when a filter is left with a click on Compare', () => {
+        const warned = plan({warnings: [{code: 'filterCanWrite', column: 'Some DB'}]});
+        const text = 'dataCompare.issue.filterCanWrite filterCanWrite|Some DB';
+
+        /** Edits the filter and clicks, with the check of it still to come. */
+        async function clicked(value = 'f(id) > 1') {
+            let answer!: (value: DataComparePlan) => void;
+            let fail!: (failure: Error) => void;
+            const plan = new Promise<DataComparePlan>((resolve, reject) => {
+                answer = resolve;
+                fail = reject;
+            });
+            setup({plan});
+            const filter = screen.getByRole('textbox', {
+                name: 'dataCompare.sideField dataCompare.source|dataCompare.filter',
+            });
+            fireEvent.change(filter, {target: {value}});
+            fireEvent.blur(filter);
+            fireEvent.click(runButton());
+            await act(async () => {});
+            expect(requests('run_data_compare')).toHaveLength(0);
+            return {
+                answer: (value: DataComparePlan) => act(async () => answer(value)),
+                fail: () => act(async () => fail(new Error('no such column'))),
+            };
+        }
+
+        beforeEach(() => setup());
+
+        async function open() {
+            const view = render(<Harness initial={base} />);
+            await waitFor(() => expect(runButton()).toBeEnabled());
+            return view;
+        }
+
+        it('runs once the filter is checked', async () => {
+            await open();
+            await (await clicked()).answer(plan());
+            await waitFor(() => expect(requests('run_data_compare')).toHaveLength(1));
+            expect(requests('run_data_compare')[0]).toMatchObject({sourceFilter: 'f(id) > 1'});
+        });
+
+        it('shows first that the filter could write', async () => {
+            await open();
+            await (await clicked()).answer(warned);
+            expect(screen.getByText(text)).toBeInTheDocument();
+            expect(requests('run_data_compare')).toHaveLength(0);
+            fireEvent.click(runButton());
+            await waitFor(() => expect(requests('run_data_compare')).toHaveLength(1));
+        });
+
+        it('does not stop for a warning that is on screen already', async () => {
+            setup({plan: warned});
+            await open();
+            expect(screen.getByText(text)).toBeInTheDocument();
+            await (await clicked()).answer(warned);
+            await waitFor(() => expect(requests('run_data_compare')).toHaveLength(1));
+        });
+
+        it('does not run what the check refuses', async () => {
+            await open();
+            await (await clicked()).answer(plan({issues: [{code: 'noKey'}]}));
+            expect(requests('run_data_compare')).toHaveLength(0);
+            await (await clicked('nope > 1')).fail();
+            expect(screen.getByText('no such column')).toBeInTheDocument();
+            expect(requests('run_data_compare')).toHaveLength(0);
+        });
+
+        it('does not run for a tab that was closed meanwhile', async () => {
+            const {unmount} = await open();
+            const {answer} = await clicked();
+            unmount();
+            await answer(plan());
+            expect(requests('run_data_compare')).toHaveLength(0);
+        });
+    });
+
     it('shows progress and can be stopped', async () => {
         let finish!: (value: DataCompareResult) => void;
         setup({result: new Promise<DataCompareResult>((resolve) => (finish = resolve))});

@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import type {DataComparePlan, DataCompareRequest} from '@/api/contract';
 import {buildCompareRequest, type CompareConfig} from '@/utils/dataCompare';
 import {toErrorMessage} from '@/utils/errors';
@@ -38,13 +38,18 @@ export function useComparePlan(
 ) {
     const client = useTabularisClient();
     const [state, setState] = useState<PlanState | null>(null);
+    const asked = useRef<Promise<DataComparePlan | null>>(Promise.resolve(null));
     const key = ready ? JSON.stringify(buildCompareRequest(config)) : null;
     const loadedKey = state?.outdated ? null : state?.key;
 
     useEffect(() => {
         if (!active || key === null || key === loadedKey) return;
         let stale = false;
-        client.call('plan_data_compare', {request: JSON.parse(key) as DataCompareRequest}).then(
+        const answer = client.call('plan_data_compare', {
+            request: JSON.parse(key) as DataCompareRequest,
+        });
+        asked.current = answer.catch(() => null);
+        answer.then(
             (plan) => {
                 if (!stale) setState({key, plan, error: null});
             },
@@ -70,5 +75,11 @@ export function useComparePlan(
         error: current?.error ?? null,
         loading: active && key !== null && current === null,
         reload,
+        /**
+         * `plan` belongs to another key or filter, and the one of this config is
+         * still on its way: see `answer`.
+         */
+        unchecked: key !== null && state?.key !== key,
+        answer: () => asked.current,
     };
 }
