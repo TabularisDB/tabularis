@@ -7,6 +7,8 @@ mod data_compare_support;
 use data_compare_support::paged::{Asked, PagedDriver};
 use data_compare_support::*;
 use serde_json::json;
+use tabularis_lib::data_compare::model::ScriptSupport;
+use tabularis_lib::drivers::driver_trait::SqlDialect;
 use tabularis_lib::drivers::registry::register_driver;
 use tabularis_lib::drivers::sqlite::SqliteDriver;
 use tabularis_lib::models::{ConnectionParams, DatabaseSelection};
@@ -170,4 +172,57 @@ async fn a_driver_without_table_copy_is_read_in_pages() {
     let plan = harness.plan(&source, &target, &filters).await;
     let warnings: Vec<_> = plan.warnings.iter().map(|w| w.code).collect();
     assert_eq!(warnings, ["filterCanWrite"]);
+}
+
+#[tokio::test]
+async fn a_target_without_a_script_can_still_be_compared() {
+    register_driver(SqliteDriver::new()).await;
+    let double = |id: &str| PagedDriver::new(id, SqliteDriver::new(), Asked::default());
+    let generic = double("compare_generic_double")
+        .declaring(|capabilities| capabilities.sql_dialect = Some(SqlDialect::Generic));
+    let readonly = double("compare_readonly_double").declaring(|capabilities| {
+        capabilities.sql_dialect = Some(SqlDialect::Generic);
+        capabilities.readonly = true;
+    });
+    register_driver(generic).await;
+    register_driver(readonly).await;
+
+    let harness = Harness::new(Vec::new(), |_| {});
+    let file = |name: &str| sqlite_params(harness.dir.path().join(name));
+    let table = "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)";
+    for (name, rows) in [
+        ("left", "(1, 'a'), (2, 'b')"),
+        ("right", "(1, 'x'), (3, 'c')"),
+    ] {
+        std::fs::File::create(harness.dir.path().join(name)).unwrap();
+        sqlite_execute(
+            &file(name),
+            &format!("{table}; INSERT INTO t VALUES {rows}"),
+        )
+        .await;
+    }
+    let target = |driver: &str| ConnectionParams {
+        driver: driver.to_string(),
+        ..file("right")
+    };
+    harness.save(vec![
+        saved("left", file("left")),
+        saved("generic", target("compare_generic_double")),
+        saved("readonly", target("compare_readonly_double")),
+    ]);
+
+    let (left, all) = (Side::new("left", "t"), json!({}));
+    // A driver that can't write says so first: another dialect wouldn't help.
+    let plan = harness.plan(&left, &Side::new("readonly", "t"), &all).await;
+    assert_eq!(plan.script, ScriptSupport::ReadOnlyDriver);
+    assert!(plan.issues.is_empty());
+
+    let (result, reference) = harness
+        .compare(&left, &Side::new("generic", "t"), &all)
+        .await;
+    assert_eq!(result.script, ScriptSupport::UnsupportedDialect);
+    assert_eq!(differences(result.counts), (1, 1, 1));
+    let refused = harness.try_script(&reference).await.err();
+    let reason = "No script can be written for this target";
+    assert_eq!(refused.as_deref(), Some(reason));
 }

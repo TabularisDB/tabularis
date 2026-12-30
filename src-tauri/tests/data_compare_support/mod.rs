@@ -214,6 +214,10 @@ impl Harness {
 
     /// The script for every difference, in one transaction.
     pub async fn script(&self, compare: &CompareRef) -> CompareScript {
+        self.try_script(compare).await.expect("a script")
+    }
+
+    pub async fn try_script(&self, compare: &CompareRef) -> Result<CompareScript, String> {
         let request: CompareScriptRequest = serde_json::from_value(json!({
             "compare": compare,
             "selection": {
@@ -224,9 +228,7 @@ impl Harness {
             "transaction": true,
         }))
         .unwrap();
-        data_compare::script(&self.store, None, request)
-            .await
-            .expect("a script")
+        data_compare::script(&self.store, None, request).await
     }
 
     /// The differences as the page shows them, for the message of a failure.

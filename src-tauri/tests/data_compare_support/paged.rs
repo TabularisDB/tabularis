@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use tabularis_lib::drivers::driver_trait::{DatabaseDriver, PluginManifest};
+use tabularis_lib::drivers::driver_trait::{DatabaseDriver, DriverCapabilities, PluginManifest};
 use tabularis_lib::models::*;
 
 const NOT_USED: &str = "a comparison doesn't need this";
@@ -43,6 +43,13 @@ impl PagedDriver {
     #[allow(dead_code)]
     pub fn unprotected(mut self) -> Self {
         self.manifest.capabilities.read_only_queries = false;
+        self
+    }
+
+    /// With capabilities of its own.
+    #[allow(dead_code)]
+    pub fn declaring(mut self, change: impl FnOnce(&mut DriverCapabilities)) -> Self {
+        change(&mut self.manifest.capabilities);
         self
     }
 
