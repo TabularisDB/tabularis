@@ -220,7 +220,7 @@ export function DataCompareView({
             {/* Next to the progress of another setup, the old result would look like its own. */}
             {result && !(isStale && running) ? (
                 <CompareResults
-                    key={result.value.compareId}
+                    key={result.value.reference.compareId}
                     tabId={tab.id}
                     session={session}
                     result={result}

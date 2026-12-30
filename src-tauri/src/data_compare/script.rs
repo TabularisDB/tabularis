@@ -60,6 +60,9 @@ pub struct ScriptColumn {
     /// A compared column with MySQL's `ON UPDATE`: an `UPDATE` of any other
     /// column moves it, unless the statement gives it a value.
     pub on_update: bool,
+    /// A new value in it also changes rows of the table that refer to it, and
+    /// those may be ones to keep.
+    pub keeps_updates: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -268,7 +271,7 @@ impl ScriptTarget {
             .iter()
             .map(|&index| {
                 let column = &self.columns[index as usize];
-                if column.numbering == Numbering::Always {
+                if column.numbering == Numbering::Always || column.keeps_updates {
                     return Err(NotExact);
                 }
                 let value = self.value(&source[index as usize], column)?;
@@ -405,22 +408,26 @@ fn float_keeps(cell: &Cell, single: bool) -> bool {
         .any(|form| normalize_decimal(form).as_ref() == Some(&number))
 }
 
-/// Whether an `enum('a','b')` or `set('a','b')` has every member `text`
-/// names. MySQL takes digits that are no member as the position of one.
+/// Whether an `enum('a','b')` or `set('a','b')` stores `text` as it is. It
+/// has every member named, and MySQL keeps those of a `SET` once and in the
+/// order of the type. Digits that are no member are the position of one.
 fn has_members(data_type: &str, text: &str) -> bool {
     let Some((name, members)) = data_type.split_once('(') else {
         return true;
     };
     let members = format!(",{},", members.trim_end_matches(')'));
-    let has = |member: &str| {
+    let position = |member: &str| {
         let quoted = format!(",'{}',", member.replace('\'', "''"));
         // MySQL reports a backslash as two.
-        members.contains(&quoted) || members.contains(&quoted.replace('\\', "\\\\"))
+        members
+            .find(&quoted)
+            .or_else(|| members.find(&quoted.replace('\\', "\\\\")))
     };
     if name.eq_ignore_ascii_case("enum") {
-        has(text)
+        position(text).is_some()
     } else if name.eq_ignore_ascii_case("set") {
-        text.is_empty() || text.split(',').all(has)
+        let positions: Option<Vec<usize>> = text.split(',').map(position).collect();
+        text.is_empty() || positions.is_some_and(|p| p.windows(2).all(|two| two[0] < two[1]))
     } else {
         true
     }

@@ -774,7 +774,8 @@ export interface CompareCounts {
 }
 
 export interface DataCompareResult {
-    compareId: string;
+    /** What every later request for the result has to name. */
+    reference: DataCompareRef;
     status: 'completed' | 'cancelled';
     columns: ComparedColumn[];
     counts: CompareCounts;
@@ -789,7 +790,7 @@ export interface DataCompareResult {
     durationMs: number;
 }
 
-/** Names a finished comparison together with the connections it read. */
+/** Names a finished comparison together with the connections and databases it read. */
 export interface DataCompareRef {
     compareId: string;
     sourceConnectionId: string;

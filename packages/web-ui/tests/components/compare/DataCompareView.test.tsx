@@ -496,7 +496,7 @@ describe('DataCompareView', () => {
         fireEvent.click(screen.getByRole('button', {name: /dataCompare\.kind\.delete/}));
         await waitFor(() => expect(rows()).toHaveLength(2));
         expect(requests('get_data_compare_rows').at(-1)).toMatchObject({
-            compare: {sourceConnectionId: 'live', targetConnectionId: 'pg'},
+            compare: result().reference,
         });
 
         // Next to the progress of the new comparison it would pass for its result.
@@ -601,6 +601,26 @@ describe('DataCompareView', () => {
         expect(
             screen.getByText('dataCompare.issue.deletesReach deletesReach|orders'),
         ).toBeInTheDocument();
+    });
+
+    it('warns that updates reach other rows, or that nobody knows', async () => {
+        await compared({
+            result: result({
+                warnings: [
+                    {code: 'deletesUnknown'},
+                    {code: 'updatesLeftOut', column: 'code'},
+                    {code: 'updatesReach', column: 'orders'},
+                ],
+            }),
+        });
+        for (const [code, column] of [
+            ['deletesUnknown', ''],
+            ['updatesLeftOut', 'code'],
+            ['updatesReach', 'orders'],
+        ]) {
+            const text = `dataCompare.issue.${code} ${code}|${column}`;
+            expect(screen.getByText(text.trim())).toBeInTheDocument();
+        }
     });
 
     it('says when nothing differs, and offers no script', async () => {

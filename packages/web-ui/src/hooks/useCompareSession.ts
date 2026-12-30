@@ -18,7 +18,11 @@ export function useCompareSession(tabId: string): CompareSession {
 
     useEffect(() => {
         if (!running) return;
-        const subscription = client.subscribe('data_compare_progress', reportCompareProgress);
+        // A handler of its own: a transport keeps the same one once, and another
+        // tab that stops listening would take it away from this one.
+        const subscription = client.subscribe('data_compare_progress', (progress) =>
+            reportCompareProgress(progress),
+        );
         return () => {
             void subscription.then((unsubscribe) => unsubscribe());
         };

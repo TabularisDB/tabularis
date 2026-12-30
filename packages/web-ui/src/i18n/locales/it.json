@@ -4824,6 +4824,7 @@
     "progress": "Righe lette: {{source}} dall'origine, {{target}} dalla destinazione. Differenze finora: {{differences}}",
     "checkingMissing": "Nuova ricerca delle righe che sembrano mancare…",
     "cancelled": "Il confronto è stato interrotto. Non è stato modificato nulla.",
+    "retry": "Riprova",
     "stale": "Le impostazioni sono cambiate dopo questo confronto. Confronta di nuovo per aggiornare il risultato.",
     "emptyTitle": "Scegli due tabelle da confrontare",
     "readyTitle": "Tutto pronto per il confronto",
@@ -4872,6 +4873,9 @@
       "inexactValues": "Il driver potrebbe arrotondare o spostare i valori di {{column}}. Le differenze in questi valori possono essere false, e le righe con un valore non noto con esattezza restano fuori dallo script.",
       "deletesLeftOut": "Alcune righe della destinazione fanno riferimento ad altre righe della stessa tabella, ed eliminarne una modifica anche quelle che vi fanno riferimento. Lo script esclude tutte le eliminazioni.",
       "deletesReach": "Eliminando righe dalla destinazione si eliminano o modificano anche le righe che vi fanno riferimento in: {{column}}.",
+      "deletesUnknown": "Non è stato possibile leggere tutte le chiavi esterne, quindi eliminare una riga della destinazione potrebbe modificarne altre. Lo script esclude tutte le eliminazioni.",
+      "updatesLeftOut": "Altre righe potrebbero fare riferimento a {{column}} nella destinazione e cambiare insieme a questa colonna. Lo script esclude le righe in cui è diversa.",
+      "updatesReach": "Modificando righe della destinazione si modificano anche le righe che vi fanno riferimento in: {{column}}.",
       "unknown": "Il confronto non può partire: {{code}} {{column}}"
     },
     "script": {

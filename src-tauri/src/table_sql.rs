@@ -771,10 +771,25 @@ impl<'a> Scanner<'a> {
     }
 }
 
-/// Whether `text` opens a comment MySQL or MariaDB would run as code.
-pub(crate) fn has_executable_comment(text: &str) -> bool {
-    text.match_indices("/*")
-        .any(|(at, _)| executable_comment(&text[at..]).is_some())
+/// Whether `text` opens a comment MySQL or MariaDB would run as code. In a
+/// string or in another comment it is only text, whichever way the session
+/// reads a backslash.
+pub(crate) fn has_executable_comment(text: &str, rules: &SqlScanRules) -> bool {
+    [true, false].into_iter().any(|backslash| {
+        let mut rules = rules.clone();
+        for quote in &mut rules.quotes {
+            quote.backslash = backslash && quote.string;
+        }
+        let mut scanner = Scanner::new(&rules);
+        let mut at = 0;
+        while at < text.len() {
+            if scanner.in_code() && executable_comment(&text[at..]).is_some() {
+                return true;
+            }
+            at += scanner.step(text, at).0;
+        }
+        false
+    })
 }
 
 /// The opener of the MySQL or MariaDB executable comment `text` starts with.

@@ -4930,6 +4930,7 @@
     "progress": "Rows read: {{source}} from the source, {{target}} from the target. Differences so far: {{differences}}",
     "checkingMissing": "Looking once more for the rows that seem missing…",
     "cancelled": "The comparison was stopped. Nothing was changed.",
+    "retry": "Try again",
     "stale": "The settings changed after this comparison. Compare again to bring the result up to date.",
     "emptyTitle": "Choose two tables to compare",
     "readyTitle": "Ready to compare",
@@ -4978,6 +4979,9 @@
       "inexactValues": "The driver may round or shift values of {{column}}. Differences in them can be false, and rows whose value is not known exactly are left out of the script.",
       "deletesLeftOut": "Rows of the target refer to other rows of the same table, and deleting one also changes the rows that refer to it. The script leaves out all deletes.",
       "deletesReach": "Deleting rows from the target also deletes or changes the rows that refer to them in: {{column}}.",
+      "deletesUnknown": "Not every foreign key could be read, so deleting a row of the target may also change other rows. The script leaves out all deletes.",
+      "updatesLeftOut": "Other rows may refer to {{column}} in the target and change with it. The script leaves out the rows that differ in it.",
+      "updatesReach": "Changing rows of the target also changes the rows that refer to them in: {{column}}.",
       "unknown": "The comparison cannot start: {{code}} {{column}}"
     },
     "script": {

@@ -187,10 +187,9 @@ impl Harness {
         extra: &Value,
     ) -> Result<(DataCompareResult, CompareRef), String> {
         let request = self.request(source, target, extra);
-        let reference = request.reference(request.compare_id.as_deref().unwrap());
-        data_compare::run(&self.runtime, &self.store, None, request)
-            .await
-            .map(|result| (result, reference))
+        let result = data_compare::run(&self.runtime, &self.store, None, request).await?;
+        let reference = result.reference.clone();
+        Ok((result, reference))
     }
 
     pub async fn compare(
@@ -216,15 +215,7 @@ impl Harness {
     /// The script for every difference, in one transaction.
     pub async fn script(&self, compare: &CompareRef) -> CompareScript {
         let request: CompareScriptRequest = serde_json::from_value(json!({
-            "compare": {
-                "compareId": compare.compare_id,
-                "sourceConnectionId": compare.source_connection_id,
-                "sourceDatabase": compare.source_database,
-                "sourceSchema": compare.source_schema,
-                "targetConnectionId": compare.target_connection_id,
-                "targetDatabase": compare.target_database,
-                "targetSchema": compare.target_schema,
-            },
+            "compare": compare,
             "selection": {
                 "insert": {"all": true},
                 "update": {"all": true},

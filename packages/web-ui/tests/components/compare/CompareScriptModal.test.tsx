@@ -170,6 +170,16 @@ describe('CompareScriptModal', () => {
         for (const name of ['open', 'copy', 'save']) expect(button(name)).toBeDisabled();
     });
 
+    it('offers a script whose first line is longer than the preview', async () => {
+        mocks.call.mockResolvedValueOnce(script({sql: '', cut: true, totalBytes: 2 * 1024 * 1024}));
+        mocks.call.mockResolvedValueOnce(script({sql: 'EVERYTHING'}));
+        show();
+        await screen.findByText(/dataCompare\.script\.previewCut 2\.0/);
+        expect(screen.queryByText('dataCompare.script.empty')).not.toBeInTheDocument();
+        fireEvent.click(button('copy'));
+        await waitFor(() => expect(mocks.writeText).toHaveBeenCalledWith('EVERYTHING'));
+    });
+
     it('stays open and says why when the console cannot be opened', async () => {
         onOpen.mockRejectedValue(new Error('connection refused'));
         show();

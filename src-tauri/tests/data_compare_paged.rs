@@ -108,4 +108,30 @@ async fn a_driver_without_table_copy_is_read_in_pages() {
     let (again, _) = harness.compare(&source, &target, &all).await;
     assert_eq!(differences(again.counts), (0, 0, 1));
     assert_eq!(again.counts.skipped, 0);
+
+    // Nobody knows what goes with a deleted row, or refers to a changed key.
+    let mut unknown = PagedDriver::new(ID, SqliteDriver::new(), asked.clone());
+    unknown.no_foreign_keys = true;
+    register_driver(unknown).await;
+    let fill = |name: &str, rows: &str| {
+        let params = sqlite_params(harness.dir.path().join(name));
+        let table = "CREATE TABLE codes (id INTEGER PRIMARY KEY, code TEXT, n INTEGER)";
+        let sql = format!("{table}; INSERT INTO codes VALUES {rows}");
+        async move { sqlite_execute(&params, &sql).await }
+    };
+    fill("left", "(1, 'a', 1), (2, 'b', 2)").await;
+    fill("right", "(9, 'a', 1), (2, 'b', 0), (3, 'c', 3)").await;
+    let codes = |connection: &str| Side::new(connection, "codes");
+    let by_code = json!({"keyColumns": ["code"]});
+    let (source, target) = (codes("left"), codes("paged-right"));
+    let (result, reference) = harness.compare(&source, &target, &by_code).await;
+    assert_eq!(differences(result.counts), (0, 2, 1));
+    let warnings = result.warnings.iter();
+    let warnings: Vec<_> = warnings.map(|w| (w.code, w.column.as_deref())).collect();
+    assert_eq!(
+        warnings,
+        [("deletesUnknown", None), ("updatesLeftOut", Some("id"))]
+    );
+    let script = harness.script(&reference).await;
+    assert_eq!((script.deletes, script.updates, script.left_out), (0, 1, 2));
 }

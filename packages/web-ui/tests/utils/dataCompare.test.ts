@@ -7,7 +7,6 @@ import {
     columnWidths,
     comparableConnections,
     compareIssueKey,
-    compareRef,
     compareTabTitle,
     createCompareConfig,
     defaultSelection,
@@ -98,13 +97,6 @@ describe('compare config', () => {
             targetSchema: 'public',
             targetTable: 'customers',
             options: {ignoreCase: false, trimWhitespace: false, emptyEqualsNull: false},
-        });
-        expect(compareRef(config, 'run')).toEqual({
-            compareId: 'run',
-            sourceConnectionId: 'a',
-            targetConnectionId: 'b',
-            targetDatabase: 'shop',
-            targetSchema: 'public',
         });
     });
 

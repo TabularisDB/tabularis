@@ -11,7 +11,6 @@ import type {
     CompareRow,
     CompareSelection,
     DataComparePlan,
-    DataCompareRef,
     DataCompareRequest,
     DiffKind,
     KindSelection,
@@ -59,6 +58,9 @@ const ISSUE_CODES = [
     'inexactValues',
     'deletesLeftOut',
     'deletesReach',
+    'deletesUnknown',
+    'updatesLeftOut',
+    'updatesReach',
 ] as const;
 
 export function emptySide(connectionId = ''): CompareSideConfig {
@@ -200,19 +202,6 @@ export function buildCompareRequest(config: CompareConfig): DataCompareRequest {
         ...(config.keyColumns.length > 0 ? {keyColumns: config.keyColumns} : {}),
         ...(config.ignoredColumns.length > 0 ? {ignoredColumns: config.ignoredColumns} : {}),
         options: config.options,
-    };
-}
-
-export function compareRef(config: CompareConfig, compareId: string): DataCompareRef {
-    const {source, target} = config;
-    return {
-        compareId,
-        sourceConnectionId: source.connectionId,
-        ...(source.database ? {sourceDatabase: source.database} : {}),
-        ...(source.schema ? {sourceSchema: source.schema} : {}),
-        targetConnectionId: target.connectionId,
-        ...(target.database ? {targetDatabase: target.database} : {}),
-        ...(target.schema ? {targetSchema: target.schema} : {}),
     };
 }
 

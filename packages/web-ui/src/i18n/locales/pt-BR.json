@@ -4932,6 +4932,7 @@
     "progress": "Linhas lidas: {{source}} da origem, {{target}} do destino. Diferenças até agora: {{differences}}",
     "checkingMissing": "Procurando mais uma vez as linhas que parecem faltar…",
     "cancelled": "A comparação foi interrompida. Nada foi alterado.",
+    "retry": "Tentar novamente",
     "stale": "As configurações mudaram depois desta comparação. Compare novamente para atualizar o resultado.",
     "emptyTitle": "Escolha duas tabelas para comparar",
     "readyTitle": "Tudo pronto para comparar",
@@ -4980,6 +4981,9 @@
       "inexactValues": "O driver pode arredondar ou deslocar valores de {{column}}. Diferenças neles podem ser falsas, e linhas cujo valor não é conhecido com exatidão ficam fora do script.",
       "deletesLeftOut": "Há linhas do destino que fazem referência a outras linhas da mesma tabela, e excluir uma também altera as que fazem referência a ela. O script deixa de fora todas as exclusões.",
       "deletesReach": "Excluir linhas do destino também exclui ou altera as linhas que fazem referência a elas em: {{column}}.",
+      "deletesUnknown": "Nem todas as chaves estrangeiras puderam ser lidas, então excluir uma linha do destino pode alterar outras. O script deixa de fora todas as exclusões.",
+      "updatesLeftOut": "Outras linhas podem fazer referência a {{column}} no destino e mudar junto com essa coluna. O script deixa de fora as linhas em que ela é diferente.",
+      "updatesReach": "Alterar linhas do destino também altera as linhas que fazem referência a elas em: {{column}}.",
       "unknown": "A comparação não pode ser iniciada: {{code}} {{column}}"
     },
     "script": {

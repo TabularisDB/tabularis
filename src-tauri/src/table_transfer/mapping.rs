@@ -23,8 +23,7 @@ pub(crate) fn display_type(column: &TableColumn) -> String {
     crate::drivers::common::full_type_without_unknown_srid(&full_type)
 }
 
-/// The column with this name, else the only one that differs in case alone.
-pub(crate) fn find_target<'a>(targets: &'a [TableColumn], name: &str) -> Option<&'a TableColumn> {
+fn find_target<'a>(targets: &'a [TableColumn], name: &str) -> Option<&'a TableColumn> {
     if let Some(exact) = targets.iter().find(|c| c.name == name) {
         return Some(exact);
     }

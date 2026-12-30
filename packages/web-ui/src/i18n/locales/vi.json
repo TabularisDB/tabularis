@@ -4854,6 +4854,7 @@
     "progress": "Số hàng đã đọc: {{source}} từ nguồn, {{target}} từ đích. Số khác biệt đến lúc này: {{differences}}",
     "checkingMissing": "Đang tìm lại các hàng có vẻ bị thiếu…",
     "cancelled": "Đã dừng so sánh. Không có gì bị thay đổi.",
+    "retry": "Thử lại",
     "stale": "Cài đặt đã thay đổi sau lần so sánh này. Hãy so sánh lại để cập nhật kết quả.",
     "emptyTitle": "Chọn hai bảng để so sánh",
     "readyTitle": "Sẵn sàng so sánh",
@@ -4902,6 +4903,9 @@
       "inexactValues": "Driver có thể làm tròn hoặc làm lệch giá trị của {{column}}. Khác biệt ở các giá trị này có thể không đúng, và những hàng có giá trị không được biết chính xác sẽ không được đưa vào tập lệnh.",
       "deletesLeftOut": "Đích có những hàng tham chiếu đến hàng khác trong cùng bảng, và xóa một hàng cũng làm thay đổi các hàng tham chiếu đến nó. Tập lệnh bỏ qua mọi thao tác xóa.",
       "deletesReach": "Xóa hàng khỏi đích cũng xóa hoặc thay đổi các hàng tham chiếu đến chúng trong: {{column}}.",
+      "deletesUnknown": "Không đọc được tất cả khóa ngoại, nên việc xóa một hàng ở đích có thể làm thay đổi các hàng khác. Tập lệnh bỏ qua mọi thao tác xóa.",
+      "updatesLeftOut": "Các hàng khác có thể tham chiếu đến {{column}} ở đích và thay đổi theo cột này. Tập lệnh bỏ qua những hàng khác nhau ở cột đó.",
+      "updatesReach": "Thay đổi hàng ở đích cũng làm thay đổi các hàng tham chiếu đến chúng trong: {{column}}.",
       "unknown": "Không thể bắt đầu so sánh: {{code}} {{column}}"
     },
     "script": {

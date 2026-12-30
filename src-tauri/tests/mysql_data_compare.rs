@@ -1745,3 +1745,158 @@ async fn deletes_that_reach_other_rows_are_named_or_left_out() {
     })
     .await;
 }
+
+/// Keys lead from one database to another, and back. MySQL has no schemas, so
+/// nothing else says which other databases to look at.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn deletes_that_reach_other_databases_are_named_or_left_out() {
+    with_server(|server| async move {
+        server
+            .setup(
+                "CREATE TABLE {a}.customers (id int PRIMARY KEY, other int NULL); \
+                 CREATE TABLE {b}.customers LIKE {a}.customers; \
+                 CREATE TABLE {a}.orders (id int PRIMARY KEY, customer int NULL, \
+                 FOREIGN KEY (customer) REFERENCES {b}.customers (id) ON DELETE CASCADE); \
+                 INSERT INTO {a}.customers VALUES (1, NULL); \
+                 INSERT INTO {b}.customers VALUES (1, NULL), (2, NULL)",
+            )
+            .await;
+        let harness = &server.harness;
+        let (source, target) = (server.source("customers"), server.target("customers"));
+        let (result, reference) = harness.compare(&source, &target, &json!({})).await;
+        let orders = format!("{}.orders", server.a);
+        assert_eq!(named(&result), [format!("deletesReach {orders}")]);
+        assert_eq!(harness.script(&reference).await.deletes, 1);
+
+        server
+            .setup(
+                "ALTER TABLE {b}.customers ADD FOREIGN KEY (other) REFERENCES {a}.orders (id) \
+                 ON DELETE SET NULL",
+            )
+            .await;
+        let (result, reference) = harness.compare(&source, &target, &json!({})).await;
+        assert_eq!(named(&result), ["deletesLeftOut "]);
+        let script = harness.script(&reference).await;
+        assert_eq!((script.deletes, script.left_out), (0, 1));
+        // The databases can only be dropped without the keys between them.
+        server
+            .setup("SET foreign_key_checks = 0; DROP TABLE {a}.orders; DROP TABLE {b}.customers")
+            .await;
+    })
+    .await;
+}
+
+/// The warnings of a comparison, with what they name.
+fn named(result: &DataCompareResult) -> Vec<String> {
+    let warnings = result.warnings.iter();
+    warnings
+        .map(|w| format!("{} {}", w.code, w.column.as_deref().unwrap_or_default()))
+        .collect()
+}
+
+/// Rows of other tables follow a new value in a column they refer to.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn updates_that_reach_other_rows_are_named_or_left_out() {
+    with_server(|server| async move {
+        for database in ["{a}", "{b}"] {
+            server
+                .setup(&format!(
+                    "CREATE TABLE {database}.t (id int PRIMARY KEY, code varchar(9) UNIQUE, \
+                     name varchar(9) UNIQUE); \
+                     CREATE TABLE {database}.u (id int PRIMARY KEY, t_name varchar(9) UNIQUE, \
+                     FOREIGN KEY (t_name) REFERENCES {database}.t (name) ON UPDATE CASCADE)"
+                ))
+                .await;
+        }
+        server
+            .setup(
+                "INSERT INTO {a}.t VALUES (1, 'x', 'one'), (2, 'b', 'TWO'); \
+                 INSERT INTO {b}.t VALUES (1, 'a', 'one'), (2, 'b', 'two'); \
+                 INSERT INTO {b}.u VALUES (1, 'two')",
+            )
+            .await;
+        let harness = &server.harness;
+        let (source, target) = (server.source("t"), server.target("t"));
+        let (result, reference) = harness.compare(&source, &target, &json!({})).await;
+        assert_eq!(named(&result), ["updatesReach u"]);
+        assert_eq!(harness.script(&reference).await.updates, 2);
+
+        // Another row of the target can follow it from there.
+        server
+            .setup(
+                "UPDATE {b}.t SET code = 'two' WHERE id = 1; \
+                 UPDATE {b}.t SET code = NULL WHERE id = 2; \
+                 ALTER TABLE {b}.t ADD FOREIGN KEY (code) REFERENCES {b}.u (t_name) \
+                 ON UPDATE CASCADE; \
+                 UPDATE {a}.t SET code = NULL WHERE id = 2",
+            )
+            .await;
+        let (result, reference) = harness.compare(&source, &target, &json!({})).await;
+        assert_eq!(named(&result), ["updatesLeftOut name"]);
+        let script = harness.script(&reference).await;
+        assert_eq!((script.updates, script.left_out), (1, 1), "{}", script.sql);
+        server
+            .setup("SET foreign_key_checks = 0; DROP TABLE {b}.u; DROP TABLE {b}.t")
+            .await;
+    })
+    .await;
+}
+
+/// MySQL stores the members of a `SET` once, in the order of its type.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn members_a_set_would_reorder_are_left_out() {
+    with_server(|server| async move {
+        server
+            .setup(
+                "CREATE TABLE {a}.t (id int PRIMARY KEY, v varchar(9)); \
+                 CREATE TABLE {b}.t (id int PRIMARY KEY, v set('a','b','c')); \
+                 INSERT INTO {a}.t VALUES (1, 'a,c'), (2, 'b,a'), (3, 'a,a'), (4, ''), (5, 'c')",
+            )
+            .await;
+        let harness = &server.harness;
+        let (source, target) = (server.source("t"), server.target("t"));
+        let (_, reference) = harness.compare(&source, &target, &json!({})).await;
+        let script = harness.script(&reference).await;
+        assert_eq!((script.inserts, script.left_out), (3, 2), "{}", script.sql);
+        server.run_script(&script.sql).await;
+        let (again, _) = harness.compare(&source, &target, &json!({})).await;
+        assert_eq!(again.counts.identical, 3);
+        assert_eq!(differences(again.counts), (2, 0, 0));
+    })
+    .await;
+}
+
+/// A plugin that parses documents sends a string without its quotes, and then
+/// it can look like the document it holds.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn a_paged_json_string_is_not_the_document_in_it() {
+    with_server(|server| async move {
+        paged(&server, "+00:00").await;
+        server
+            .setup(
+                r#"CREATE TABLE {a}.d (id int PRIMARY KEY, doc json);
+                CREATE TABLE {b}.d LIKE {a}.d;
+                INSERT INTO {a}.d VALUES (1, JSON_QUOTE('{"a": 1}')), (2, '{"a": 1}'),
+                (3, '"x"'), (4, 'null'), (5, NULL), (6, '[0.1, 9007199254740993]');
+                INSERT INTO {b}.d VALUES (1, '{"a": 1}')"#,
+            )
+            .await;
+        let harness = &server.harness;
+        let source = Side::new("plugin", "d").database(&server.a);
+        let target = server.target("d");
+        let (result, reference) = harness.compare(&source, &target, &json!({})).await;
+        assert_eq!(differences(result.counts), (5, 1, 0));
+        let script = harness.script(&reference).await;
+        assert_eq!(script.left_out, 0, "{}", script.sql);
+        server.run_script(&script.sql).await;
+        let source = server.source("d");
+        let (again, reference) = harness.compare(&source, &target, &json!({})).await;
+        harness.assert_identical("the documents", &again, &reference);
+        close_paged(&server).await;
+    })
+    .await;
+}

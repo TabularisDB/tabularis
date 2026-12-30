@@ -52,6 +52,19 @@ describe('useCompareRows', () => {
         expect(result.current.rowAt(0)?.id).toBe(7);
     });
 
+    it('asks again for a first page that failed', async () => {
+        client.call.mockRejectedValueOnce(new Error('connection lost'));
+        const kinds: DiffKind[] = ['insert'];
+        const {result} = renderHook(() => useCompareRows(compare, kinds));
+        await waitFor(() => expect(result.current.error).toBe('connection lost'));
+        expect(result.current.total).toBeNull();
+        act(() => result.current.retry());
+        expect(result.current.error).toBeNull();
+        await waitFor(() => expect(result.current.total).toBe(450));
+        act(() => result.current.retry());
+        expect(offsets()).toEqual([0, 0]);
+    });
+
     it('reports a failed page and asks for it again', async () => {
         client.call.mockRejectedValueOnce(new Error('no longer in memory'));
         const kinds: DiffKind[] = ['insert'];

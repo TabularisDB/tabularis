@@ -63,7 +63,7 @@ impl Literals<'_> {
                 Postgres | Mysql => return Err(NotExact),
             },
             Cell::Bytes(bytes) => match self.dialect {
-                Postgres => format!("'\\x{}'", hex(bytes)),
+                Postgres => format!("E'\\\\x{}'", hex(bytes)),
                 Mysql | Sqlite => format!("X'{}'", hex(bytes)),
             },
         })
@@ -173,10 +173,13 @@ impl Literals<'_> {
     }
 
     /// A string literal. Carriage returns and NULs are spelled out: clients
-    /// and editors turn a raw `\r\n` into `\n`, and refuse or drop a NUL.
+    /// and editors turn a raw `\r\n` into `\n`, and refuse or drop a NUL. A
+    /// PostgreSQL text with a backslash says how to read it, which otherwise
+    /// depends on the session's `standard_conforming_strings`.
     fn quote(&self, text: &str) -> Result<String, NotExact> {
         use ScriptDialect::*;
-        let plain = !text.contains(['\r', '\0']);
+        let plain =
+            !text.contains(['\r', '\0']) && !(self.dialect == Postgres && text.contains('\\'));
         Ok(match self.dialect {
             _ if plain => self.sql.escape_string(text),
             // PostgreSQL text can't hold a NUL.

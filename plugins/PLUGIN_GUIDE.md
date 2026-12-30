@@ -2537,6 +2537,43 @@ that prefix). Answer `-32601` Method not found when you can't.
 
 ---
 
+### Table copy (optional)
+
+With `table_copy: true` and `sql_dialect: "postgres"` the host copies tables to
+and from your driver row by row, and compares them, without a value changing on
+the way. All three methods are required.
+
+#### `read_rows`
+
+One page of a `SELECT`.
+
+**Params:** `{ "params": ConnectionParams, "query": string, "limit": number, "page": number, "schema": string | null, "session_id": string }`
+
+**Result:** `{ "columns": [{ "name": string, "type": string }], "rows": unknown[][], "has_more": boolean }`
+
+- `page` starts at 1. All pages of a `session_id` come from one snapshot, in a
+  read-only transaction, and a page has `limit` rows unless it is the last.
+- Send what JSON would change as a string: integers past 2^53, decimals,
+  `NaN` and infinity. Send binary values whole, as
+  `BLOB:<size>:<mime>:<base64>`.
+
+#### `insert_records`
+
+Writes one batch into a table, in one transaction.
+
+**Params:** `{ "params": ConnectionParams, "table": string, "schema": string | null, "rows": Record<string, unknown>[], "on_conflict": "skip" | "fail" }`
+
+**Result:** `{ "affected_rows": number, "skipped": number }`
+
+#### `release_session`
+
+Ends the session of `read_rows`, with its transaction and its connection. The
+host calls it after the last page, after an error and after a cancellation.
+
+**Params:** `{ "session_id": string }`
+
+---
+
 ### Data Compare
 
 **Compare data** matches the rows of two tables by key and writes a script that
@@ -2553,10 +2590,12 @@ nothing new, but how you send values decides what the script may contain.
   with its modifiers, `decimal(10,2)`, `timestamp(3)`). A scale you don't report
   counts as not known. A `NULL` is only written into a column with
   `is_nullable: true`.
-- **Foreign keys:** when rows would be deleted, `get_all_foreign_keys_batch`
-  tells which other rows go with them. Report `on_delete`: the user is warned
-  about the tables that refer to this one, and no delete is written for a table
-  whose rows refer to each other. Without an answer there is no warning.
+- **Foreign keys:** `get_all_foreign_keys_batch` tells which other rows a
+  delete or a new value would change. Report `on_delete` and `on_update`. The
+  user is warned about the tables whose rows change too. Where the rows can be
+  ones of the target itself, or a rule isn't reported, the deletes are left out
+  of the script, or the updates of that column. Without an answer no delete is
+  written, and no new value for a primary key.
 - **Schemas:** with `schemas: false` a request that names a schema is refused.
   The database is the one the request names, or the connection's own.
 - **Lossless reads:** with `table_copy` and `sql_dialect: "postgres"` rows come
@@ -2564,7 +2603,10 @@ nothing new, but how you send values decides what the script may contain.
 
 Any other plugin is read through `execute_read_only_query` when it declares
 `read_only_queries` and isn't `readonly`, else through `execute_query`: 1000
-rows per page, ordered by the key. The host adds a
+rows per page, ordered by the key. The host only sends a `SELECT`, but the
+user's filter is a part of it and can call a function. A plugin that declares
+neither has nothing to stop that function from writing, so declare
+`read_only_queries` if you can. The host adds a
 `CASE WHEN <column> IS NULL THEN 1 ELSE 0 END` item for each nullable column,
 to tell `NULL` from a value you had to send as JSON `null` (NaN, infinity, a
 type you don't decode). Return the items in the order they were asked for. As
@@ -2586,7 +2628,7 @@ script at all. These are known to be exact:
 | Moment (`timestamptz`, MySQL's `TIMESTAMP`) | a string with an offset or `Z` |
 | Date and time without a zone | a string without an offset |
 | Any time or moment | with as many decimals as the column keeps: `10:00:00.120000` in a `timestamp(6)`, `10:00:00` in a `datetime` |
-| JSON | the document as text; as an object or array only without numbers that a double rounds |
+| JSON | the document as text. In the `postgres` and `mysql` dialects the host asks for text (`"doc"::text`, ``CAST(`doc` AS CHAR)``), so send that string as it is. In others only text that starts with `{` or `[` is known to be exact, so never send a string value without its own quotes; an object or array is exact without numbers that a double rounds, unless the type is `json`, whose text can repeat a key |
 | Binary | `BLOB:<size>:<mime>:<base64>`; with fewer bytes than `<size>` it is compared by its size and its beginning, and never written |
 | Text, UUID and any other type | a string |
 

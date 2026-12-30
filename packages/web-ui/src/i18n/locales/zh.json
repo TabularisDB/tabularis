@@ -4721,6 +4721,7 @@
     "progress": "已读取行数：源 {{source}}，目标 {{target}}。目前的差异：{{differences}}",
     "checkingMissing": "正在再次查找看似缺少的行…",
     "cancelled": "对比已停止。未更改任何内容。",
+    "retry": "重试",
     "stale": "此次对比后设置已更改。请重新对比以更新结果。",
     "emptyTitle": "选择两张要对比的表",
     "readyTitle": "可以开始对比",
@@ -4769,6 +4770,9 @@
       "inexactValues": "驱动可能会对 {{column}} 的值进行舍入或偏移。这些值的差异可能不真实，无法确定准确值的行不会写入脚本。",
       "deletesLeftOut": "目标中有行引用了同一张表的其他行，删除某一行也会改变引用它的行。脚本不包含任何删除操作。",
       "deletesReach": "删除目标中的行时，以下表中引用这些行的行也会被删除或更改：{{column}}。",
+      "deletesUnknown": "未能读取所有外键，因此删除目标中的行可能也会改变其他行。脚本不包含任何删除操作。",
+      "updatesLeftOut": "目标中可能有其他行引用 {{column}}，并随之改变。脚本不包含该列有差异的行。",
+      "updatesReach": "更改目标中的行时，以下表中引用这些行的行也会被更改：{{column}}。",
       "unknown": "无法开始对比：{{code}} {{column}}"
     },
     "script": {

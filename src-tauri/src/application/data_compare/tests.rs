@@ -143,10 +143,10 @@ impl Fixture {
 
     async fn compare(&self, table: &str, extra: Value) -> (DataCompareResult, CompareRef) {
         let request = self.request(table, extra);
-        let reference = request.reference(request.compare_id.as_deref().expect("an id"));
         let result = run(&self.runtime, &self.store, None, request)
             .await
             .expect("the comparison ends");
+        let reference = result.reference.clone();
         (result, reference)
     }
 
@@ -180,11 +180,7 @@ impl Fixture {
 
 fn script_request(compare: &CompareRef, max_bytes: Option<usize>) -> CompareScriptRequest {
     serde_json::from_value(json!({
-        "compare": {
-            "compareId": compare.compare_id,
-            "sourceConnectionId": compare.source_connection_id,
-            "targetConnectionId": compare.target_connection_id,
-        },
+        "compare": compare,
         "selection": {
             "insert": {"all": true},
             "update": {"all": true},
@@ -494,12 +490,6 @@ async fn deletes_that_reach_other_rows_are_named_or_left_out() {
         ),
     )
     .await;
-    let warnings = |result: &DataCompareResult| {
-        let warnings = result.warnings.iter();
-        warnings
-            .map(|warning| (warning.code, warning.column.clone()))
-            .collect::<Vec<_>>()
-    };
     let (result, reference) = fixture.compare("categories", json!({})).await;
     assert_eq!(differences(result.counts), (0, 1, 1));
     assert_eq!(warnings(&result), [("deletesLeftOut", None)]);
@@ -512,9 +502,127 @@ async fn deletes_that_reach_other_rows_are_named_or_left_out() {
     assert_eq!(differences(again.counts), (0, 0, 1));
 
     let (result, reference) = fixture.compare("customers", json!({})).await;
-    let orders = Some("orders".to_string());
-    assert_eq!(warnings(&result), [("deletesReach", orders)]);
+    assert_eq!(warnings(&result), [("deletesReach", Some("orders"))]);
     assert_eq!(fixture.script(&reference).await.deletes, 1);
+}
+
+fn warnings(result: &DataCompareResult) -> Vec<(&'static str, Option<&str>)> {
+    let warnings = result.warnings.iter();
+    warnings.map(|w| (w.code, w.column.as_deref())).collect()
+}
+
+/// Row 1 goes, `b` gets a NULL for it, and row 2 of `t` follows `b`.
+#[tokio::test]
+async fn a_delete_can_come_back_through_a_key_that_is_emptied() {
+    const TABLES: &str = "
+        CREATE TABLE t (id INTEGER PRIMARY KEY, ref_b INTEGER REFERENCES b (id) ON UPDATE CASCADE);
+        CREATE TABLE b (id INTEGER UNIQUE REFERENCES t (id) ON DELETE SET NULL);";
+    const ROWS: &str = "INSERT INTO t VALUES (1, NULL), (2, NULL); INSERT INTO b VALUES (1);
+        UPDATE t SET ref_b = 1 WHERE id = 2;";
+    let left = format!("{TABLES} {ROWS} UPDATE t SET ref_b = NULL WHERE id = 2; DELETE FROM t WHERE id = 1; INSERT INTO b VALUES (2); UPDATE t SET ref_b = 2;");
+    let fixture = Fixture::new(&left, &format!("{TABLES} {ROWS}")).await;
+    let (result, reference) = fixture.compare("t", json!({})).await;
+    assert_eq!(differences(result.counts), (0, 1, 1));
+    assert_eq!(warnings(&result), [("deletesLeftOut", None)]);
+    let script = fixture.script(&reference).await;
+    assert_eq!((script.deletes, script.updates, script.left_out), (0, 1, 1));
+}
+
+/// Rows can refer to a column that isn't the key, and follow a new value.
+#[tokio::test]
+async fn updates_that_reach_other_rows_are_named_or_left_out() {
+    const TABLES: &str = "
+        CREATE TABLE t (id INTEGER PRIMARY KEY, code TEXT UNIQUE, name TEXT UNIQUE,
+            parent TEXT REFERENCES t (code) ON UPDATE CASCADE);
+        CREATE TABLE u (id INTEGER PRIMARY KEY,
+            t_name TEXT REFERENCES t (name) ON UPDATE CASCADE);";
+    let left = format!(
+        "{TABLES} INSERT INTO t VALUES (1, 'x', 'one', NULL), (3, 'a', 'three', NULL),
+         (2, 'b', 'two', 'a'), (4, 'd', 'FOUR', NULL);"
+    );
+    let right = format!(
+        "{TABLES} INSERT INTO t VALUES (1, 'a', 'one', NULL), (2, 'b', 'two', 'a'),
+         (4, 'd', 'four', NULL); INSERT INTO u VALUES (1, 'four');"
+    );
+    let fixture = Fixture::new(&left, &right).await;
+    let (result, reference) = fixture.compare("t", json!({})).await;
+    assert_eq!(differences(result.counts), (1, 2, 0));
+    assert_eq!(
+        warnings(&result),
+        [
+            ("updatesLeftOut", Some("code")),
+            ("updatesReach", Some("u"))
+        ]
+    );
+    let script = fixture.script(&reference).await;
+    assert_eq!((script.updates, script.left_out), (1, 1), "{}", script.sql);
+    // Row 2 is the same on both sides, and stays so.
+    let extra = json!({"sourceFilter": "id IN (2, 4)", "targetFilter": "id IN (2, 4)"});
+    let (_, reference) = fixture.compare("t", extra.clone()).await;
+    let script = fixture.script(&reference).await;
+    fixture.execute("right", &script.sql).await;
+    assert_eq!(fixture.compare("t", extra).await.0.counts.identical, 2);
+}
+
+/// A later request names the databases that were read, whatever the default
+/// of the connection is by then.
+#[tokio::test]
+async fn a_result_belongs_to_the_databases_that_were_read() {
+    let left = format!("{PEOPLE} INSERT INTO people VALUES (1,'a',1);");
+    let fixture = Fixture::new(&left, PEOPLE).await;
+    let (_, reference) = fixture.compare("people", json!({})).await;
+    let file = |name: &str| fixture.dir.path().join(name).to_string_lossy().into_owned();
+    assert_eq!(reference.source_database, Some(file("left")));
+    assert_eq!(reference.target_database, Some(file("right")));
+    assert_eq!(page(&fixture, &reference, &[DiffKind::Insert]).total, 1);
+    for other in [None, Some(file("right"))] {
+        let asked = CompareRef {
+            source_database: other,
+            ..reference.clone()
+        };
+        let request = CompareRowsRequest {
+            compare: asked.clone(),
+            kinds: vec![DiffKind::Insert],
+            offset: 0,
+            limit: 1,
+        };
+        assert!(rows(&fixture.store, None, &request).is_err());
+        let one = CompareRowRequest {
+            compare: asked.clone(),
+            id: 0,
+        };
+        assert!(row(&fixture.store, None, &one).is_err());
+        assert!(script(&fixture.store, None, script_request(&asked, None))
+            .await
+            .is_err());
+    }
+}
+
+#[test]
+fn columns_are_paired_by_their_exact_name_first() {
+    let columns = |names: &[&str]| -> Vec<TableColumn> {
+        let column = |name: &&str| {
+            json!({"name": name, "data_type": "int", "is_pk": false, "is_nullable": true,
+                   "is_auto_increment": false})
+        };
+        let columns = names.iter().map(column).collect();
+        serde_json::from_value(Value::Array(columns)).expect("columns")
+    };
+    for (source, target, expected) in [
+        (&["ID", "id"][..], &["id"][..], &[None, Some(0)][..]),
+        (&["ID", "id"], &["id", "Id"], &[Some(1), Some(0)]),
+        (&["Name", "id"], &["ID", "name"], &[Some(1), Some(0)]),
+        // Either could be the one.
+        (&["Id"], &["ID", "id"], &[None]),
+        (&["Id", "iD"], &["id"], &[None, None]),
+        (&["a"], &["b"], &[None]),
+    ] {
+        assert_eq!(
+            partners(&columns(source), &columns(target)),
+            expected,
+            "{source:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -896,7 +1004,7 @@ fn a_session_sees_only_its_own_comparisons() {
 #[test]
 fn values_read_in_pages_are_marked_unless_known_to_be_exact() {
     use SqlDialect::*;
-    let exact = |dialect: SqlDialect, declared: &str, value: Value| {
+    let exact_as = |dialect: SqlDialect, declared: &str, value: Value, read: ColumnRead| {
         let (data_type, _) = declared.split_once('(').unwrap_or((declared, ""));
         let column: TableColumn = serde_json::from_value(json!({
             "name": "c", "data_type": data_type, "full_type": declared, "is_pk": false,
@@ -906,7 +1014,7 @@ fn values_read_in_pages_are_marked_unless_known_to_be_exact() {
         let read = ReadColumn {
             name: "c".into(),
             kind: kind_of(&column, Some(dialect)),
-            read: ColumnRead::Value,
+            read,
             data_type: column.data_type.clone(),
             scale: scale_of(&column, Some(dialect)),
             nullable: true,
@@ -914,6 +1022,17 @@ fn values_read_in_pages_are_marked_unless_known_to_be_exact() {
         let cell = read::decode_paged(value, &read, Some(dialect), false);
         !matches!(cell, Cell::Inexact(_))
     };
+    let exact = |dialect: SqlDialect, declared: &str, value: Value| {
+        exact_as(dialect, declared, value, ColumnRead::Value)
+    };
+    // Asked for as text, so a string in quotes isn't the document in it.
+    assert!(exact_as(
+        Postgres,
+        "jsonb",
+        json!("\"a\""),
+        ColumnRead::Text
+    ));
+    assert!(exact_as(Mysql, "json", json!("null"), ColumnRead::Text));
     let known = [
         (Mysql, "int", json!(7)),
         (Mysql, "bigint", json!(9007199254740991_i64)),

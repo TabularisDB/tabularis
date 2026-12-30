@@ -13,7 +13,7 @@ mod store;
 pub use store::{CompareStore, NOT_FOUND};
 
 use super::database_transfers::emit_progress;
-use super::delete_impact::{self, Reach};
+use super::delete_impact::{Change, ForeignKeys};
 use super::table_transfers::{column_reads, ColumnRead};
 use crate::data_compare::engine::{Again, Engine, EngineColumn, Limits, Outcome, Row, Side};
 use crate::data_compare::literal::ScriptDialect;
@@ -31,7 +31,7 @@ use crate::dump_utils::DumpDialect;
 use crate::models::{ConnectionParams, DatabaseSelection, TableColumn};
 use crate::runtime::RuntimeContext;
 use crate::table_sql::SqlScanRules;
-use crate::table_transfer::{display_type, find_target};
+use crate::table_transfer::display_type;
 use read::{ReadColumn, Reader};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -98,6 +98,12 @@ impl Endpoint {
             Some(database) => format!("{}.{table}", self.sql.quote_identifier(database)),
             None => table,
         }
+    }
+
+    /// The one that is read, also when the request left it out.
+    fn database(&self) -> Option<String> {
+        let name = self.params.database.primary();
+        (!name.is_empty()).then(|| name.to_string())
     }
 
     fn is_sqlite(&self) -> bool {
@@ -263,7 +269,7 @@ fn read_column(
     ReadColumn {
         name: column.name.clone(),
         kind,
-        read: read::column_read(endpoint.reader, kind, exported.unwrap_or(ColumnRead::Value)),
+        read: read::column_read(endpoint, kind, exported.unwrap_or(ColumnRead::Value)),
         data_type: column.data_type.clone(),
         scale: scale_of(column, endpoint.dialect),
         nullable: column.is_nullable,
@@ -334,15 +340,12 @@ async fn resolve(
         script: script_support(&target),
     };
     let mut pairs: Vec<Pair> = Vec::new();
-    for column in &source_columns {
-        let Some(other) = find_target(&target_columns, &column.name) else {
+    let partners = partners(&source_columns, &target_columns);
+    for (column, partner) in source_columns.iter().zip(&partners) {
+        let Some(other) = partner.map(|index| &target_columns[index]) else {
             plan.source_only.push(column.name.clone());
             continue;
         };
-        if pairs.iter().any(|pair| pair.target.name == other.name) {
-            plan.source_only.push(column.name.clone());
-            continue;
-        }
         if is_computed(column) || is_computed(other) {
             plan.generated.push(column.name.clone());
             continue;
@@ -365,12 +368,8 @@ async fn resolve(
         });
         pairs.push(pair);
     }
-    for column in &target_columns {
-        let paired = pairs.iter().any(|pair| pair.target.name == column.name)
-            || plan.generated.iter().any(|name| {
-                find_target(&target_columns, name).is_some_and(|other| other.name == column.name)
-            });
-        if paired {
+    for (index, column) in target_columns.iter().enumerate() {
+        if partners.contains(&Some(index)) {
             continue;
         }
         plan.target_only.push(column.name.clone());
@@ -400,6 +399,27 @@ async fn resolve(
         source_pk_size: source_columns.iter().filter(|c| c.is_pk).count(),
         target_pk_size: target_columns.iter().filter(|c| c.is_pk).count(),
     })
+}
+
+/// The target column each source column is compared with: the one of exactly
+/// the same name. Of those left over, two names that differ in case alone
+/// belong together when no other one does the same.
+fn partners(source: &[TableColumn], target: &[TableColumn]) -> Vec<Option<usize>> {
+    let exact = |column: &TableColumn| target.iter().position(|other| other.name == column.name);
+    let mut found: Vec<Option<usize>> = source.iter().map(exact).collect();
+    let taken = found.clone();
+    let left = |columns: &[TableColumn], is_left: &dyn Fn(usize) -> bool, name: &str| {
+        let same = |i: &usize| is_left(*i) && columns[*i].name.eq_ignore_ascii_case(name);
+        let mut same = (0..columns.len()).filter(same);
+        same.next().filter(|_| same.next().is_none())
+    };
+    for (index, column) in source.iter().enumerate() {
+        if taken[index].is_some() || left(source, &|i| taken[i].is_none(), &column.name).is_none() {
+            continue;
+        }
+        found[index] = left(target, &|i| !taken.contains(&Some(i)), &column.name);
+    }
+    found
 }
 
 /// The primary key of the target, else of the source, when every column of
@@ -509,10 +529,10 @@ async fn run_within(
         _ = running.cancel.cancelled() => None,
         resolved = resolve(runtime, session_id, &request) => Some(resolved?),
     };
-    let reference = request.reference(&compare_id);
+    let mut reference = request.reference(&compare_id);
     let Some(resolved) = resolved else {
         return Ok(cancelled(
-            compare_id,
+            reference,
             started,
             Vec::new(),
             ScriptSupport::Available,
@@ -521,10 +541,12 @@ async fn run_within(
     if let Some(issue) = resolved.plan.issues.first() {
         return Err(issue_message(issue));
     }
+    reference.source_database = resolved.source.database();
+    reference.target_database = resolved.target.database();
     let job = Job {
         runtime: runtime.clone(),
         session_id,
-        compare_id: compare_id.clone(),
+        compare_id,
         cancel: running.cancel.clone(),
     };
     let columns = resolved.plan.columns.clone();
@@ -538,9 +560,12 @@ async fn run_within(
             if outcome.uncertain {
                 script = ScriptSupport::UncertainKey;
             } else {
-                let reach = delete_reach(&resolved.target, outcome.counts.delete).await;
-                warnings.extend(delete_warnings(&reach));
-                target = script_target(&resolved, reach.itself).await;
+                let found = tokio::select! {
+                    _ = job.cancel.cancelled() => SideEffects::default(),
+                    found = side_effects(&resolved, outcome) => found,
+                };
+                target = script_target(&resolved, &found).await;
+                warnings.extend(found.warnings);
             }
         }
         Ok::<_, String>((outcome, target, script, warnings, resolved.pairs))
@@ -549,12 +574,12 @@ async fn run_within(
         .await
         .map_err(|error| format!("The comparison failed: {error}"))??;
     let Some(outcome) = outcome else {
-        return Ok(cancelled(compare_id, started, columns, script));
+        return Ok(cancelled(reference, started, columns, script));
     };
     warnings.extend(partial_values(&outcome, &pairs));
     warnings.extend(inexact_values(&outcome, &pairs));
     let result = DataCompareResult {
-        compare_id,
+        reference: reference.clone(),
         status: CompareStatus::Completed,
         columns,
         counts: outcome.counts,
@@ -584,19 +609,18 @@ async fn run_within(
     if kept {
         Ok(result)
     } else {
-        let (id, columns) = (result.compare_id, result.columns);
-        Ok(cancelled(id, started, columns, script))
+        Ok(cancelled(result.reference, started, result.columns, script))
     }
 }
 
 fn cancelled(
-    compare_id: String,
+    reference: CompareRef,
     started: Instant,
     columns: Vec<ComparedColumn>,
     script: ScriptSupport,
 ) -> DataCompareResult {
     DataCompareResult {
-        compare_id,
+        reference,
         status: CompareStatus::Cancelled,
         columns,
         counts: CompareCounts::default(),
@@ -1160,7 +1184,7 @@ fn own_type<'a>(endpoint: &Endpoint, declared: &'a str) -> &'a str {
 
 /// Everything the script needs to know about the target, read while the
 /// connection is at hand.
-async fn script_target(resolved: &Resolved, keeps_deletes: bool) -> Option<ScriptTarget> {
+async fn script_target(resolved: &Resolved, effects: &SideEffects) -> Option<ScriptTarget> {
     let target = &resolved.target;
     let dialect = ScriptDialect::new(target.dialect)?;
     let numbered = resolved.pairs.iter().any(|p| p.column.is_auto_increment);
@@ -1195,6 +1219,7 @@ async fn script_target(resolved: &Resolved, keeps_deletes: bool) -> Option<Scrip
             scale: scale_of(&pair.column, target.dialect),
             max_length: max_length_of(&pair.column, target.dialect),
             on_update: pair.column.on_update.is_some() && !column.ignored,
+            keeps_updates: effects.keeps_updates.contains(&column.target_name),
         })
         .collect();
     let session = match dialect {
@@ -1207,7 +1232,7 @@ async fn script_target(resolved: &Resolved, keeps_deletes: bool) -> Option<Scrip
         table_ref: target.script_table_ref(),
         columns,
         exact_keys: !resolved.key_is_whole_pk(Side::Target),
-        keeps_deletes,
+        keeps_deletes: effects.keeps_deletes,
         lenient: session.lenient,
     })
 }
@@ -1217,24 +1242,63 @@ fn is_rowid(endpoint: &Endpoint, column: &TableColumn) -> bool {
     endpoint.is_sqlite() && column.is_pk && column.data_type.trim().eq_ignore_ascii_case("integer")
 }
 
-/// What a delete from the target changes besides the rows it names.
-async fn delete_reach(target: &Endpoint, deletes: u64) -> Reach {
-    if deletes == 0 {
-        return Reach::default();
-    }
-    let (drv, params) = (target.drv.as_ref(), &target.params);
-    delete_impact::reach(drv, params, &target.table, target.schema_arg())
-        .await
-        .unwrap_or_default()
+/// What the statements of the script would change through foreign keys,
+/// besides the rows they name.
+#[derive(Default)]
+struct SideEffects {
+    /// A delete may change rows of the target that the comparison would keep.
+    keeps_deletes: bool,
+    /// So may a new value in one of these columns of the target.
+    keeps_updates: Vec<String>,
+    warnings: Vec<CompareIssue>,
 }
 
-fn delete_warnings(reach: &Reach) -> Vec<CompareIssue> {
-    let itself = reach
-        .itself
-        .then(|| CompareIssue::new("deletesLeftOut", None));
-    let others = (!reach.itself && !reach.others.is_empty())
-        .then(|| CompareIssue::new("deletesReach", Some(&reach.others.join(", "))));
-    itself.into_iter().chain(others).collect()
+async fn side_effects(resolved: &Resolved, outcome: &Outcome) -> SideEffects {
+    let mut effects = SideEffects::default();
+    let changed = changed_per_column(outcome, resolved.pairs.len());
+    let changed = resolved.pairs.iter().zip(changed).filter(|(_, n)| *n > 0);
+    let changed: Vec<&Pair> = changed.map(|(pair, _)| pair).collect();
+    let deletes = outcome.counts.delete > 0;
+    if !deletes && changed.is_empty() {
+        return effects;
+    }
+    let target = &resolved.target;
+    let (drv, params) = (target.drv.as_ref(), &target.params);
+    let keys = ForeignKeys::load(drv, params, &target.table, target.schema_arg()).await;
+    if deletes {
+        let reach = keys.reach(Change::Delete);
+        let unknown = reach.unknown || !keys.complete;
+        effects.keeps_deletes = reach.itself || unknown;
+        let others = reach.others.join(", ");
+        effects.warnings.extend(match reach {
+            _ if reach.itself => Some(CompareIssue::new("deletesLeftOut", None)),
+            _ if unknown => Some(CompareIssue::new("deletesUnknown", None)),
+            _ if others.is_empty() => None,
+            _ => Some(CompareIssue::new("deletesReach", Some(&others))),
+        });
+    }
+    let mut others = Vec::new();
+    for pair in changed {
+        let name = &pair.target.name;
+        let reach = keys.reach(Change::Update(vec![name.clone()]));
+        // Where a foreign key is missing, only the primary key is taken to be
+        // one that rows refer to: any other column is a rare choice.
+        let unknown = reach.unknown || (!keys.complete && pair.target_is_pk);
+        if reach.itself || unknown {
+            effects.keeps_updates.push(name.clone());
+            let issue = CompareIssue::new("updatesLeftOut", Some(name));
+            effects.warnings.push(issue);
+        } else {
+            others.extend(reach.others);
+        }
+    }
+    others.sort();
+    others.dedup();
+    if !others.is_empty() {
+        let issue = CompareIssue::new("updatesReach", Some(&others.join(", ")));
+        effects.warnings.push(issue);
+    }
+    effects
 }
 
 /// How a connection to MySQL reads and stores what it is given.

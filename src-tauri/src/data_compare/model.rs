@@ -40,7 +40,8 @@ pub struct DataCompareRequest {
 }
 
 impl DataCompareRequest {
-    /// Names the comparison this request starts.
+    /// Names the comparison this request starts, before the databases it
+    /// leaves out are known.
     pub fn reference(&self, compare_id: &str) -> CompareRef {
         CompareRef {
             compare_id: compare_id.to_string(),
@@ -174,7 +175,8 @@ pub enum CompareStatus {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DataCompareResult {
-    pub compare_id: String,
+    /// What every later request for the result has to name.
+    pub reference: CompareRef,
     pub status: CompareStatus,
     pub columns: Vec<ComparedColumn>,
     pub counts: CompareCounts,
@@ -211,20 +213,22 @@ pub enum ComparePhase {
 }
 
 /// Names a finished comparison. The connections are repeated so that access
-/// to them is checked on every request, and must match the ones compared.
-#[derive(Clone, Debug, Deserialize)]
+/// to them is checked on every request, and must match the ones compared. The
+/// databases are the ones that were read: a default can change afterwards, and
+/// access to the new one says nothing about these rows.
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CompareRef {
     pub compare_id: String,
     pub source_connection_id: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_database: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_schema: Option<String>,
     pub target_connection_id: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_database: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_schema: Option<String>,
 }
 

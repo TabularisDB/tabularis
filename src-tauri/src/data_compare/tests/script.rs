@@ -29,6 +29,7 @@ fn column(name: &str, kind: Kind, is_key: bool) -> ScriptColumn {
         scale: None,
         max_length: None,
         on_update: false,
+        keeps_updates: false,
     }
 }
 
@@ -232,7 +233,7 @@ fn literals_follow_the_target_column() {
             "1000000000000000000000",
         ),
         (&postgres, Cell::number("5"), Other, "'5'"),
-        (&postgres, bytes.clone(), Binary, r"'\x00AB'"),
+        (&postgres, bytes.clone(), Binary, r"E'\\x00AB'"),
         (
             &postgres,
             Cell::text("2024-05-01T10:00:00Z"),
@@ -253,7 +254,7 @@ fn literals_follow_the_target_column() {
             Date,
             "'0044-03-15 BC'",
         ),
-        (&postgres, Cell::text(r"a\"), Text, r"'a\'"),
+        (&postgres, Cell::text(r"a\"), Text, r"E'a\\'"),
         (&mysql, Cell::text(r"a\"), Text, r"'a\\'"),
         (
             &mysql,
@@ -549,7 +550,7 @@ fn values_a_mysql_column_would_change_are_left_out() {
                 ANY,
                 Text,
                 texts(&["a", "a,b", ""]),
-                texts(&["3", "a,c"]),
+                texts(&["3", "a,c", "b,a", "a,a", "a,"]),
             ),
             (
                 "binary",
@@ -1021,6 +1022,36 @@ fn deletes_that_would_reach_other_rows_are_left_out() {
     assert_eq!((script.deletes, script.left_out), (0, 1));
     assert_eq!((script.updates, script.inserts), (1, 2));
     assert!(!script.sql.contains("DELETE"));
+}
+
+/// Another row refers to the name, and would follow it.
+#[test]
+fn updates_that_would_reach_other_rows_are_left_out() {
+    let mut target = target(ScriptDialect::Mysql);
+    target.columns[1].keeps_updates = true;
+    let changes = |changed: &[u32]| DiffRow {
+        kind: DiffKind::Update,
+        source: Some(cells("1", "a", true)),
+        target: Some(cells("1", "b", false)),
+        changed: changed.into(),
+    };
+    let script = script(&target, &[changes(&[1, 2]), changes(&[2])]);
+    assert_eq!((script.updates, script.left_out), (1, 1));
+    assert!(!script.sql.contains("`name` ="));
+}
+
+/// The session decides what a backslash is in a plain PostgreSQL string.
+#[test]
+fn a_postgres_text_says_how_its_backslashes_are_read() {
+    let target = target(ScriptDialect::Postgres);
+    for (cell, kind, expected) in [
+        (Cell::text(r"C:\it's"), Kind::Text, r"E'C:\\it''s'"),
+        (Cell::text(r"{a\b}"), Kind::Other, r"E'{a\\b}'"),
+        (Cell::text("it's"), Kind::Text, "'it''s'"),
+        (bytes(b"A"), Kind::Binary, r"E'\\x41'"),
+    ] {
+        assert_eq!(target.literal(&cell, kind).as_deref(), Ok(expected));
+    }
 }
 
 #[test]

@@ -30,7 +30,8 @@ function pendingRun() {
     return {
         compareId,
         finish: async (change: Partial<DataCompareResult> = {}) => {
-            settle.resolve(result({compareId, ...change}));
+            const {reference} = result();
+            settle.resolve(result({reference: {...reference, compareId}, ...change}));
             await done;
         },
         fail: async (message: string) => {
@@ -52,7 +53,7 @@ describe('compare sessions', () => {
         expect(getCompareSession('tab')).toMatchObject({
             run: null,
             error: null,
-            result: {value: {compareId: run.compareId}, config},
+            result: {value: {reference: {compareId: run.compareId}}, config},
         });
     });
 
@@ -73,7 +74,7 @@ describe('compare sessions', () => {
         await failed.fail('gone');
         expect(getCompareSession('tab')).toMatchObject({
             error: 'gone',
-            result: {value: {compareId: first.compareId}},
+            result: {value: {reference: {compareId: first.compareId}}},
         });
         expect(commands('release_data_compare')).toHaveLength(0);
 
@@ -101,7 +102,7 @@ describe('compare sessions', () => {
         expect(getCompareSession('tab')).toMatchObject({
             run: null,
             cancelled: true,
-            result: {value: {compareId: first.compareId}},
+            result: {value: {reference: {compareId: first.compareId}}},
         });
     });
 

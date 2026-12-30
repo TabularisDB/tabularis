@@ -5,7 +5,7 @@
 //!   export reads them ([`ColumnRead`]).
 //! - A plugin that declares `table_copy` is read through `read_rows`: one
 //!   snapshot, no rounding.
-//! - Any other SQL plugin is paged through `execute_query`, ordered by the
+//! - Any other SQL plugin is read in pages, ordered by the
 //!   key. A large binary value may arrive in part ([`Cell::Partial`]), and a
 //!   value the driver may have changed is marked ([`Cell::Inexact`]). The
 //!   pages aren't one snapshot: a row deleted meanwhile moves the ones after it
@@ -13,8 +13,11 @@
 //!   the server has no order for. Each key is then looked up ([`find`]) before
 //!   its row counts as missing.
 //!
-//! Nothing is written: MySQL and `table_copy` plugins read inside a read-only
-//! transaction, and other plugins through `execute_read_only_query`.
+//! These reads write nothing. MySQL and `table_copy` plugins are read inside a
+//! read-only transaction, SQLite and other plugins through the protected query
+//! the driver has. A plugin that declares neither `read_only_queries` nor
+//! `readonly` has none and gets the same `SELECT` through `execute_query`: it
+//! wouldn't stop a function in the user's own filter from writing.
 
 use super::Endpoint;
 use crate::application::table_transfers::{read_expression, ColumnRead};
@@ -46,7 +49,7 @@ pub(super) enum Reader {
     Sqlite,
     /// `read_rows` of a plugin.
     Copy,
-    /// `execute_query` of a plugin.
+    /// `execute_read_only_query` of a plugin, or its `execute_query`.
     Paged,
 }
 
@@ -90,10 +93,16 @@ impl ReadColumn {
 }
 
 /// How each reader asks for a column of this kind.
-pub(super) fn column_read(reader: Reader, kind: Kind, exported: ColumnRead) -> ColumnRead {
-    match (reader, kind) {
-        // A JSON `null` and an SQL `NULL` look the same once parsed.
+pub(super) fn column_read(endpoint: &Endpoint, kind: Kind, exported: ColumnRead) -> ColumnRead {
+    let converts = matches!(
+        endpoint.dialect,
+        Some(SqlDialect::Postgres | SqlDialect::Mysql)
+    );
+    match (endpoint.reader, kind) {
+        // Once parsed, a JSON `null` looks like an SQL `NULL`, and a string
+        // that holds a document like the document.
         (Reader::Mysql, Kind::Json) => ColumnRead::Text,
+        (Reader::Paged, Kind::Json) if converts => ColumnRead::Text,
         // As values these lose NaN and infinity.
         (Reader::Copy, Kind::Float { .. }) => ColumnRead::Text,
         (Reader::Copy | Reader::Paged, _) => ColumnRead::Value,
@@ -612,8 +621,11 @@ fn is_exact(value: &Value, column: &ReadColumn, dialect: Option<SqlDialect>) -> 
                 || !is_moment
                 || (has_offset(text) == zoned && has_decimals(text, column.scale))
         }
-        // As text. A string could also be a document that is one.
-        (Kind::Json, String(text)) => text.trim_start().starts_with(['{', '[']),
+        // A plugin that isn't asked for text could send a document that is a
+        // string without its quotes.
+        (Kind::Json, String(text)) => {
+            column.read == ColumnRead::Text || text.trim_start().starts_with(['{', '['])
+        }
         (Kind::Json, Number(_) | Array(_) | Object(_)) => {
             // PostgreSQL's `json` keeps a repeated key, an object doesn't.
             (mysql || !column.data_type.eq_ignore_ascii_case("json"))

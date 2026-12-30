@@ -41,7 +41,7 @@ export const ROWS: CompareRow[] = [
 ];
 
 export const result = (change: Partial<DataCompareResult> = {}): DataCompareResult => ({
-    compareId: 'run-1',
+    reference: {compareId: 'run-1', sourceConnectionId: 'a', targetConnectionId: 'b'},
     status: 'completed',
     columns: COLUMNS,
     counts: {

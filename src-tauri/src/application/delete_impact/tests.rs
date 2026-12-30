@@ -165,6 +165,7 @@ fn reference(table: &str, columns: &[&str], ref_table: &str, ref_columns: &[&str
         ref_schema: None,
         ref_columns: ref_columns.iter().map(|c| c.to_string()).collect(),
         action: DeleteAction::Cascade,
+        on_update: DeleteAction::Block,
         reported: true,
     }
 }
@@ -649,7 +650,8 @@ fn the_reach_of_a_delete_follows_the_cascades() {
             by_table.entry(table.to_string()).or_default().push(key);
         }
         let references = group_references(&by_table, None);
-        let reach = reach_of(&references, "t", None, NameRule::Exact);
+        let reach = reach_of(&references, "t", None, NameRule::Exact, Change::Delete);
+        assert!(!reach.unknown);
         (reach.itself, reach.others.join(","))
     };
     let (cascade, set_null) = (Some("CASCADE"), Some("SET NULL"));
@@ -661,7 +663,6 @@ fn the_reach_of_a_delete_follows_the_cascades() {
     );
     assert_eq!(reach(&[("t", "t", cascade)]), (true, String::new()));
     assert_eq!(reach(&[("t", "t", set_null)]), (true, String::new()));
-    assert_eq!(reach(&[("t", "t", None)]), (true, String::new()));
     // A row that is only emptied is where it ends.
     let keys = [
         ("b", "t", cascade),
@@ -680,4 +681,83 @@ fn the_reach_of_a_delete_follows_the_cascades() {
         ("b", "a", cascade),
     ];
     assert_eq!(reach(&keys), (false, "a,b".to_string()));
+}
+
+/// `(table, column, referenced table, its column, ON DELETE, ON UPDATE)`
+type Key<'a> = (&'a str, &'a str, &'a str, &'a str, &'a str, &'a str);
+
+fn keys(keys: &[Key]) -> Vec<Reference> {
+    let mut by_table: HashMap<String, Vec<ForeignKey>> = HashMap::new();
+    for (table, column, ref_table, ref_column, on_delete, on_update) in keys {
+        let name = format!("{column}_to_{ref_table}");
+        let key = ForeignKey {
+            on_update: Some(on_update.to_string()).filter(|rule| !rule.is_empty()),
+            ..fk(&name, column, ref_table, ref_column, 1, Some(on_delete))
+        };
+        by_table.entry(table.to_string()).or_default().push(key);
+    }
+    group_references(&by_table, None)
+}
+
+/// A row that is only emptied, or given another value, has columns that others
+/// can refer to.
+#[test]
+fn the_reach_goes_on_through_changed_columns() {
+    let rule = NameRule::Exact;
+    let after = |found: &[Key], change: Change| {
+        let reach = reach_of(&keys(found), "t", None, rule, change);
+        (reach.itself, reach.others.join(","), reach.unknown)
+    };
+    let back = |on_delete, on_update| {
+        let found = [
+            ("b", "id", "t", "id", on_delete, "NO ACTION"),
+            ("t", "ref", "b", "id", "NO ACTION", on_update),
+        ];
+        after(&found, Change::Delete)
+    };
+    let b = || "b".to_string();
+    assert_eq!(back("SET NULL", "CASCADE"), (true, b(), false));
+    assert_eq!(back("SET DEFAULT", "SET NULL"), (true, b(), false));
+    assert_eq!(back("SET NULL", "RESTRICT"), (false, b(), false));
+    // Not reported, so it may lead back.
+    assert_eq!(back("SET NULL", ""), (false, b(), true));
+    // The row of `b` is gone: its columns don't change.
+    assert_eq!(back("CASCADE", "CASCADE"), (false, b(), false));
+
+    let codes = [
+        ("t", "parent", "t", "code", "NO ACTION", "CASCADE"),
+        ("u", "t_name", "t", "name", "NO ACTION", "SET NULL"),
+        ("v", "u_id", "u", "id", "CASCADE", "CASCADE"),
+    ];
+    let update = |columns: &[&str]| {
+        let columns = columns.iter().map(|name| name.to_string()).collect();
+        after(&codes, Change::Update(columns))
+    };
+    assert_eq!(update(&["code"]), (true, String::new(), false));
+    assert_eq!(update(&["Name"]), (false, "u".to_string(), false));
+    assert_eq!(update(&["other"]), (false, String::new(), false));
+    // SQLite doesn't name the primary key a key refers to.
+    let unnamed = [("u", "t_id", "t", "", "NO ACTION", "CASCADE")];
+    let any = after(&unnamed, Change::Update(vec!["other".to_string()]));
+    assert_eq!(any, (false, "u".to_string(), false));
+}
+
+#[test]
+fn a_rule_that_isnt_known_leaves_the_reach_open() {
+    let own = |table: &str| {
+        let mut by_table = HashMap::new();
+        by_table.insert(table.to_string(), vec![fk("k", "c", "t", "id", 1, None)]);
+        let references = group_references(&by_table, None);
+        reach_of(&references, "t", None, NameRule::Exact, Change::Delete)
+    };
+    assert!(own("t").unknown && own("u").unknown);
+}
+
+#[test]
+fn a_table_of_another_schema_is_named_with_it() {
+    let mut key = reference("orders", &["t_id"], "t", &["id"]);
+    key.schema = Some("shop".to_string());
+    key.ref_schema = Some("app".to_string());
+    let reach = reach_of(&[key], "t", Some("app"), NameRule::Exact, Change::Delete);
+    assert_eq!(reach.others, ["shop.orders"]);
 }

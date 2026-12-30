@@ -11,7 +11,6 @@ import {MASKED_PLACEHOLDER} from '@/utils/columnMasking';
 import {
     columnOrder,
     columnWidths,
-    compareRef,
     DIFF_KINDS,
     differenceCount,
     isRowSelected,
@@ -27,7 +26,7 @@ import {formatDuration} from '@/utils/formatTime';
 import {CompareGrid} from './CompareGrid';
 import {CompareRowDetail} from './CompareRowDetail';
 import {CompareScriptModal} from './CompareScriptModal';
-import {CHECKBOX, ICON_BUTTON, KIND_STYLE, PRIMARY_BUTTON} from './compareStyles';
+import {BUTTON, CHECKBOX, ICON_BUTTON, KIND_STYLE, PRIMARY_BUTTON} from './compareStyles';
 
 interface CompareResultsProps {
     tabId: string;
@@ -62,15 +61,14 @@ export function CompareResults({
     const {t} = useTranslation();
     const {matchesShortcut} = useKeybindings();
     const {kinds, selection} = session;
-    const {columns, counts} = result;
+    const {reference: compare, columns, counts} = result;
     const [current, setCurrent] = useState<number | null>(null);
     const [detailOpen, setDetailOpen] = useState(false);
     const [onlyChanged, setOnlyChanged] = useState(false);
     const [scriptOpen, setScriptOpen] = useState(false);
     const [revealed, setRevealed] = useState<ReadonlySet<number>>(new Set());
 
-    const compare = useMemo(() => compareRef(config, result.compareId), [config, result.compareId]);
-    const {total, firstPage, error, rowAt, ensureRows} = useCompareRows(compare, kinds);
+    const {total, firstPage, error, retry, rowAt, ensureRows} = useCompareRows(compare, kinds);
     const unchanged = useMemo(
         () =>
             new Set(
@@ -282,7 +280,12 @@ export function CompareResults({
                 )}
             {error && (
                 <InlineBanner tone="red" role="alert" icon={<TriangleAlert size={14} />}>
-                    {error}
+                    <span className="flex flex-wrap items-center gap-3">
+                        {error}
+                        <button type="button" className={BUTTON} onClick={retry}>
+                            {t('dataCompare.retry')}
+                        </button>
+                    </span>
                 </InlineBanner>
             )}
             {differences === 0 || total === 0 ? (

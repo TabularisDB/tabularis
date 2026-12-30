@@ -111,7 +111,7 @@ export function CompareScriptModal({
 
     const script = preview?.key === key ? preview.script : null;
     const shown = script ?? preview?.script;
-    const isEmpty = script !== null && script.sql === '';
+    const isEmpty = script !== null && script.totalBytes === 0;
     const tooLarge = !!script && script.totalBytes > MAX_EDITOR_BYTES;
     const unavailable = !script || isEmpty || busy;
 

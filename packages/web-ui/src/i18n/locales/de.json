@@ -4796,6 +4796,7 @@
     "progress": "Gelesene Zeilen: {{source}} aus der Quelle, {{target}} aus dem Ziel. Unterschiede bisher: {{differences}}",
     "checkingMissing": "Scheinbar fehlende Zeilen werden noch einmal gesucht…",
     "cancelled": "Der Vergleich wurde gestoppt. Es wurde nichts geändert.",
+    "retry": "Erneut versuchen",
     "stale": "Die Einstellungen wurden nach diesem Vergleich geändert. Vergleiche erneut, um das Ergebnis zu aktualisieren.",
     "emptyTitle": "Wähle zwei Tabellen zum Vergleichen",
     "readyTitle": "Bereit zum Vergleichen",
@@ -4844,6 +4845,9 @@
       "inexactValues": "Der Treiber rundet oder verschiebt möglicherweise Werte von {{column}}. Unterschiede darin können falsch sein, und Zeilen, deren Wert nicht genau bekannt ist, fehlen im Skript.",
       "deletesLeftOut": "Zeilen des Ziels verweisen auf andere Zeilen derselben Tabelle, und das Löschen einer Zeile ändert auch die Zeilen, die auf sie verweisen. Das Skript lässt alle Löschungen aus.",
       "deletesReach": "Beim Löschen von Zeilen im Ziel werden auch die Zeilen gelöscht oder geändert, die auf sie verweisen, in: {{column}}.",
+      "deletesUnknown": "Nicht alle Fremdschlüssel konnten gelesen werden, daher kann das Löschen einer Zeile im Ziel auch andere Zeilen ändern. Das Skript lässt alle Löschungen aus.",
+      "updatesLeftOut": "Andere Zeilen können im Ziel auf {{column}} verweisen und sich mit dieser Spalte ändern. Das Skript lässt die Zeilen aus, die sich darin unterscheiden.",
+      "updatesReach": "Beim Ändern von Zeilen im Ziel werden auch die Zeilen geändert, die auf sie verweisen, in: {{column}}.",
       "unknown": "Der Vergleich kann nicht gestartet werden: {{code}} {{column}}"
     },
     "script": {

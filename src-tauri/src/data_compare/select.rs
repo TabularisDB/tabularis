@@ -21,7 +21,7 @@ pub fn clean_filter(filter: Option<&str>) -> Option<&str> {
 /// It must stay there: one condition, closed parentheses, quotes and
 /// comments, and no `;` that would start a second statement.
 pub fn check_filter(filter: &str, rules: &SqlScanRules) -> Result<(), String> {
-    if has_executable_comment(filter) {
+    if has_executable_comment(filter, rules) {
         return Err("A filter can't hold a comment the server would run".to_string());
     }
     let mut scanner = Scanner::new(rules);

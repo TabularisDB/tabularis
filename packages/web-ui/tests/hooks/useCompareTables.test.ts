@@ -1,3 +1,4 @@
+import {useCallback, useState} from 'react';
 import {act, renderHook, waitFor} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {useCompareTables} from '@/hooks/useCompareTables';
@@ -77,6 +78,31 @@ describe('useCompareTables', () => {
 
         answer([], ['orders']);
         act(() => result.current.reload());
+        await waitFor(() => expect(result.current.tables).toEqual(['orders']));
+        expect(result.current.error).toBeNull();
+    });
+
+    it('keeps the schemas when only the tables cannot be listed', async () => {
+        client.call.mockImplementation((command: string) =>
+            command === 'get_schemas'
+                ? Promise.resolve(['audit', 'public'])
+                : Promise.reject(new Error('permission denied')),
+        );
+        const {result} = renderHook(() => {
+            const [side, setSide] = useState(emptySide('b'));
+            const change = useCallback(
+                (next: Partial<typeof side>) => setSide((before) => ({...before, ...next})),
+                [],
+            );
+            return {side, change, ...useCompareTables(side, shown, 'customers', change)};
+        });
+        await waitFor(() => expect(result.current.error).toBe('permission denied'));
+        expect(result.current.side.schema).toBe('public');
+        expect(result.current.schemas).toEqual(['audit', 'public']);
+        expect(client.call).toHaveBeenCalledTimes(2);
+
+        answer(['audit', 'public'], ['orders']);
+        act(() => result.current.change({schema: 'audit'}));
         await waitFor(() => expect(result.current.tables).toEqual(['orders']));
         expect(result.current.error).toBeNull();
     });

@@ -20,6 +20,8 @@ pub struct PagedDriver {
     inner: Arc<dyn DatabaseDriver>,
     asked: Asked,
     meanwhile: Meanwhile,
+    /// It can't tell them, like a plugin without the method.
+    pub no_foreign_keys: bool,
 }
 
 impl PagedDriver {
@@ -33,6 +35,7 @@ impl PagedDriver {
             inner: Arc::new(inner),
             asked,
             meanwhile: Meanwhile::default(),
+            no_foreign_keys: false,
         }
     }
 
@@ -239,9 +242,12 @@ impl DatabaseDriver for PagedDriver {
 
     async fn get_all_foreign_keys_batch(
         &self,
-        _: &Params,
-        _: Schema<'_>,
+        params: &Params,
+        schema: Schema<'_>,
     ) -> Result<HashMap<String, Vec<ForeignKey>>, String> {
-        Err(NOT_USED.into())
+        if self.no_foreign_keys {
+            return Err(NOT_USED.into());
+        }
+        self.inner.get_all_foreign_keys_batch(params, schema).await
     }
 }

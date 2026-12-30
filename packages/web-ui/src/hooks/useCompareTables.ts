@@ -41,20 +41,29 @@ export function useCompareTables(
         let stale = false;
         const scope = {connectionId, ...(database ? {database} : {})};
         const load = async () => {
-            const schemas = await client.call('get_schemas', scope);
-            const chosen = schema || defaultSchema(schemas);
-            const found = await client.call('get_tables', {
-                ...scope,
-                ...(chosen ? {schema: chosen} : {}),
-            });
+            let schemas: string[] = [];
+            let chosen = schema;
+            let tables: string[] = [];
+            let error: string | null = null;
+            try {
+                schemas = await client.call('get_schemas', scope);
+                chosen = schema || defaultSchema(schemas);
+                const found = await client.call('get_tables', {
+                    ...scope,
+                    ...(chosen ? {schema: chosen} : {}),
+                });
+                tables = found.map(({name}) => name);
+            } catch (failure) {
+                // The schemas stay: the tables of another one may be readable.
+                error = toErrorMessage(failure);
+            }
             if (stale) return;
-            const tables = found.map(({name}) => name);
             setLists({
                 key: JSON.stringify([connectionId, database, chosen]),
                 schemas,
                 schema: chosen,
                 tables,
-                error: null,
+                error,
             });
             const match = matchingTable(tables, sameAs);
             const change = {
@@ -63,10 +72,7 @@ export function useCompareTables(
             };
             if (Object.keys(change).length > 0) onDefaults(change);
         };
-        load().catch((failure: unknown) => {
-            if (stale) return;
-            setLists({key, schemas: [], schema, tables: [], error: toErrorMessage(failure)});
-        });
+        void load();
         return () => {
             stale = true;
         };

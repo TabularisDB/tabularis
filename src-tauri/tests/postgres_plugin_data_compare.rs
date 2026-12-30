@@ -1251,3 +1251,74 @@ async fn deletes_that_reach_other_rows_are_named_or_left_out() {
     })
     .await;
 }
+
+/// The script runs in a session with settings of its own, and a plain string
+/// with a backslash means something else in this one.
+#[tokio::test]
+#[ignore = "requires TABULARIS_TEST_PG_PLUGIN_DIR and a disposable PostgreSQL"]
+async fn a_backslash_is_the_same_in_every_session() {
+    with_server(json!({}), |server| async move {
+        for schema in ["{a}", "{b}"] {
+            server.setup(&format!(
+                "CREATE TABLE {schema}.t (code text PRIMARY KEY, v text, b bytea, l text[])"
+            ));
+        }
+        server.setup(
+            r"INSERT INTO {a}.t VALUES ('a\n', 'C:\new\''s', '\x00ff', ARRAY['x\y', 'z']);
+            INSERT INTO {a}.t VALUES ('b\', NULL, NULL, NULL);
+            INSERT INTO {b}.t VALUES ('b\', 'x', NULL, NULL), ('c\t', NULL, NULL, NULL)",
+        );
+        let harness = &server.harness;
+        let (source, target) = (server.source("t"), server.target("t"));
+        let (_, reference) = harness.compare(&source, &target, &json!({})).await;
+        let script = harness.script(&reference).await;
+        assert_eq!(script.left_out, 0);
+        psql(&format!(
+            "SET standard_conforming_strings = off; {}",
+            script.sql
+        ));
+        let (again, reference) = harness.compare(&source, &target, &json!({})).await;
+        harness.assert_identical("the backslashes", &again, &reference);
+    })
+    .await;
+}
+
+/// Row 2 refers to the code of row 1 and is the same on both sides. A new
+/// code for row 1 would change it.
+#[tokio::test]
+#[ignore = "requires TABULARIS_TEST_PG_PLUGIN_DIR and a disposable PostgreSQL"]
+async fn updates_that_reach_other_rows_are_named_or_left_out() {
+    with_server(json!({}), |server| async move {
+        for schema in ["{a}", "{b}"] {
+            server.setup(&format!(
+                "CREATE TABLE {schema}.t (id int PRIMARY KEY, code text UNIQUE, name text UNIQUE, \
+                 parent text REFERENCES {schema}.t (code) ON UPDATE CASCADE)"
+            ));
+        }
+        // Another schema refers to the target too.
+        server.setup(
+            "CREATE TABLE {a}.u (t_name text REFERENCES {b}.t (name) ON UPDATE CASCADE); \
+             INSERT INTO {a}.t VALUES (1, 'x', 'one', NULL), (3, 'a', 'three', NULL), \
+             (2, 'b', 'two', 'a'), (4, 'd', 'FOUR', NULL); \
+             INSERT INTO {b}.t VALUES (1, 'a', 'one', NULL), (2, 'b', 'two', 'a'), \
+             (4, 'd', 'four', NULL); INSERT INTO {a}.u VALUES ('four')",
+        );
+        let harness = &server.harness;
+        let (source, target) = (server.source("t"), server.target("t"));
+        let (result, reference) = harness.compare(&source, &target, &json!({})).await;
+        assert_eq!(differences(result.counts), (1, 2, 0));
+        let warnings = result.warnings.iter();
+        let warnings: Vec<_> = warnings.map(|w| (w.code, w.column.clone())).collect();
+        assert_eq!(
+            warnings,
+            [
+                ("updatesLeftOut", Some("code".to_string())),
+                ("updatesReach", Some(format!("{}.u", server.a)))
+            ]
+        );
+        let script = harness.script(&reference).await;
+        assert_eq!((script.updates, script.left_out), (1, 1), "{}", script.sql);
+        server.setup("DROP TABLE {a}.u");
+    })
+    .await;
+}

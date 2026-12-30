@@ -249,7 +249,7 @@ pub fn normalize_decimal(text: &str) -> Option<String> {
             .bytes()
             .chain(fraction.bytes())
             .all(|b| b.is_ascii_digit())
-        || exponent.abs() > MAX_EXPONENT
+        || !(-MAX_EXPONENT..=MAX_EXPONENT).contains(&exponent)
     {
         return None;
     }

@@ -17,7 +17,8 @@ const MAX_RESULTS: usize = 24;
 pub const NOT_FOUND: &str = "This comparison is no longer in memory. Compare the tables again";
 
 pub struct StoredCompare {
-    /// What was compared. A request must name the same connections.
+    /// What was compared. A request must name the same connections and
+    /// databases.
     pub reference: CompareRef,
     pub rows: Vec<DiffRow>,
     /// `None` when no script can be written for the target.

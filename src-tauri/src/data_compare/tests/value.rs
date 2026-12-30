@@ -40,7 +40,22 @@ fn decimals_are_normalized_without_a_float() {
     ] {
         assert_eq!(normalize_decimal(from).as_deref(), Some(to), "{from}");
     }
-    for not_a_number in ["", ".", "-", "NaN", "1.2.3", "0x10", "1e999999", "١"] {
+    assert_eq!(normalize_decimal("1e400").map(|n| n.len()), Some(401));
+    assert_eq!(normalize_decimal("1e-400").map(|n| n.len()), Some(402));
+    for not_a_number in [
+        "",
+        ".",
+        "-",
+        "NaN",
+        "1.2.3",
+        "0x10",
+        "1e401",
+        "1e-401",
+        "1e2147483647",
+        "1e-2147483648",
+        "1e2147483648",
+        "١",
+    ] {
         assert_eq!(normalize_decimal(not_a_number), None, "{not_a_number}");
     }
 }

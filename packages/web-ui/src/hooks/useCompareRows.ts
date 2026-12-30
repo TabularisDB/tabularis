@@ -18,7 +18,11 @@ export function useCompareRows(compare: DataCompareRef, kinds: readonly DiffKind
     const [loaded, setLoaded] = useState<Loaded>({scope, total: null, pages: new Map()});
     const requested = useRef<{scope: string; pages: Set<number>}>({scope, pages: new Set()});
     // Of the last page asked for, until another one arrives.
-    const [failed, setFailed] = useState<{scope: string; message: string} | null>(null);
+    const [failed, setFailed] = useState<{
+        scope: string;
+        page: number;
+        message: string;
+    } | null>(null);
     const current = loaded.scope === scope ? loaded : null;
 
     const load = useCallback(
@@ -51,7 +55,7 @@ export function useCompareRows(compare: DataCompareRef, kinds: readonly DiffKind
                     (failure: unknown) => {
                         asked.delete(page);
                         if (requested.current.scope !== scope) return;
-                        setFailed({scope, message: toErrorMessage(failure)});
+                        setFailed({scope, page, message: toErrorMessage(failure)});
                     },
                 );
         },
@@ -59,6 +63,13 @@ export function useCompareRows(compare: DataCompareRef, kinds: readonly DiffKind
     );
 
     useEffect(() => load(0), [load]);
+
+    const failedPage = failed?.scope === scope ? failed.page : null;
+    const retry = useCallback(() => {
+        if (failedPage === null) return;
+        setFailed(null);
+        load(failedPage);
+    }, [failedPage, load]);
 
     const ensureRows = useCallback(
         (first: number, last: number) => {
@@ -77,6 +88,7 @@ export function useCompareRows(compare: DataCompareRef, kinds: readonly DiffKind
         total: current?.total ?? null,
         firstPage: current?.pages.get(0),
         error: failed?.scope === scope ? failed.message : null,
+        retry,
         rowAt,
         ensureRows,
     };

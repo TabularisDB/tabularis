@@ -27,6 +27,7 @@ fn filters_that_stay_one_condition_pass() {
             "name = 'it''s' -- the last word",
             "id IN (SELECT id FROM other) /* ; */",
             "\"a;b\" = 1",
+            "note = '/*!' OR note = '/*M!' /* /*! */",
         ] {
             assert_eq!(
                 check_filter(filter, &rules(driver)),
@@ -54,7 +55,15 @@ fn filters_that_leave_their_place_are_refused() {
             );
         }
     }
-    assert!(check_filter("1=1 /*! OR SLEEP(5) */", &rules("mysql")).is_err());
+    for hidden in [
+        "1=1 /*! OR SLEEP(5) */",
+        "1=1 /*M!100000 OR SLEEP(5) */",
+        "note = '/*!' /*! OR SLEEP(5) */",
+        // Code to a session that has backslashes for themselves.
+        r"note = '\' /*! OR SLEEP(5) */ OR note = ''",
+    ] {
+        assert!(check_filter(hidden, &rules("mysql")).is_err(), "{hidden}");
+    }
     // A backslash hides a quote in MySQL, and nothing in SQLite.
     assert!(check_filter(r"name = 'a\'", &rules("mysql")).is_err());
     assert!(check_filter(r"name = 'a\'", &rules("sqlite")).is_ok());

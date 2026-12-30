@@ -4928,6 +4928,7 @@
     "progress": "Filas leídas: {{source}} del origen, {{target}} del destino. Diferencias hasta ahora: {{differences}}",
     "checkingMissing": "Buscando de nuevo las filas que parecen faltar…",
     "cancelled": "La comparación se detuvo. No se cambió nada.",
+    "retry": "Reintentar",
     "stale": "La configuración cambió después de esta comparación. Vuelve a comparar para actualizar el resultado.",
     "emptyTitle": "Elige dos tablas para comparar",
     "readyTitle": "Todo listo para comparar",
@@ -4976,6 +4977,9 @@
       "inexactValues": "Es posible que el driver redondee o desplace los valores de {{column}}. Las diferencias en ellos pueden ser falsas, y las filas cuyo valor no se conoce con exactitud quedan fuera del script.",
       "deletesLeftOut": "Hay filas del destino que hacen referencia a otras filas de la misma tabla, y eliminar una también cambia las que hacen referencia a ella. El script deja fuera todas las eliminaciones.",
       "deletesReach": "Al eliminar filas del destino también se eliminan o cambian las filas que hacen referencia a ellas en: {{column}}.",
+      "deletesUnknown": "No se pudieron leer todas las claves foráneas, así que eliminar una fila del destino podría cambiar otras. El script deja fuera todas las eliminaciones.",
+      "updatesLeftOut": "Es posible que otras filas hagan referencia a {{column}} en el destino y cambien con esta columna. El script deja fuera las filas en las que es diferente.",
+      "updatesReach": "Al cambiar filas del destino también se cambian las filas que hacen referencia a ellas en: {{column}}.",
       "unknown": "La comparación no puede iniciarse: {{code}} {{column}}"
     },
     "script": {

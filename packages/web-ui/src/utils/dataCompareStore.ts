@@ -110,7 +110,7 @@ export async function startCompare(
         if (kept) release(client, compareId);
         return;
     }
-    if (kept) release(client, before.result?.value.compareId);
+    if (kept) release(client, before.result?.value.reference.compareId);
     updateCompareSession(tabId, {...change, run: null});
 }
 
@@ -138,6 +138,6 @@ export function forgetCompareSessions(client: TypedCommandCaller, tabIds: string
         if (session.run) {
             client.call('cancel_data_compare', {compareId: session.run.compareId}).catch(() => {});
         }
-        release(client, session.result?.value.compareId);
+        release(client, session.result?.value.reference.compareId);
     }
 }

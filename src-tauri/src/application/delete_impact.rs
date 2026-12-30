@@ -252,65 +252,185 @@ async fn load_references(
     Some((references, incomplete))
 }
 
-/// The tables a delete from `table` can change, by the `ON DELETE` rules of the
-/// foreign keys that lead to it, however many cascades away.
+/// What a statement does to a row that others refer to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Change {
+    Delete,
+    /// Of these columns.
+    Update(Vec<String>),
+}
+
+/// The rows a statement on a table can change besides its own, by the rules
+/// of the foreign keys that lead to it, however many tables away.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Reach {
-    /// `table` itself: rows that refer to a deleted one, directly or through
-    /// another table. Also when the driver doesn't say what happens to them.
+    /// Others of the same table: they refer to the changed one, directly or
+    /// through another table.
     pub itself: bool,
-    /// The names of the others, sorted.
+    /// The names of the other tables, sorted.
     pub others: Vec<String>,
+    /// The driver doesn't say what one of the keys does. Any row may change.
+    pub unknown: bool,
 }
 
-/// What a delete from `table` can change besides its own rows. Nothing is
-/// counted and no row is read. `None` when the foreign keys can't be read.
-pub(crate) async fn reach(
+/// The foreign keys that can lead to a table.
+pub(crate) struct ForeignKeys {
+    references: Vec<Reference>,
+    /// None is missing. Otherwise the reach is only what is known of it.
+    pub complete: bool,
+    table: String,
+    schema: Option<String>,
+    rule: NameRule,
+}
+
+impl ForeignKeys {
+    /// No row is read, and nothing is counted.
+    pub(crate) async fn load(
+        driver: &dyn DatabaseDriver,
+        params: &ConnectionParams,
+        table: &str,
+        schema: Option<&str>,
+    ) -> Self {
+        let capabilities = &driver.manifest().capabilities;
+        let dialect = DumpDialect::from_capabilities(&params.driver, capabilities);
+        let mysql = capabilities.sql_dialect == Some(SqlDialect::Mysql) && !capabilities.schemas;
+        let (schema, rule) = if mysql {
+            // Some servers report the name a key refers to in lower case.
+            let database = Some(params.database.primary()).filter(|name| !name.is_empty());
+            (database, NameRule::AsciiCaseInsensitive)
+        } else {
+            (schema, NameRule::for_dialect(capabilities.sql_dialect))
+        };
+        let load = async {
+            match schema.filter(|_| mysql) {
+                Some(database) => load_databases(driver, params, database, rule).await,
+                None => load_references(driver, params, &dialect, schema, rule).await,
+            }
+        };
+        let loaded = tokio::time::timeout(TIMEOUT, load).await.ok().flatten();
+        let (references, incomplete) = loaded.unwrap_or((Vec::new(), true));
+        Self {
+            references,
+            complete: !incomplete,
+            table: table.to_string(),
+            schema: schema.map(str::to_string),
+            rule,
+        }
+    }
+
+    pub(crate) fn reach(&self, change: Change) -> Reach {
+        let (table, schema) = (self.table.as_str(), self.schema.as_deref());
+        reach_of(&self.references, table, schema, self.rule, change)
+    }
+}
+
+/// The references of a MySQL database, and of every other one that has a key
+/// into it, directly or through a third. The names stand for schemas.
+async fn load_databases(
     driver: &dyn DatabaseDriver,
     params: &ConnectionParams,
-    table: &str,
-    schema: Option<&str>,
-) -> Option<Reach> {
-    let capabilities = &driver.manifest().capabilities;
-    let dialect = DumpDialect::from_capabilities(&params.driver, capabilities);
-    let rule = NameRule::for_dialect(capabilities.sql_dialect);
-    let load = load_references(driver, params, &dialect, schema, rule);
-    let (references, _) = tokio::time::timeout(TIMEOUT, load).await.ok()??;
-    Some(reach_of(&references, table, schema, rule))
-}
-
-fn reach_of(references: &[Reference], table: &str, schema: Option<&str>, rule: NameRule) -> Reach {
-    let mut reach = Reach::default();
-    let mut followed: Vec<(&str, Option<&str>)> = vec![(table, schema)];
+    database: &str,
+    rule: NameRule,
+) -> Option<(Vec<Reference>, bool)> {
+    const BETWEEN_DATABASES: &str = "SELECT DISTINCT CONSTRAINT_SCHEMA, UNIQUE_CONSTRAINT_SCHEMA \
+         FROM information_schema.REFERENTIAL_CONSTRAINTS \
+         WHERE CONSTRAINT_SCHEMA <> UNIQUE_CONSTRAINT_SCHEMA";
+    let own = driver.get_all_foreign_keys_batch(params, None).await.ok()?;
+    let mut references = group_references(&own, Some(database));
+    let found = driver
+        .execute_read_only_query(params, BETWEEN_DATABASES, None, 1, None)
+        .await;
+    let Ok(found) = found else {
+        return Some((references, true));
+    };
+    let name = |row: &[serde_json::Value], at: usize| Some(row.get(at)?.as_str()?.to_string());
+    let links: Option<Vec<(String, String)>> = found
+        .rows
+        .iter()
+        .map(|row| Some((name(row, 0)?, name(row, 1)?)))
+        .collect();
+    let Some(links) = links else {
+        return Some((references, true));
+    };
+    let mut databases = vec![database.to_string()];
     let mut next = 0;
-    while let Some(&(parent, parent_schema)) = followed.get(next) {
+    while let Some(referenced) = databases.get(next).cloned() {
         next += 1;
-        for reference in incoming(references, parent, parent_schema, rule) {
-            // A key that blocks the delete changes nothing.
-            if reference.action == DeleteAction::Block {
+        for (from, to) in &links {
+            let known = databases.iter().any(|name| rule.same(name, from));
+            if known || !rule.same(to, &referenced) {
                 continue;
             }
+            let keys = driver.get_all_foreign_keys_batch(params, Some(from)).await;
+            let Ok(keys) = keys else {
+                return Some((references, true));
+            };
+            references.extend(group_references(&keys, Some(from)));
+            databases.push(from.clone());
+        }
+    }
+    Some((references, false))
+}
+
+fn reach_of(
+    references: &[Reference],
+    table: &str,
+    schema: Option<&str>,
+    rule: NameRule,
+    change: Change,
+) -> Reach {
+    let mut reach = Reach::default();
+    let mut followed: Vec<(&str, Option<&str>, Change)> = vec![(table, schema, change)];
+    let mut next = 0;
+    while let Some((parent, parent_schema, change)) = followed.get(next).cloned() {
+        next += 1;
+        for reference in incoming(references, parent, parent_schema, rule) {
+            let action = match &change {
+                Change::Delete => reference.action,
+                Change::Update(columns) if refers_to(reference, columns) => reference.on_update,
+                Change::Update(_) => continue,
+            };
+            let change = match action {
+                // Neither statement gets past a row it would have to change.
+                DeleteAction::Block => continue,
+                DeleteAction::Unknown => {
+                    reach.unknown = true;
+                    continue;
+                }
+                DeleteAction::Cascade if change == Change::Delete => Change::Delete,
+                _ => Change::Update(reference.columns.clone()),
+            };
             let (child, child_schema) = (reference.table.as_str(), reference.schema.as_deref());
             if rule.same(child, table) && rule.same_schema(child_schema, schema) {
                 reach.itself = true;
                 continue;
             }
-            if reference.action == DeleteAction::Unknown {
-                continue;
+            let name = match child_schema {
+                Some(other) if !rule.same_schema(child_schema, schema) => {
+                    format!("{other}.{child}")
+                }
+                _ => child.to_string(),
+            };
+            if !reach.others.contains(&name) {
+                reach.others.push(name);
             }
-            if !reach.others.iter().any(|name| name == child) {
-                reach.others.push(child.to_string());
-            }
-            let known = followed
-                .iter()
-                .any(|(name, s)| rule.same(name, child) && rule.same_schema(*s, child_schema));
-            if reference.action == DeleteAction::Cascade && !known {
-                followed.push((child, child_schema));
+            let known = followed.iter().any(|(name, s, c)| {
+                rule.same(name, child) && rule.same_schema(*s, child_schema) && *c == change
+            });
+            if !known {
+                followed.push((child, child_schema, change));
             }
         }
     }
     reach.others.sort();
     reach
+}
+
+/// Whether `reference` points at one of `columns`. SQLite reports no name when
+/// it points at the primary key without saying so.
+fn refers_to(reference: &Reference, columns: &[String]) -> bool {
+    let mut own = reference.ref_columns.iter();
+    own.any(|own| own.is_empty() || columns.iter().any(|name| name.eq_ignore_ascii_case(own)))
 }
 
 /// Counts every path of references breadth-first, following cascades only.
