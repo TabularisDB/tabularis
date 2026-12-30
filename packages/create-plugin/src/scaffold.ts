@@ -41,8 +41,8 @@ function buildVars(opts: ScaffoldOptions): Record<string, string> {
     const defaultPortRust = opts.dbType === 'network' ? 'Some(5432)' : 'None';
 
     // The manifest expects an actual JSON quote character, not the escaped string.
-    // For "  → "\"" (already escaped inside JSON string). For ` → "`".
-    const quoteJson = opts.quote === '"' ? '\\"' : '`';
+    // Only " needs an escape inside a JSON string. ` and [ are written as they are.
+    const quoteJson = opts.quote === '"' ? '\\"' : opts.quote;
 
     return {
         NAME: opts.slug,

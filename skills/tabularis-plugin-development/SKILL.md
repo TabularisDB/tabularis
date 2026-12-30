@@ -32,7 +32,7 @@ Key options:
 
 - `--db-type`: `network` (default), `file`, `folder`, or `api` (shapes the
   connection form and starter capabilities)
-- `--quote`: `"` (default) or `` ` ``
+- `--quote`: `"` (default), `` ` `` or `[` (closes with `]`)
 - `--with-ui`: adds a `ui/` extension workspace using `@tabularis/plugin-api`
 - `--dir <path>`, `--no-git`
 - Existing `manifest.json` plugins: run

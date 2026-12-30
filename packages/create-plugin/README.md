@@ -46,7 +46,7 @@ npx @tabularis/create-plugin [options] <name>
 | Flag | Values | Default | Purpose |
 |------|--------|---------|---------|
 | `--db-type` | `network` \| `file` \| `folder` \| `api` | `network` | Shapes the connection form and capabilities |
-| `--quote` | `"` \| `` ` `` | `"` | SQL identifier quote character |
+| `--quote` | `"` \| `` ` `` \| `[` | `"` | SQL identifier quote character. `[` closes with `]` and needs a Tabularis version after 0.38.0 |
 | `--with-ui` | boolean | off | Also scaffold a `ui/` subworkspace using `@tabularis/plugin-api` |
 | `--no-git` | boolean | off | Skip `git init` |
 | `--dir` | path | `./<name>` | Target directory |
