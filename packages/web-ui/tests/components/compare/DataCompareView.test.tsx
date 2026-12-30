@@ -551,6 +551,8 @@ describe('DataCompareView', () => {
             });
             fireEvent.change(filter, {target: {value}});
             fireEvent.blur(filter);
+            // A disabled button would ignore the click, and prove nothing.
+            expect(runButton()).toBeEnabled();
             fireEvent.click(runButton());
             await act(async () => {});
             expect(requests('run_data_compare')).toHaveLength(0);
@@ -596,6 +598,10 @@ describe('DataCompareView', () => {
             await open();
             await (await clicked()).answer(plan({issues: [{code: 'noKey'}]}));
             expect(requests('run_data_compare')).toHaveLength(0);
+        });
+
+        it('does not run when the check fails', async () => {
+            await open();
             await (await clicked('nope > 1')).fail();
             expect(screen.getByText('no such column')).toBeInTheDocument();
             expect(requests('run_data_compare')).toHaveLength(0);
