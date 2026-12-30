@@ -478,7 +478,7 @@ impl ApplicationApi for RuntimeApplicationApi {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .remove(&session_id);
-        let (removed_tenant, orphaned_connections, still_owned_in_tenant) = {
+        {
             let mut active = self
                 .state
                 .web_active_connections
@@ -503,15 +503,14 @@ impl ApplicationApi for RuntimeApplicationApi {
                 .into_iter()
                 .filter(|cid| !still_owned.contains(cid))
                 .collect();
-            (removed_tenant, orphaned, still_owned)
-        };
-        super::missing_database::clear_live_selections_for_session(
-            &self.runtime,
-            session_id,
-            removed_tenant.as_deref(),
-            &orphaned_connections,
-            &still_owned_in_tenant,
-        );
+            super::missing_database::clear_live_selections_for_session(
+                &self.runtime,
+                session_id,
+                removed_tenant.as_deref(),
+                &orphaned,
+                &still_owned,
+            );
+        }
         self.state
             .web_approval_owners
             .lock()

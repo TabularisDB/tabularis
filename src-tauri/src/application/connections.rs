@@ -566,6 +566,26 @@ pub(crate) fn resolve_saved_connection_params(
     session_id: Option<Uuid>,
     connection_id: &str,
 ) -> Result<(String, ConnectionParams), String> {
+    resolve_saved_connection_params_inner(runtime, session_id, connection_id, true)
+}
+
+/// Resolves credentials, credential profiles, IAM tokens, and tunnels for a
+/// saved connection without running live-selection admission (used by tenant
+/// pool recovery, which admits the tenant's reduced database selection first).
+pub(crate) fn resolve_saved_connection_params_for_recovery(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+) -> Result<(String, ConnectionParams), String> {
+    resolve_saved_connection_params_inner(runtime, session_id, connection_id, false)
+}
+
+fn resolve_saved_connection_params_inner(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+    apply_authorized_live_selection: bool,
+) -> Result<(String, ConnectionParams), String> {
     let file = load_file(runtime)?;
     let mut saved = find_connection(&file, connection_id)?;
     let driver_id = saved.params.driver.clone();
@@ -579,11 +599,13 @@ pub(crate) fn resolve_saved_connection_params(
     }
     let saved_name = saved.name.clone();
     let mut params = saved.params;
-    super::missing_database::apply_live_selection_authorized(
-        runtime,
-        connection_id,
-        &mut params.database,
-    )?;
+    if apply_authorized_live_selection {
+        super::missing_database::apply_live_selection_authorized(
+            runtime,
+            connection_id,
+            &mut params.database,
+        )?;
+    }
     super::read_only::prepare_params(&mut params);
     if !managed {
         restore_secrets_for_connect(runtime, connection_id, &mut params)?;

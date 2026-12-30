@@ -432,8 +432,10 @@ async fn live_selections_are_partitioned_per_tenant_and_cleaned_independently() 
     let temp = tempfile::tempdir().unwrap();
     let runtime = runtime_in(temp.path());
     let conn_id = "shared-live-conn";
+    let tenant_a = format!("tenant-part-a-{}", ulid::Ulid::new());
+    let tenant_b = format!("tenant-part-b-{}", ulid::Ulid::new());
 
-    scope_tenant_cache(Some("tenant-a".into()), async {
+    scope_tenant_cache(Some(tenant_a.clone()), async {
         remember_live_selection(
             &runtime,
             conn_id,
@@ -444,7 +446,7 @@ async fn live_selections_are_partitioned_per_tenant_and_cleaned_independently() 
 
     // Tenant B and instance scope must not see Tenant A's live selection.
     let mut b_sel = DatabaseSelection::Multiple(vec!["db1".into(), "db2".into()]);
-    scope_tenant_cache(Some("tenant-b".into()), async {
+    scope_tenant_cache(Some(tenant_b.clone()), async {
         apply_live_selection(&runtime, conn_id, &mut b_sel);
     })
     .await;
@@ -460,17 +462,17 @@ async fn live_selections_are_partitioned_per_tenant_and_cleaned_independently() 
         DatabaseSelection::Multiple(vec!["db1".into(), "db2".into()])
     );
 
-    // Tenant A sees its own selection until cleared for tenant-a.
+    // Tenant A sees its own selection until cleared for tenant_a.
     let mut a_sel = DatabaseSelection::Multiple(vec!["db1".into(), "db2".into()]);
-    scope_tenant_cache(Some("tenant-a".into()), async {
+    scope_tenant_cache(Some(tenant_a.clone()), async {
         apply_live_selection(&runtime, conn_id, &mut a_sel);
     })
     .await;
     assert_eq!(a_sel, DatabaseSelection::Single("db_only_for_a".into()));
 
-    clear_live_selection_for_tenant(&runtime, "tenant-a", conn_id);
+    clear_live_selection_for_tenant(&runtime, &tenant_a, conn_id);
     let mut a_after = DatabaseSelection::Multiple(vec!["db1".into(), "db2".into()]);
-    scope_tenant_cache(Some("tenant-a".into()), async {
+    scope_tenant_cache(Some(tenant_a.clone()), async {
         apply_live_selection(&runtime, conn_id, &mut a_after);
     })
     .await;
@@ -493,7 +495,8 @@ async fn unnamed_missing_database_error_uses_tenant_live_selection() {
         DatabaseSelection::Multiple(vec!["app".into(), "analytics".into()]),
     );
 
-    scope_tenant_cache(Some("tenant-a".into()), async {
+    let tenant_id = format!("tenant-unnamed-{}", ulid::Ulid::new());
+    scope_tenant_cache(Some(tenant_id.clone()), async {
         remember_live_selection(
             &runtime,
             conn_id,
@@ -509,7 +512,7 @@ async fn unnamed_missing_database_error_uses_tenant_live_selection() {
         )
         .await;
         assert_eq!(resolved, Some("analytics".to_string()));
-        clear_live_selection_for_tenant(&runtime, "tenant-a", conn_id);
+        clear_live_selection_for_tenant(&runtime, &tenant_id, conn_id);
     })
     .await;
 }
@@ -562,16 +565,17 @@ async fn tenant_prune_reopen_never_opens_pool_for_unauthorized_database() {
     )
     .unwrap();
 
+    let tenant_id = format!("tenant-reopen-auth-{}", ulid::Ulid::new());
     let grants = std::sync::Arc::new(AccessGrantStore::empty());
     let grant = AccessGrant {
-        tenant_id: "tenant-a".into(),
+        tenant_id: tenant_id.clone(),
         subject_type: crate::application::access_control::GrantSubjectType::User,
         subject_id: "alice".into(),
         connection_id: conn_id.clone(),
         allowed_databases: Some(vec![app_path.clone()]),
     };
     grants.commit_upsert(temp.path(), grant).unwrap();
-    let alice = AuthenticatedPrincipal::new("tenant-a", "alice").unwrap();
+    let alice = AuthenticatedPrincipal::new(&tenant_id, "alice").unwrap();
 
     let mut app_params = ConnectionParams {
         driver: "sqlite".into(),
@@ -612,10 +616,10 @@ async fn tenant_prune_reopen_never_opens_pool_for_unauthorized_database() {
             "spawned pool recovery must not open a pool for unauthorized secret database"
         );
         assert_eq!(
-            sqlite_pool_count_for_tenant_test("tenant-a", &conn_id).await,
+            sqlite_pool_count_for_tenant_test(&tenant_id, &conn_id).await,
             0
         );
-        clear_live_selection_for_tenant(&runtime, "tenant-a", &conn_id);
+        clear_live_selection_for_tenant(&runtime, &tenant_id, &conn_id);
     })
     .await;
 
@@ -681,13 +685,14 @@ async fn tenant_recovery_cancelled_across_revocation_and_session_rotation_cannot
     )
     .unwrap();
 
+    let tenant_id = format!("tenant-reopen-cancel-{}", ulid::Ulid::new());
     let grants = std::sync::Arc::new(AccessGrantStore::empty());
     for cid in [&conn_revoke, &conn_rotate, &conn_invalidated] {
         grants
             .commit_upsert(
                 temp.path(),
                 AccessGrant {
-                    tenant_id: "tenant-a".into(),
+                    tenant_id: tenant_id.clone(),
                     subject_type: GrantSubjectType::User,
                     subject_id: "alice".into(),
                     connection_id: cid.clone(),
@@ -696,7 +701,7 @@ async fn tenant_recovery_cancelled_across_revocation_and_session_rotation_cannot
             )
             .unwrap();
     }
-    let alice = AuthenticatedPrincipal::new("tenant-a", "alice").unwrap();
+    let alice = AuthenticatedPrincipal::new(&tenant_id, "alice").unwrap();
 
     let make_params = |cid: &str, db: DatabaseSelection| ConnectionParams {
         driver: "sqlite".into(),
@@ -735,10 +740,10 @@ async fn tenant_recovery_cancelled_across_revocation_and_session_rotation_cannot
             let outcome = grants
                 .commit_delete(
                     temp.path(),
-                    &AccessGrantKey::user("tenant-a", "alice", &conn_revoke),
+                    &AccessGrantKey::user(&tenant_id, "alice", &conn_revoke),
                 )
                 .unwrap();
-            detach_all_pools_for_tenant_connection("tenant-a", &conn_revoke).await;
+            detach_all_pools_for_tenant_connection(&tenant_id, &conn_revoke).await;
             let _ = publish_hook.release.send(());
 
             match tokio::time::timeout(std::time::Duration::from_secs(5), recovery_done).await {
@@ -756,10 +761,10 @@ async fn tenant_recovery_cancelled_across_revocation_and_session_rotation_cannot
                 "delayed recovery handshake must not repopulate pool after revocation teardown"
             );
             assert_eq!(
-                sqlite_pool_count_for_tenant_test("tenant-a", &conn_revoke).await,
+                sqlite_pool_count_for_tenant_test(&tenant_id, &conn_revoke).await,
                 0
             );
-            clear_live_selection_for_tenant(&runtime, "tenant-a", &conn_revoke);
+            clear_live_selection_for_tenant(&runtime, &tenant_id, &conn_revoke);
         })
         .await;
     }
@@ -802,10 +807,10 @@ async fn tenant_recovery_cancelled_across_revocation_and_session_rotation_cannot
                 "recovery task must not publish pool after originating session rotated"
             );
             assert_eq!(
-                sqlite_pool_count_for_tenant_test("tenant-a", &conn_rotate).await,
+                sqlite_pool_count_for_tenant_test(&tenant_id, &conn_rotate).await,
                 0
             );
-            clear_live_selection_for_tenant(&runtime, "tenant-a", &conn_rotate);
+            clear_live_selection_for_tenant(&runtime, &tenant_id, &conn_rotate);
         })
         .await;
     }
@@ -848,10 +853,10 @@ async fn tenant_recovery_cancelled_across_revocation_and_session_rotation_cannot
                 "recovery for an already-invalidated session must be rejected at registration"
             );
             assert_eq!(
-                sqlite_pool_count_for_tenant_test("tenant-a", &conn_invalidated).await,
+                sqlite_pool_count_for_tenant_test(&tenant_id, &conn_invalidated).await,
                 0
             );
-            clear_live_selection_for_tenant(&runtime, "tenant-a", &conn_invalidated);
+            clear_live_selection_for_tenant(&runtime, &tenant_id, &conn_invalidated);
         })
         .await;
     }
@@ -869,6 +874,7 @@ async fn tenant_live_selections_preserve_active_sessions_at_capacity_and_evict_i
     let temp = tempfile::tempdir().unwrap();
     let runtime = runtime_in(temp.path());
     let state = std::sync::Arc::new(crate::runtime::state::ApplicationState::default());
+    let local_store = Mutex::new(LiveSelectionStore::default());
     let saved = DatabaseSelection::Multiple(vec!["gone_db".into(), "kept_db".into()]);
     let conn_id = format!("live-cap-{}", ulid::Ulid::new());
 
@@ -891,7 +897,8 @@ async fn tenant_live_selections_preserve_active_sessions_at_capacity_and_evict_i
             conn_id.clone(),
         )
         .await;
-        let outcome = prune_tenant_live_selection_with_limit(
+        let outcome = prune_tenant_live_selection_in(
+            &local_store,
             &runtime,
             &state,
             Some(sess_active_1),
@@ -906,9 +913,10 @@ async fn tenant_live_selections_preserve_active_sessions_at_capacity_and_evict_i
     .await;
 
     // Prune for tenant-inactive, then invalidate its session (without clear_session
-    // so the entry remains in LIVE_SELECTIONS as a stale inactive candidate).
+    // so the entry remains in the store as a stale inactive candidate).
     scope_tenant_cache(Some(tenant_inactive.clone()), async {
-        let outcome = prune_tenant_live_selection_with_limit(
+        let outcome = prune_tenant_live_selection_in(
+            &local_store,
             &runtime,
             &state,
             Some(sess_inactive),
@@ -926,7 +934,8 @@ async fn tenant_live_selections_preserve_active_sessions_at_capacity_and_evict_i
     // At capacity (2): inserting tenant-active-2 MUST evict `tenant-inactive`
     // while keeping `tenant-active-1` intact.
     scope_tenant_cache(Some(tenant_active_2.clone()), async {
-        let outcome = prune_tenant_live_selection_with_limit(
+        let outcome = prune_tenant_live_selection_in(
+            &local_store,
             &runtime,
             &state,
             Some(sess_active_2),
@@ -942,7 +951,7 @@ async fn tenant_live_selections_preserve_active_sessions_at_capacity_and_evict_i
 
     let mut sel_inactive = saved.clone();
     scope_tenant_cache(Some(tenant_inactive.clone()), async {
-        apply_live_selection_raw(&runtime, &conn_id, &mut sel_inactive);
+        apply_live_selection_raw_in(&local_store, &runtime, &conn_id, &mut sel_inactive);
     })
     .await;
     assert_eq!(
@@ -953,7 +962,8 @@ async fn tenant_live_selections_preserve_active_sessions_at_capacity_and_evict_i
     // Now BOTH existing entries (tenant-active-1 and tenant-active-2) are active.
     // Inserting tenant-active-3 MUST NOT silently evict either active selection.
     scope_tenant_cache(Some(tenant_active_3.clone()), async {
-        let outcome = prune_tenant_live_selection_with_limit(
+        let outcome = prune_tenant_live_selection_in(
+            &local_store,
             &runtime,
             &state,
             Some(sess_active_3),
@@ -970,7 +980,7 @@ async fn tenant_live_selections_preserve_active_sessions_at_capacity_and_evict_i
     for tid in [&tenant_active_1, &tenant_active_2, &tenant_active_3] {
         let mut sel = saved.clone();
         scope_tenant_cache(Some(tid.clone()), async {
-            apply_live_selection_raw(&runtime, &conn_id, &mut sel);
+            apply_live_selection_raw_in(&local_store, &runtime, &conn_id, &mut sel);
         })
         .await;
         assert_eq!(
@@ -980,11 +990,21 @@ async fn tenant_live_selections_preserve_active_sessions_at_capacity_and_evict_i
         );
     }
 
-    // Calling `clear_session` removes a session's selection only when no other
-    // session in that tenant still owns the connection.
+    // Calling `clear_session` removes a session's global selection only when no
+    // other session in that tenant still owns the connection.
     let api = RuntimeApplicationApi::new(runtime.clone(), state.clone());
     let sess_active_1_peer = Uuid::new_v4();
     scope_tenant_cache(Some(tenant_active_1.clone()), async {
+        let outcome = prune_tenant_live_selection(
+            &runtime,
+            &state,
+            Some(sess_active_1),
+            &conn_id,
+            &saved,
+            "gone_db",
+            false,
+        );
+        assert!(matches!(outcome, RemovedDatabase::Applied { .. }));
         crate::application::connections::register_active_connection(
             &runtime,
             Some(&state),

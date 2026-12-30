@@ -126,6 +126,8 @@ Content-Type: application/json
 
 **Identity and group change check:** If Alice's browser later sends the same cookie while the gateway asserts a different `x-tabularis-user`, `x-tabularis-tenant`, or canonical `x-tabularis-groups` set (group added or removed), middleware detects `session.principal != request_principal`, calls `security.logout(&session)`, `events.remove_session(session_id)`, `rpc.clear_session(session_id)`, and `transfers.cleanup_session(session_id)`, and issues a fresh session bound to the new principal. Reordering the same group names in `x-tabularis-groups` does not churn the session. Alice's old cookie can never be reused across identities or stale group memberships.
 
+**Invalidation-capacity fail-closed guard:** `AccessGrantStore` retains up to `16,384` invalidated session IDs for 24 hours so rotated or logged-out sessions cannot slip through in-flight checks. On a busy instance that exceeds `16,384` invalidations within 24 hours and evicts an unexpired marker, the store enters a fail-closed window until that retention period expires, rejecting any session ID not currently tracked in `active_sessions`.
+
 ### Step 2: Listing and opening the assigned connection
 
 1. The frontend calls `POST /api/v1/rpc/get_connections` (with valid cookie + `x-tabularis-csrf` + `Origin`).

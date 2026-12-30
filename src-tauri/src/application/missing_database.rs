@@ -16,6 +16,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
+/// Soft cap on inactive tenant live-selection entries enforced on the prune
+/// path (`prune_tenant_live_selection`). Direct `remember_live_selection` and
+/// `restore_live_selection_if_absent` calls insert without evicting and remain
+/// bounded by active session lifetime via `clear_live_selections_for_session`.
 const MAX_TENANT_LIVE_SELECTIONS: usize = 256;
 
 struct LiveSelectionEntry {
@@ -46,10 +50,14 @@ impl LiveSelectionStore {
 static LIVE_SELECTIONS: Lazy<Mutex<LiveSelectionStore>> =
     Lazy::new(|| Mutex::new(LiveSelectionStore::default()));
 
+fn lock_live_selections(
+    store: &Mutex<LiveSelectionStore>,
+) -> std::sync::MutexGuard<'_, LiveSelectionStore> {
+    store.lock().unwrap_or_else(|error| error.into_inner())
+}
+
 fn live_selections() -> std::sync::MutexGuard<'static, LiveSelectionStore> {
-    LIVE_SELECTIONS
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
+    lock_live_selections(&LIVE_SELECTIONS)
 }
 
 fn live_selection_key_for_tenant(
@@ -86,16 +94,17 @@ fn current_owner_session(session_id: Option<Uuid>) -> Option<Uuid> {
 }
 
 /// Evict at most one least-recently-used *inactive* tenant selection when
-/// `LIVE_SELECTIONS` has reached `max_entries`. Active tenant selections are
+/// `store` has reached `max_entries`. Active tenant selections are
 /// authoritative session state and are never silently evicted back to the
 /// saved database list.
 fn evict_inactive_tenant_selection_if_at_capacity(
+    store_lock: &Mutex<LiveSelectionStore>,
     state: &ApplicationState,
     incoming_key: &str,
     max_entries: usize,
 ) {
     let mut candidates: Vec<(String, String, String, Vec<Uuid>, u64)> = {
-        let store = live_selections();
+        let store = lock_live_selections(store_lock);
         if store.entries.contains_key(incoming_key) {
             return;
         }
@@ -161,7 +170,7 @@ fn evict_inactive_tenant_selection_if_at_capacity(
         .map(|(key, _, _, _, last_access)| (key, last_access));
 
     if let Some((victim_key, victim_last_access)) = victim {
-        let mut store = live_selections();
+        let mut store = lock_live_selections(store_lock);
         if store
             .entries
             .get(&victim_key)
@@ -318,8 +327,17 @@ pub(crate) fn apply_live_selection_raw(
     connection_id: &str,
     database: &mut DatabaseSelection,
 ) {
+    apply_live_selection_raw_in(&LIVE_SELECTIONS, runtime, connection_id, database);
+}
+
+fn apply_live_selection_raw_in(
+    store_lock: &Mutex<LiveSelectionStore>,
+    runtime: &RuntimeContext,
+    connection_id: &str,
+    database: &mut DatabaseSelection,
+) {
     let (key, _) = live_selection_key(runtime, connection_id);
-    let mut store = live_selections();
+    let mut store = lock_live_selections(store_lock);
     if store.entries.contains_key(&key) {
         let seq = store.tick();
         let entry = store.entries.get_mut(&key).expect("checked above");
@@ -446,7 +464,8 @@ fn prune_tenant_live_selection(
     missing: &str,
     is_schema_based: bool,
 ) -> RemovedDatabase {
-    prune_tenant_live_selection_with_limit(
+    prune_tenant_live_selection_in(
+        &LIVE_SELECTIONS,
         runtime,
         state,
         session_id,
@@ -459,7 +478,8 @@ fn prune_tenant_live_selection(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn prune_tenant_live_selection_with_limit(
+fn prune_tenant_live_selection_in(
+    store_lock: &Mutex<LiveSelectionStore>,
     runtime: &RuntimeContext,
     state: &ApplicationState,
     session_id: Option<Uuid>,
@@ -476,9 +496,9 @@ fn prune_tenant_live_selection_with_limit(
     let (key, tenant_id) = live_selection_key(runtime, connection_id);
     let owner = current_owner_session(session_id);
     if tenant_id.is_some() {
-        evict_inactive_tenant_selection_if_at_capacity(state, &key, max_entries);
+        evict_inactive_tenant_selection_if_at_capacity(store_lock, state, &key, max_entries);
     }
-    let mut store = live_selections();
+    let mut store = lock_live_selections(store_lock);
     let current = store
         .entries
         .get(&key)
@@ -494,7 +514,8 @@ fn prune_tenant_live_selection_with_limit(
         .filter(|name| name != missing)
         .collect();
     if remaining.is_empty() {
-        store.entries.remove(&key);
+        // Leave any existing reduced selection intact until the ownership-aware
+        // disconnect path clears it once no tenant session owns the connection.
         return RemovedDatabase::Emptied;
     }
     let next_selection =
@@ -850,6 +871,7 @@ fn spawn_reopen(runtime: &RuntimeContext, session_id: Option<Uuid>, connection_i
             };
             reopen_tenant_primary_pool(
                 &runtime,
+                effective_session_id,
                 &conn_for_task,
                 &grants,
                 &principal,
@@ -880,6 +902,7 @@ fn spawn_reopen(runtime: &RuntimeContext, session_id: Option<Uuid>, connection_i
 
 async fn reopen_tenant_primary_pool(
     runtime: &RuntimeContext,
+    session_id: Uuid,
     connection_id: &str,
     grants: &crate::application::access_control::AccessGrantStore,
     principal: &crate::application::AuthenticatedPrincipal,
@@ -888,9 +911,9 @@ async fn reopen_tenant_primary_pool(
     let Ok(saved) = saved_connection(runtime, connection_id) else {
         return;
     };
-    let mut params = saved.params;
-    apply_live_selection_raw(runtime, connection_id, &mut params.database);
-    let primary = params.database.primary().trim();
+    let mut database = saved.params.database;
+    apply_live_selection_raw(runtime, connection_id, &mut database);
+    let primary = database.primary().trim();
     let effective_db = (!primary.is_empty()).then(|| primary.to_string());
     let target = crate::application::ConnectionAccessTarget {
         connection_id: connection_id.to_string(),
@@ -902,6 +925,32 @@ async fn reopen_tenant_primary_pool(
     {
         return;
     }
+    let runtime_for_resolve = runtime.clone();
+    let conn_id_owned = connection_id.to_string();
+    let resolved = tokio::task::spawn_blocking(move || {
+        crate::application::connections::resolve_saved_connection_params_for_recovery(
+            &runtime_for_resolve,
+            Some(session_id),
+            &conn_id_owned,
+        )
+    })
+    .await;
+    let mut params = match resolved {
+        Ok(Ok((_, params))) => params,
+        Ok(Err(error)) => {
+            log::warn!(
+                "No replacement pool for {connection_id} after its current database disappeared: {error}"
+            );
+            return;
+        }
+        Err(error) => {
+            log::warn!(
+                "No replacement pool for {connection_id} after its current database disappeared: {error}"
+            );
+            return;
+        }
+    };
+    params.database = database;
     params.connection_id = Some(connection_id.to_string());
     let allow_publish =
         || grants.check_result_for_task(registration, principal, std::slice::from_ref(&target));
