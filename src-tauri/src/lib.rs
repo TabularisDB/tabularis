@@ -214,6 +214,14 @@ pub fn run() {
         std::process::exit(1);
     }
 
+    #[cfg(debug_assertions)]
+    if let Some(cli::Command::OutputFixture(fixture)) = &args.command {
+        std::process::exit(transport::cli::fixtures::run(
+            fixture.fixture,
+            fixture.format,
+        ));
+    }
+
     if let Some(cli::Command::Web(web_args)) = &args.command {
         let rt = tokio::runtime::Runtime::new().expect("Failed to create Tokio runtime");
         rt.block_on(async {
