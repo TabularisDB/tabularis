@@ -63,6 +63,18 @@ describe('scaffold', () => {
         });
     });
 
+    describe('manifest min_runtime_version', () => {
+        it('refuses hosts that do not support a bracket quote', () => {
+            const manifest = readManifest(scaffoldPlugin(false, '['));
+            expect(manifest.min_runtime_version).toBe('0.38.1-6');
+        });
+
+        it.each<IdentifierQuote>(['"', '`'])('is left out for %s', (quote) => {
+            const manifest = readManifest(scaffoldPlugin(false, quote));
+            expect(manifest).not.toHaveProperty('min_runtime_version');
+        });
+    });
+
     describe('UI locale', () => {
         it('uses i18next double-brace interpolation for the table name', () => {
             const locale = JSON.parse(
