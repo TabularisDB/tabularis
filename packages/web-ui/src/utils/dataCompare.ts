@@ -61,6 +61,7 @@ const ISSUE_CODES = [
     'deletesUnknown',
     'updatesLeftOut',
     'updatesReach',
+    'updatesUnknown',
 ] as const;
 
 export function emptySide(connectionId = ''): CompareSideConfig {

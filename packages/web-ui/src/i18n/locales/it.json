@@ -4876,6 +4876,7 @@
       "deletesUnknown": "Non è stato possibile leggere tutte le chiavi esterne, quindi eliminare una riga della destinazione potrebbe modificarne altre. Lo script esclude tutte le eliminazioni.",
       "updatesLeftOut": "Altre righe potrebbero fare riferimento a {{column}} nella destinazione e cambiare insieme a questa colonna. Lo script esclude le righe in cui è diversa.",
       "updatesReach": "Modificando righe della destinazione si modificano anche le righe che vi fanno riferimento in: {{column}}.",
+      "updatesUnknown": "Non è stato possibile leggere tutte le chiavi esterne. Altre righe potrebbero fare riferimento a quelle che lo script aggiorna e cambiare insieme a loro.",
       "unknown": "Il confronto non può partire: {{code}} {{column}}"
     },
     "script": {

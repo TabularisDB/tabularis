@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
         {id: 'pg', name: 'Warehouse', params: {driver: 'some-plugin', database: 'dwh'}},
         {id: 'api', name: 'API', params: {driver: 'no-sql', database: 'x'}},
         {id: 'all', name: 'Everything', params: {driver: 'mysql', database: ''}},
+        {id: 'file', name: 'File', params: {driver: 'files', database: '/data/new.db'}},
     ],
     settings: {} as Record<string, unknown>,
     drivers: [
@@ -32,7 +33,8 @@ const mocks = vi.hoisted(() => ({
                 manual_commit: true,
             },
         },
-        {id: 'some-plugin', capabilities: {schemas: true}},
+        {id: 'some-plugin', capabilities: {file_based: false, schemas: true}},
+        {id: 'files', capabilities: {file_based: true, schemas: false}},
         {id: 'no-sql', capabilities: {table_export: false}},
     ],
 }));
@@ -191,7 +193,7 @@ describe('DataCompareView', () => {
         );
         expect(screen.getByText('dataCompare.emptyTitle')).toBeInTheDocument();
         openSelect(side('target', 'connection'));
-        expect(optionLabels()).toEqual(['Live', 'Staging', 'Warehouse', 'Everything']);
+        expect(optionLabels()).toEqual(['Live', 'Staging', 'Warehouse', 'Everything', 'File']);
         fireEvent.click(screen.getByRole('option', {name: 'Warehouse'}));
         await waitFor(() => expect(side('target', 'schema')).toHaveTextContent('public'));
         expect(side('target', 'table')).toHaveTextContent('customers');
@@ -660,6 +662,38 @@ describe('DataCompareView', () => {
         });
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     });
+
+    // The connection can have another database once the script is opened.
+    it.each([
+        ['live', '', 'crm', 'Live · crm.customers', {schema: 'crm'}],
+        [
+            'pg',
+            'public',
+            'old',
+            'Warehouse · old.public.customers',
+            {schema: 'public', database: 'old'},
+        ],
+        ['file', '', '/data/old.db', 'File · customers', {}],
+    ])(
+        'opens the script on the database that was read (%s)',
+        async (connectionId, schema, targetDatabase, title, expected) => {
+            const reference = {...result().reference, targetDatabase};
+            const target = {connectionId, schema, table: 'customers'};
+            await compared({result: result({reference})}, withSide(base, 'target', target));
+            expect(screen.getByText(title)).toBeInTheDocument();
+            fireEvent.click(scriptButton());
+            await screen.findByTestId('sql');
+            fireEvent.click(screen.getByRole('button', {name: 'dataCompare.script.open'}));
+            await waitFor(() => expect(mocks.openConsole).toHaveBeenCalled());
+            const {
+                title: _title,
+                query: _query,
+                transactionMode: _mode,
+                ...place
+            } = mocks.openConsole.mock.calls[0][0].tab;
+            expect(place).toEqual(expected);
+        },
+    );
 
     it('leaves the commit to the user where the driver has manual commit', async () => {
         await compared(

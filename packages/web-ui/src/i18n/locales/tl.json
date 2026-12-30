@@ -4855,6 +4855,7 @@
       "deletesUnknown": "Hindi nabasa ang lahat ng foreign key, kaya maaaring mabago rin ang ibang row kapag nag-delete ng row sa target. Hindi isinasama ng script ang lahat ng delete.",
       "updatesLeftOut": "Maaaring may ibang row na tumutukoy sa {{column}} sa target at magbago kasama nito. Hindi isinasama ng script ang mga row na magkaiba rito.",
       "updatesReach": "Kapag binago ang mga row sa target, nababago rin ang mga row na tumutukoy sa mga ito sa: {{column}}.",
+      "updatesUnknown": "Hindi nabasa ang lahat ng foreign key. Maaaring may ibang row na tumutukoy sa mga row na ina-update ng script at magbago kasama ng mga ito.",
       "unknown": "Hindi masisimulan ang paghahambing: {{code}} {{column}}"
     },
     "script": {

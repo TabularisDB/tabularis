@@ -27,11 +27,7 @@ import {
     startCompare,
     updateCompareSession,
 } from '@/utils/dataCompareStore';
-import {
-    getEffectiveDatabase,
-    isMultiDatabaseCapable,
-    isSchemaBasedMultiDbCapable,
-} from '@/utils/database';
+import {isMultiDatabaseCapable, isSchemaBasedMultiDbCapable} from '@/utils/database';
 import {findDriverManifest} from '@/utils/driverCapabilities';
 import {getNullDisplayLabel} from '@/utils/nullDisplay';
 import {manualCommitSupport} from '@/utils/transactionMode';
@@ -107,22 +103,28 @@ export function DataCompareView({
         return driver ? findDriverManifest(driver, drivers)?.capabilities : undefined;
     };
 
-    const describe = (side: CompareSideConfig) => {
-        const connection = connections.find((c) => c.id === side.connectionId);
+    // `read` is what the comparison read. The connection can have another
+    // database by now.
+    const databaseOf = (side: CompareSideConfig, read?: string) => {
         const capabilities = capabilitiesOf(side);
         // Elsewhere it is a file, or nothing.
         const hasNamedDatabase =
             isMultiDatabaseCapable(capabilities) || isSchemaBasedMultiDbCapable(capabilities);
-        const saved =
-            connection && hasNamedDatabase ? getEffectiveDatabase(connection.params.database) : '';
-        const table = [side.database || saved, side.schema, side.table].filter(Boolean).join('.');
+        return side.database || (hasNamedDatabase && read) || '';
+    };
+
+    const describe = (side: CompareSideConfig, read?: string) => {
+        const connection = connections.find((c) => c.id === side.connectionId);
+        const table = [databaseOf(side, read), side.schema, side.table].filter(Boolean).join('.');
         return `${connection?.name ?? ''} · ${table}`;
     };
 
     const openScript = async (sql: string, manualCommit: boolean) => {
         if (!session.result) return;
-        const {target} = session.result.config;
-        const {connectionId, database, schema, table} = target;
+        const {config: compared, value} = session.result;
+        const {target} = compared;
+        const {connectionId, schema, table} = target;
+        const database = databaseOf(target, value.reference.targetDatabase);
         // Where a connection browses databases without schemas, a tab names
         // its database as the schema.
         const flat = isMultiDatabaseCapable(capabilitiesOf(target));
@@ -225,8 +227,14 @@ export function DataCompareView({
                     session={session}
                     result={result}
                     titles={{
-                        source: describe(result.config.source),
-                        target: describe(result.config.target),
+                        source: describe(
+                            result.config.source,
+                            result.value.reference.sourceDatabase,
+                        ),
+                        target: describe(
+                            result.config.target,
+                            result.value.reference.targetDatabase,
+                        ),
                     }}
                     warnings={result.value.warnings
                         .filter((warning) => !shownWarnings.has(issue(warning)))

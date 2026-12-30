@@ -4982,6 +4982,7 @@
       "deletesUnknown": "Not every foreign key could be read, so deleting a row of the target may also change other rows. The script leaves out all deletes.",
       "updatesLeftOut": "Other rows may refer to {{column}} in the target and change with it. The script leaves out the rows that differ in it.",
       "updatesReach": "Changing rows of the target also changes the rows that refer to them in: {{column}}.",
+      "updatesUnknown": "Not every foreign key could be read. Other rows may refer to the rows that the script updates, and change with them.",
       "unknown": "The comparison cannot start: {{code}} {{column}}"
     },
     "script": {

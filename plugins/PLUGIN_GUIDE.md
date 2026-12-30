@@ -2595,7 +2595,8 @@ nothing new, but how you send values decides what the script may contain.
   user is warned about the tables whose rows change too. Where the rows can be
   ones of the target itself, or a rule isn't reported, the deletes are left out
   of the script, or the updates of that column. Without an answer no delete is
-  written, and no new value for a primary key.
+  written, and no new value for a primary key, and the user is warned that the
+  other updates may change more rows.
 - **Schemas:** with `schemas: false` a request that names a schema is refused.
   The database is the one the request names, or the connection's own.
 - **Lossless reads:** with `table_copy` and `sql_dialect: "postgres"` rows come

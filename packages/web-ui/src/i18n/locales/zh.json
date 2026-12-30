@@ -4773,6 +4773,7 @@
       "deletesUnknown": "未能读取所有外键，因此删除目标中的行可能也会改变其他行。脚本不包含任何删除操作。",
       "updatesLeftOut": "目标中可能有其他行引用 {{column}}，并随之改变。脚本不包含该列有差异的行。",
       "updatesReach": "更改目标中的行时，以下表中引用这些行的行也会被更改：{{column}}。",
+      "updatesUnknown": "未能读取所有外键。可能有其他行引用脚本要更新的行，并随之改变。",
       "unknown": "无法开始对比：{{code}} {{column}}"
     },
     "script": {

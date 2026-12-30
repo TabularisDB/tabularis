@@ -4984,6 +4984,7 @@
       "deletesUnknown": "Nem todas as chaves estrangeiras puderam ser lidas, então excluir uma linha do destino pode alterar outras. O script deixa de fora todas as exclusões.",
       "updatesLeftOut": "Outras linhas podem fazer referência a {{column}} no destino e mudar junto com essa coluna. O script deixa de fora as linhas em que ela é diferente.",
       "updatesReach": "Alterar linhas do destino também altera as linhas que fazem referência a elas em: {{column}}.",
+      "updatesUnknown": "Nem todas as chaves estrangeiras puderam ser lidas. Outras linhas podem fazer referência às que o script atualiza e mudar junto com elas.",
       "unknown": "A comparação não pode ser iniciada: {{code}} {{column}}"
     },
     "script": {

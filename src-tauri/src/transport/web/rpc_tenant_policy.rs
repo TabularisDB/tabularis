@@ -63,6 +63,8 @@ struct RawTarget {
     explicit_database: Option<String>,
     explicit_schema: Option<String>,
     require_effective_database: bool,
+    /// The saved database stands in for one that isn't named.
+    saved_default: bool,
 }
 
 impl RawTarget {
@@ -72,6 +74,7 @@ impl RawTarget {
             explicit_database: None,
             explicit_schema: None,
             require_effective_database: false,
+            saved_default: true,
         }
     }
 
@@ -85,7 +88,26 @@ impl RawTarget {
             explicit_database,
             explicit_schema,
             require_effective_database: true,
+            saved_default: true,
         }
+    }
+
+    /// Something read earlier, from this database. Without a name it came from
+    /// one that only the driver knows. The one saved now says nothing about it,
+    /// so it takes a grant for the whole connection.
+    fn already_read(connection_id: String, database: Option<String>) -> Self {
+        Self {
+            saved_default: false,
+            ..Self::database_scoped(connection_id, database, None)
+        }
+    }
+
+    async fn effective_databases(&self, params: &ConnectionParams) -> Vec<Option<String>> {
+        let database = self.explicit_database.as_deref();
+        if !self.saved_default && database.is_none_or(str::is_empty) {
+            return vec![None];
+        }
+        resolve_effective_databases(params, database, self.explicit_schema.as_deref()).await
     }
 }
 
@@ -272,12 +294,20 @@ fn database_transfer_access(cmd: DatabaseTransferRpcCommand) -> TenantAccess {
     }
 }
 
-/// Both sides of a comparison, whichever command names it. Without the schema:
-/// a comparison never takes one for the name of a database.
+/// Both sides of a comparison to run. Without the schema: a comparison never
+/// takes one for the name of a database.
 fn data_compare_targets(compare: CompareRef) -> Vec<RawTarget> {
     vec![
         RawTarget::database_scoped(compare.source_connection_id, compare.source_database, None),
         RawTarget::database_scoped(compare.target_connection_id, compare.target_database, None),
+    ]
+}
+
+/// Both sides of a finished one, which names the databases it read.
+fn compared_targets(compare: CompareRef) -> Vec<RawTarget> {
+    vec![
+        RawTarget::already_read(compare.source_connection_id, compare.source_database),
+        RawTarget::already_read(compare.target_connection_id, compare.target_database),
     ]
 }
 
@@ -627,13 +657,7 @@ pub(super) async fn resolve_targets(
             return Err(InvocationError::TenantAccessDenied);
         };
         if raw.require_effective_database {
-            let effective_dbs = resolve_effective_databases(
-                &params,
-                raw.explicit_database.as_deref(),
-                raw.explicit_schema.as_deref(),
-            )
-            .await;
-            for effective_db in effective_dbs {
+            for effective_db in raw.effective_databases(&params).await {
                 resolved.push(ConnectionAccessTarget {
                     connection_id: raw.connection_id.clone(),
                     database_check: DatabaseCheck::EffectiveDatabase(effective_db),
@@ -1162,7 +1186,7 @@ fn decode_raw_targets(
                 }
                 | DatabaseTransferCommand::BuildDataCompareScript {
                     request: CompareScriptRequest { compare, .. },
-                } => data_compare_targets(compare),
+                } => compared_targets(compare),
                 DatabaseTransferCommand::GetTableTransferCapabilities
                 | DatabaseTransferCommand::CancelTableTransfer { .. }
                 | DatabaseTransferCommand::CancelDataCompare { .. }

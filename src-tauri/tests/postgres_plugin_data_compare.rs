@@ -1318,7 +1318,6 @@ async fn updates_that_reach_other_rows_are_named_or_left_out() {
         );
         let script = harness.script(&reference).await;
         assert_eq!((script.updates, script.left_out), (1, 1), "{}", script.sql);
-        server.setup("DROP TABLE {a}.u");
     })
     .await;
 }

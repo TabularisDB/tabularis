@@ -4906,6 +4906,7 @@
       "deletesUnknown": "Không đọc được tất cả khóa ngoại, nên việc xóa một hàng ở đích có thể làm thay đổi các hàng khác. Tập lệnh bỏ qua mọi thao tác xóa.",
       "updatesLeftOut": "Các hàng khác có thể tham chiếu đến {{column}} ở đích và thay đổi theo cột này. Tập lệnh bỏ qua những hàng khác nhau ở cột đó.",
       "updatesReach": "Thay đổi hàng ở đích cũng làm thay đổi các hàng tham chiếu đến chúng trong: {{column}}.",
+      "updatesUnknown": "Không đọc được tất cả khóa ngoại. Các hàng khác có thể tham chiếu đến những hàng mà tập lệnh cập nhật và thay đổi theo.",
       "unknown": "Không thể bắt đầu so sánh: {{code}} {{column}}"
     },
     "script": {

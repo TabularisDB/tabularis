@@ -4934,6 +4934,7 @@
       "deletesUnknown": "Tidak semua kunci asing dapat dibaca, sehingga menghapus satu baris tujuan mungkin juga mengubah baris lain. Skrip tidak menyertakan semua penghapusan.",
       "updatesLeftOut": "Baris lain mungkin merujuk ke {{column}} di tujuan dan ikut berubah. Skrip tidak menyertakan baris yang berbeda di kolom ini.",
       "updatesReach": "Mengubah baris di tujuan juga mengubah baris yang merujuk kepadanya di: {{column}}.",
+      "updatesUnknown": "Tidak semua kunci asing dapat dibaca. Baris lain mungkin merujuk ke baris yang diperbarui skrip dan ikut berubah.",
       "unknown": "Perbandingan tidak dapat dimulai: {{code}} {{column}}"
     },
     "script": {

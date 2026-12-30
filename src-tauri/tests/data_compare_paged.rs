@@ -9,7 +9,7 @@ use data_compare_support::*;
 use serde_json::json;
 use tabularis_lib::drivers::registry::register_driver;
 use tabularis_lib::drivers::sqlite::SqliteDriver;
-use tabularis_lib::models::ConnectionParams;
+use tabularis_lib::models::{ConnectionParams, DatabaseSelection};
 
 const ID: &str = "compare_paged_double";
 
@@ -130,8 +130,30 @@ async fn a_driver_without_table_copy_is_read_in_pages() {
     let warnings: Vec<_> = warnings.map(|w| (w.code, w.column.as_deref())).collect();
     assert_eq!(
         warnings,
-        [("deletesUnknown", None), ("updatesLeftOut", Some("id"))]
+        [
+            ("deletesUnknown", None),
+            ("updatesLeftOut", Some("id")),
+            ("updatesUnknown", None)
+        ]
     );
     let script = harness.script(&reference).await;
     assert_eq!((script.deletes, script.updates, script.left_out), (0, 1, 2));
+
+    // With none selected a plugin reads the default one of the connection. The
+    // result names it, since the default can be another one later.
+    let file = |name: &str| harness.dir.path().join(name).to_string_lossy().into_owned();
+    let default = |default_database| ConnectionParams {
+        driver: ID.to_string(),
+        database: DatabaseSelection::Single(String::new()),
+        default_database,
+        ..Default::default()
+    };
+    harness.save(vec![
+        saved("left", sqlite_params(harness.dir.path().join("left"))),
+        saved("default", default(Some(file("right")))),
+    ]);
+    let (source, target) = (codes("left"), codes("default"));
+    let (result, reference) = harness.compare(&source, &target, &by_code).await;
+    assert_eq!(result.counts.target_rows, 3);
+    assert_eq!(reference.target_database, Some(file("right")));
 }

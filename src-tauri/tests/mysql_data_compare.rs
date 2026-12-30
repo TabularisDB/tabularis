@@ -20,7 +20,7 @@ use sqlx::{Connection, Executor, MySqlConnection, Row};
 use std::future::Future;
 use std::net::IpAddr;
 use std::panic::AssertUnwindSafe;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tabularis_lib::data_compare::model::{
     CompareCounts, CompareStatus, DataCompareResult, ScriptSupport,
@@ -93,6 +93,8 @@ struct Server {
     a: String,
     b: String,
     harness: Harness,
+    /// The databases to drop at the end.
+    created: Mutex<Vec<String>>,
 }
 
 impl Server {
@@ -113,6 +115,14 @@ impl Server {
         // Zero dates, clipped values and a zero id are part of the fixtures.
         execute(&mut connection, "SET sql_mode = 'NO_AUTO_VALUE_ON_ZERO'").await;
         connection
+    }
+
+    async fn create_database(&self, name: &str) {
+        // No IF NOT EXISTS: a collision must never grant ownership of
+        // another database.
+        let sql = format!("CREATE DATABASE {} CHARACTER SET utf8mb4", quoted(name));
+        execute(&mut self.admin().await, &sql).await;
+        self.created.lock().unwrap().push(name.to_string());
     }
 
     /// Runs `sql` with `{a}` and `{b}` standing for the two databases.
@@ -240,17 +250,12 @@ async fn with_server<F: Future<Output = ()>>(test: impl FnOnce(Arc<Server>) -> F
         a,
         b,
         harness,
+        created: Mutex::default(),
     });
 
-    let mut created = Vec::new();
     let outcome = AssertUnwindSafe(async {
-        let mut admin = connect(&server.params, None).await;
-        // No IF NOT EXISTS: a collision must never grant ownership of
-        // another database.
         for database in [&server.a, &server.b] {
-            let sql = format!("CREATE DATABASE {} CHARACTER SET utf8mb4", quoted(database));
-            execute(&mut admin, &sql).await;
-            created.push(database.clone());
+            server.create_database(database).await;
         }
         test(server.clone()).await;
     })
@@ -269,6 +274,9 @@ async fn with_server<F: Future<Output = ()>>(test: impl FnOnce(Arc<Server>) -> F
         }
     }
     let mut admin = connect(&server.params, None).await;
+    // Also when keys of one lead to another.
+    execute(&mut admin, "SET foreign_key_checks = 0").await;
+    let created = std::mem::take(&mut *server.created.lock().unwrap());
     for database in &created {
         execute(&mut admin, &format!("DROP DATABASE {}", quoted(database))).await;
     }
@@ -1779,10 +1787,46 @@ async fn deletes_that_reach_other_databases_are_named_or_left_out() {
         assert_eq!(named(&result), ["deletesLeftOut "]);
         let script = harness.script(&reference).await;
         assert_eq!((script.deletes, script.left_out), (0, 1));
-        // The databases can only be dropped without the keys between them.
+    })
+    .await;
+}
+
+/// Where names have a case, `app` and `APP` are two databases, and some servers
+/// report a key from one to the other as a key inside the first.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn a_database_that_differs_in_case_only_is_looked_at_too() {
+    with_server(|server| async move {
+        let mut admin = server.admin().await;
+        let folds: i64 = sqlx::query_scalar("SELECT CAST(@@lower_case_table_names AS SIGNED)")
+            .fetch_one(&mut admin)
+            .await
+            .unwrap();
+        if folds != 0 {
+            return;
+        }
+        let upper = server.b.to_uppercase();
+        server.create_database(&upper).await;
+        let upper = quoted(&upper);
         server
-            .setup("SET foreign_key_checks = 0; DROP TABLE {a}.orders; DROP TABLE {b}.customers")
+            .setup(&format!(
+                "CREATE TABLE {{a}}.t (id int PRIMARY KEY, other int NULL); \
+                 CREATE TABLE {{b}}.t LIKE {{a}}.t; \
+                 CREATE TABLE {upper}.u (id int PRIMARY KEY, parent int, \
+                 FOREIGN KEY (parent) REFERENCES {{b}}.t (id) ON DELETE CASCADE); \
+                 ALTER TABLE {{b}}.t ADD FOREIGN KEY (other) REFERENCES {upper}.u (id) \
+                 ON DELETE SET NULL; \
+                 INSERT INTO {{a}}.t VALUES (2, NULL); \
+                 INSERT INTO {{b}}.t VALUES (1, NULL), (2, NULL); \
+                 INSERT INTO {upper}.u VALUES (10, 1)"
+            ))
             .await;
+        let harness = &server.harness;
+        let (source, target) = (server.source("t"), server.target("t"));
+        let (result, reference) = harness.compare(&source, &target, &json!({})).await;
+        assert_eq!(named(&result), ["deletesLeftOut "]);
+        let script = harness.script(&reference).await;
+        assert_eq!((script.deletes, script.left_out), (0, 1));
     })
     .await;
 }
@@ -1837,9 +1881,6 @@ async fn updates_that_reach_other_rows_are_named_or_left_out() {
         assert_eq!(named(&result), ["updatesLeftOut name"]);
         let script = harness.script(&reference).await;
         assert_eq!((script.updates, script.left_out), (1, 1), "{}", script.sql);
-        server
-            .setup("SET foreign_key_checks = 0; DROP TABLE {b}.u; DROP TABLE {b}.t")
-            .await;
     })
     .await;
 }

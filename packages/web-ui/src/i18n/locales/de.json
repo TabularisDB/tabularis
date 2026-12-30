@@ -4848,6 +4848,7 @@
       "deletesUnknown": "Nicht alle Fremdschlüssel konnten gelesen werden, daher kann das Löschen einer Zeile im Ziel auch andere Zeilen ändern. Das Skript lässt alle Löschungen aus.",
       "updatesLeftOut": "Andere Zeilen können im Ziel auf {{column}} verweisen und sich mit dieser Spalte ändern. Das Skript lässt die Zeilen aus, die sich darin unterscheiden.",
       "updatesReach": "Beim Ändern von Zeilen im Ziel werden auch die Zeilen geändert, die auf sie verweisen, in: {{column}}.",
+      "updatesUnknown": "Nicht alle Fremdschlüssel konnten gelesen werden. Andere Zeilen können auf die Zeilen verweisen, die das Skript aktualisiert, und sich mit ihnen ändern.",
       "unknown": "Der Vergleich kann nicht gestartet werden: {{code}} {{column}}"
     },
     "script": {

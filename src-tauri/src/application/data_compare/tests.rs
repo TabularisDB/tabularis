@@ -1170,6 +1170,14 @@ fn a_mysql_script_names_the_database_unless_the_connection_has_only_that() {
         named(one(""), Some("b"), mysql, false).as_deref(),
         Some("b")
     );
+    // Read from the first of them, without being asked for it.
+    assert_eq!(
+        named(both.clone(), Some(both.primary()), mysql, false).as_deref(),
+        Some("a")
+    );
     // PostgreSQL can't reach another database, and the schema is named.
-    assert_eq!(named(both, Some("b"), SqlDialect::Postgres, true), None);
+    assert_eq!(
+        named(both.clone(), Some("b"), SqlDialect::Postgres, true),
+        None
+    );
 }

@@ -4979,6 +4979,7 @@
       "deletesUnknown": "Toutes les clés étrangères n'ont pas pu être lues : supprimer une ligne de la cible peut donc en modifier d'autres. Le script écarte toutes les suppressions.",
       "updatesLeftOut": "D'autres lignes peuvent faire référence à {{column}} dans la cible et changer avec cette colonne. Le script écarte les lignes où elle diffère.",
       "updatesReach": "Modifier des lignes de la cible modifie aussi les lignes qui y font référence dans : {{column}}.",
+      "updatesUnknown": "Toutes les clés étrangères n'ont pas pu être lues. D'autres lignes peuvent faire référence à celles que le script met à jour et changer avec elles.",
       "unknown": "La comparaison ne peut pas démarrer : {{code}} {{column}}"
     },
     "script": {

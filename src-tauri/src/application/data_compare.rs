@@ -100,7 +100,8 @@ impl Endpoint {
         }
     }
 
-    /// The one that is read, also when the request left it out.
+    /// The one that is read, also when the request left it out. `None` when a
+    /// plugin has a default of its own that nobody else knows.
     fn database(&self) -> Option<String> {
         let name = self.params.database.primary();
         (!name.is_empty()).then(|| name.to_string())
@@ -194,6 +195,15 @@ async fn resolve_endpoint(
     }
     let drv = crate::drivers::registry::get_connection_driver(&params).await?;
     let capabilities = &drv.manifest().capabilities;
+    // A plugin is sent this one while none is selected. The result has to name
+    // it: the connection can have another when its rows are asked for.
+    if params.database.primary().is_empty() && !drv.manifest().is_builtin {
+        let engine = drv.manifest().engine.as_deref();
+        let read = crate::plugins::driver::fallback_database(engine, &params);
+        if !read.is_empty() {
+            params.database = DatabaseSelection::Single(read);
+        }
+    }
     // The flag of drivers whose tables can't be read with a SELECT.
     if capabilities.table_export == Some(false) {
         return Err(format!(
@@ -227,7 +237,7 @@ async fn resolve_endpoint(
         schema: sql.resolve_schema(non_empty(request.schema)),
         script_database: database_to_name(
             &saved_database,
-            non_empty(request.database),
+            Some(params.database.primary()).filter(|name| !name.is_empty()),
             capabilities,
         ),
         table: request.table.to_string(),
@@ -1278,6 +1288,7 @@ async fn side_effects(resolved: &Resolved, outcome: &Outcome) -> SideEffects {
         });
     }
     let mut others = Vec::new();
+    let mut unchecked = false;
     for pair in changed {
         let name = &pair.target.name;
         let reach = keys.reach(Change::Update(vec![name.clone()]));
@@ -1289,8 +1300,13 @@ async fn side_effects(resolved: &Resolved, outcome: &Outcome) -> SideEffects {
             let issue = CompareIssue::new("updatesLeftOut", Some(name));
             effects.warnings.push(issue);
         } else {
+            unchecked |= !keys.complete;
             others.extend(reach.others);
         }
+    }
+    if unchecked {
+        let issue = CompareIssue::new("updatesUnknown", None);
+        effects.warnings.push(issue);
     }
     others.sort();
     others.dedup();

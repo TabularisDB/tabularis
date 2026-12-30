@@ -326,6 +326,10 @@ impl ForeignKeys {
 
 /// The references of a MySQL database, and of every other one that has a key
 /// into it, directly or through a third. The names stand for schemas.
+///
+/// Servers differ in whether `app` and `APP` are one database, and some report
+/// a key from one to the other as a key inside the first. So both are read, and
+/// a key into either counts for both: that can only find too much.
 async fn load_databases(
     driver: &dyn DatabaseDriver,
     params: &ConnectionParams,
@@ -334,7 +338,7 @@ async fn load_databases(
 ) -> Option<(Vec<Reference>, bool)> {
     const BETWEEN_DATABASES: &str = "SELECT DISTINCT CONSTRAINT_SCHEMA, UNIQUE_CONSTRAINT_SCHEMA \
          FROM information_schema.REFERENTIAL_CONSTRAINTS \
-         WHERE CONSTRAINT_SCHEMA <> UNIQUE_CONSTRAINT_SCHEMA";
+         WHERE BINARY CONSTRAINT_SCHEMA <> BINARY UNIQUE_CONSTRAINT_SCHEMA";
     let own = driver.get_all_foreign_keys_batch(params, None).await.ok()?;
     let mut references = group_references(&own, Some(database));
     let found = driver
@@ -357,8 +361,7 @@ async fn load_databases(
     while let Some(referenced) = databases.get(next).cloned() {
         next += 1;
         for (from, to) in &links {
-            let known = databases.iter().any(|name| rule.same(name, from));
-            if known || !rule.same(to, &referenced) {
+            if databases.contains(from) || !rule.same(to, &referenced) {
                 continue;
             }
             let keys = driver.get_all_foreign_keys_batch(params, Some(from)).await;

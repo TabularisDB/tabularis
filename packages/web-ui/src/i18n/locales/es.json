@@ -4980,6 +4980,7 @@
       "deletesUnknown": "No se pudieron leer todas las claves foráneas, así que eliminar una fila del destino podría cambiar otras. El script deja fuera todas las eliminaciones.",
       "updatesLeftOut": "Es posible que otras filas hagan referencia a {{column}} en el destino y cambien con esta columna. El script deja fuera las filas en las que es diferente.",
       "updatesReach": "Al cambiar filas del destino también se cambian las filas que hacen referencia a ellas en: {{column}}.",
+      "updatesUnknown": "No se pudieron leer todas las claves foráneas. Es posible que otras filas hagan referencia a las que actualiza el script y cambien con ellas.",
       "unknown": "La comparación no puede iniciarse: {{code}} {{column}}"
     },
     "script": {
