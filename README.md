@@ -403,7 +403,7 @@ Install the [Tabularis query optimization skill](skills/tabularis-query-optimiza
 npx skills add TabularisDB/tabularis --skill tabularis-query-optimization
 ```
 
-Once `tabularis-database` (from [#2170](https://github.com/TabularisDB/tabularis/pull/2170)) is also on the default branch, you can install both skills together:
+For live schema and index inspection it follows the access rules of the [database skill](skills/tabularis-database/SKILL.md), so you can install both together:
 
 ```bash
 npx skills add TabularisDB/tabularis --skill tabularis-database tabularis-query-optimization
