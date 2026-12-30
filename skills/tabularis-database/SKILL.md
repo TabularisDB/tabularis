@@ -38,9 +38,11 @@ project files or switch to a direct database client.
    selection. Only offer or use selected databases. An empty selection
    usually means all databases, so pick one with `list_databases`. A
    connection saved from a URL also shows an empty selection, but it only
-   reaches the database its URL names. Ask if the target is unclear. If it is
-   unavailable or Tabularis rejects the `database` argument, stop and ask the
-   user to select that database in Tabularis. Pass the same explicit
+   reaches the database its URL names. Ask if the target is unclear and stop
+   if it is unavailable. If Tabularis rejects the `database` argument, ask
+   whether the target is the database the URL names. If it is, omit
+   `database`. Otherwise stop and ask the user to select that database in
+   Tabularis. Pass the same explicit
    `database` to `list_tables`, `describe_table` and `run_query`. Omit this
    argument for file-based, folder-based and single-database drivers.
 3. Use `list_tables` and `describe_table` with `table_name` to check the
