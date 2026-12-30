@@ -379,6 +379,7 @@ Every release is documented in [CHANGELOG.md](./CHANGELOG.md).
 - **Interactive Plan Graphs:** Inspect execution plans as navigable node graphs instead of raw text.
 - **Table, Raw, and AI Views:** Switch between exact node metrics, original database output, and optional AI-assisted analysis.
 - **Cross-Database Support:** Works with PostgreSQL, MySQL/MariaDB, and SQLite using the best available `EXPLAIN` format per driver.
+- **Faster Optimization Loops:** Spot expensive scans, estimate gaps, join behavior, and optimizer choices without leaving the editor.
 
 #### Query optimization skill for coding agents
 
@@ -399,7 +400,6 @@ The skill diagnoses slow SQL, interprets supplied or estimated plans and compare
 Adapt this example to your connection and query.
 
 > On Demo Store, review the plan for my monthly orders report. Can a date range replace the function on the timestamp? Compare the two versions without running the report or creating indexes.
-- **Faster Optimization Loops:** Spot expensive scans, estimate gaps, join behavior, and optimizer choices without leaving the editor.
 
 ### Data Grid
 
