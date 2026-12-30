@@ -1813,19 +1813,21 @@ async fn acquire_mysql_conn(
 }
 
 /// Column names and sources of a query that returned no rows: `sqlx` reads them
-/// from the first row, so they come from preparing the statement instead.
-/// Behind a bastion prepares are rejected, and the names stay unknown.
+/// from the first row, so they come from describing the statement instead.
+/// `describe` prepares without the statement cache, which would keep the names
+/// from before an `ALTER TABLE`. Behind a bastion prepares are rejected, and
+/// the names stay unknown.
 async fn empty_result_columns(
     conn: &mut sqlx::MySqlConnection,
     sql: &str,
     text: TextProto,
 ) -> (Vec<String>, Vec<Option<ColumnSource>>) {
-    use sqlx::{Executor, Statement};
+    use sqlx::Executor;
     if text.enabled {
         return Default::default();
     }
-    match conn.prepare(sql).await {
-        Ok(statement) => statement
+    match conn.describe(sql).await {
+        Ok(described) => described
             .columns()
             .iter()
             .map(|c| {

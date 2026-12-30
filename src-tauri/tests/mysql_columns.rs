@@ -444,6 +444,7 @@ async fn column_lengths_are_reported() {
         exercise_column_comments(&mut connection, &params, &schema).await;
         exercise_column_sources(&mut connection, &params, &schema).await;
         exercise_empty_result_columns(&mut connection, &params, &schema).await;
+        exercise_empty_result_after_alter(&params, &schema).await;
         exercise_non_utf8_metadata(&mut connection, &schema).await;
     })
     .catch_unwind()
@@ -641,6 +642,41 @@ async fn exercise_empty_result_columns(
                 "{sql} (text protocol: {text_protocol})"
             );
         }
+    }
+}
+
+/// On one connection, the same empty query reports the columns after an
+/// `ALTER TABLE`, not the names cached when it first ran.
+async fn exercise_empty_result_after_alter(params: &ConnectionParams, schema: &str) {
+    let queries = [
+        "CREATE TABLE probe_alter (a INT)",
+        "SELECT * FROM probe_alter",
+        "ALTER TABLE probe_alter ADD COLUMN b INT",
+        "SELECT * FROM probe_alter",
+        "ALTER TABLE probe_alter CHANGE a c INT",
+        "SELECT * FROM probe_alter",
+    ]
+    .map(String::from);
+    for text_protocol in [false, true] {
+        let selected = params_for_protocol(params, text_protocol);
+        let results = mysql::execute_batch(&selected, &queries, Some(100), 1, Some(schema), None)
+            .await
+            .expect("batch runs");
+        let columns = |i: usize| results[i].result.as_ref().expect("result").columns.clone();
+        let expected: [Vec<&str>; 3] = if text_protocol {
+            Default::default()
+        } else {
+            [vec!["a"], vec!["a", "b"], vec!["c", "b"]]
+        };
+        assert_eq!(
+            [columns(1), columns(3), columns(5)],
+            expected,
+            "text protocol: {text_protocol}"
+        );
+        let drop = ["DROP TABLE probe_alter".to_string()];
+        mysql::execute_batch(&selected, &drop, None, 1, Some(schema), None)
+            .await
+            .expect("drop runs");
     }
 }
 

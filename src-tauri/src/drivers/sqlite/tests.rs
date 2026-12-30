@@ -1956,3 +1956,33 @@ async fn empty_result_keeps_column_names() {
         assert_eq!(result.columns, columns, "{sql}");
     }
 }
+
+/// On one connection, the same empty query reports the columns after an
+/// `ALTER TABLE`, not the names cached when it first ran. Reading the names
+/// does not run a write again.
+#[tokio::test]
+async fn empty_result_columns_follow_schema_changes() {
+    let (params, _file) = setup_test_db().await;
+    let queries = [
+        "CREATE TABLE s (a INTEGER)",
+        "SELECT * FROM s",
+        "ALTER TABLE s ADD COLUMN b INTEGER",
+        "SELECT * FROM s",
+        "ALTER TABLE s RENAME COLUMN a TO c",
+        "SELECT * FROM s",
+        "WITH one AS (SELECT 1) INSERT INTO s (c) SELECT * FROM one",
+        "SELECT COUNT(*) AS n FROM s",
+    ]
+    .map(String::from);
+
+    let results = super::execute_batch(&params, &queries, Some(100), 1, None)
+        .await
+        .expect("batch runs");
+
+    let columns = |i: usize| results[i].result.as_ref().expect("result").columns.clone();
+    assert_eq!(columns(1), ["a"]);
+    assert_eq!(columns(3), ["a", "b"]);
+    assert_eq!(columns(5), ["c", "b"]);
+    let count = &results[7].result.as_ref().expect("count").rows[0][0];
+    assert_eq!(count, &serde_json::json!(1));
+}

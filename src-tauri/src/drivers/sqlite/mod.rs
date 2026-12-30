@@ -740,12 +740,13 @@ pub async fn get_table_ddl(params: &ConnectionParams, table_name: &str) -> Resul
     Ok(ddl)
 }
 
-/// Column names of a statement that returned no rows, read from the prepared
-/// statement the run just used (cached, so the SQL is not run again).
+/// Column names of a statement that returned no rows. `describe` prepares it
+/// without the statement cache, which keeps the names from before an
+/// `ALTER TABLE`. It steps only read-only statements, so no write runs twice.
 async fn statement_column_names(conn: &mut sqlx::SqliteConnection, sql: &str) -> Vec<String> {
-    use sqlx::{Executor, Statement};
-    match conn.prepare(sql).await {
-        Ok(statement) => statement
+    use sqlx::Executor;
+    match conn.describe(sql).await {
+        Ok(described) => described
             .columns()
             .iter()
             .map(|c| c.name().to_string())
