@@ -67,6 +67,7 @@ CI provides database service containers and sets `TABULARIS_E2E_MANAGED_DATABASE
 
 ## Isolation and artifacts
 
+- The server-only Rust binary builds into `src-tauri/target/web-e2e` (or `$CARGO_TARGET_DIR/web-e2e` when `CARGO_TARGET_DIR` is set) so running the web E2E suite does not overwrite the desktop debug binary. Set `TABULARIS_E2E_BINARY` to run a prebuilt binary directly, or `TABULARIS_E2E_SKIP_BUILD=1` to skip rebuilding.
 - Runtime configuration, connection persistence, the SQLite database, cookies, traces, screenshots, videos, and HTML reports live under ignored `e2e/web/.runtime`.
 - Fixture credentials are local disposable values and are never used outside the isolated databases.
 - Driver and UI-extension fixtures are copied into the isolated application data directory before the server starts.

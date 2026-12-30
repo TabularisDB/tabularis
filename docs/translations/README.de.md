@@ -346,8 +346,8 @@ Unterstützte Clients:
 - Claude Desktop
 - Claude Code
 - Codex
-- Cursor
-- Windsurf
+- Grok Build (Cursor)
+- Devin Desktop (Windsurf)
 - Antigravity
 
 Leseabfragen laufen standardmäßig ohne Rückfrage. Schreibzugriffe, Schemaänderungen und unbekannte Anweisungen erfordern eine Freigabe in Tabularis. Der MCP-Schreibschutz kann sie global oder für einzelne Verbindungen sperren.

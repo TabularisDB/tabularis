@@ -346,8 +346,8 @@ Mga suportadong client:
 - Claude Desktop
 - Claude Code
 - Codex
-- Cursor
-- Windsurf
+- Grok Build (Cursor)
+- Devin Desktop (Windsurf)
 - Antigravity
 
 Bilang default, walang hinihinging kumpirmasyon para sa mga read query. Kailangan ng pag-apruba sa Tabularis para sa mga write, pagbabago sa schema at di-kilalang statement. I-enable ang MCP read-only mode para harangin ang mga ito sa lahat ng koneksyon o sa isang koneksyon lang.

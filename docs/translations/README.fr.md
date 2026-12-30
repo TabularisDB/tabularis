@@ -346,8 +346,8 @@ Clients pris en charge :
 - Claude Desktop
 - Claude Code
 - Codex
-- Cursor
-- Windsurf
+- Grok Build (Cursor)
+- Devin Desktop (Windsurf)
 - Antigravity
 
 Par défaut, les lectures s’exécutent sans confirmation. Les écritures, modifications de schéma et instructions non reconnues nécessitent une approbation dans Tabularis. Le mode lecture seule de MCP permet de les bloquer globalement ou par connexion.
