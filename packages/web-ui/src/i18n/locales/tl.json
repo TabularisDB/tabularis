@@ -565,7 +565,7 @@
   },
   "mcp": {
     "title": "Integrasyon ng MCP Server",
-    "subtitle": "Ikonekta ang Tabularis sa Claude Desktop, Cursor, at iba pa",
+    "subtitle": "Ikonekta ang Tabularis sa Claude Desktop, Grok Build, at iba pa",
     "description": "Pinapayagan ng Model Context Protocol (MCP) ang mga AI assistant (tulad ng Claude) na kumonekta sa iyong mga lokal na tool. Nag-e-expose ang Tabularis ng MCP server na pinapayagan ang AI na basahin ang schema ng iyong database at ligtas na magpatakbo ng mga query.",
     "checking": "Sinusuri ang configuration...",
     "configPath": "Config File",
@@ -2142,6 +2142,7 @@
     "selectColumn": "Piliin ang Column",
     "deselectColumn": "Alisin ang Pagpili ng Column",
     "freezeThroughColumn": "I-freeze hanggang sa column na ito",
+    "showAsDateTime": "Ipakita bilang petsa/oras",
     "unfreezeColumns": "I-unfreeze ang mga column",
     "freezeThroughRow": "I-freeze hanggang sa row na ito",
     "unfreezeRows": "I-unfreeze ang mga row",
@@ -3116,6 +3117,7 @@
       "includedInReport": "Kasama sa ulat",
       "excludedFromReport": "Nakabukod sa ulat",
       "reportOutdated": "Luma na",
+      "refreshOutdatedResult": "Patakbuhin muli ang cell na ito para magamit ang kasalukuyang mga input.",
       "reportNoOutput": "Wala pang output. Patakbuhin ang notebook upang mag-load ng mga resulta.",
       "reportEmpty": "Walang mga cell na kasama sa ulat na ito.",
       "scalarRef": {

@@ -1,6 +1,7 @@
 use directories::BaseDirs;
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -121,6 +122,12 @@ fn install_config_blocking(client_id: &str) -> Result<String, String> {
         .config_path
         .as_ref()
         .ok_or("Could not determine config path for this OS")?;
+    if cfg!(windows) && client.id == "windsurf" && would_skip_windsurf_import(config_path) {
+        return Err(
+            "Open Devin Desktop once and choose whether to migrate from Windsurf, then try again."
+                .to_string(),
+        );
+    }
     write_file_client_config(config_path, &executable)?;
     Ok(client.name.to_string())
 }
@@ -198,7 +205,7 @@ fn get_all_clients() -> Vec<McpClient> {
         },
         McpClient {
             id: "cursor",
-            name: "Cursor",
+            name: "Grok Build (Cursor)",
             config_path: base
                 .as_ref()
                 .map(|base| base.home_dir().join(".cursor/mcp.json")),
@@ -206,10 +213,15 @@ fn get_all_clients() -> Vec<McpClient> {
         },
         McpClient {
             id: "windsurf",
-            name: "Windsurf",
-            config_path: base
-                .as_ref()
-                .map(|base| base.home_dir().join(".codeium/windsurf/mcp_config.json")),
+            name: "Devin Desktop (Windsurf)",
+            config_path: base.as_ref().map(|base| {
+                devin_config_path(
+                    base.home_dir(),
+                    base.config_dir(),
+                    std::env::var_os("XDG_CONFIG_HOME"),
+                    cfg!(windows),
+                )
+            }),
             client_type: "file",
         },
         McpClient {
@@ -221,6 +233,35 @@ fn get_all_clients() -> Vec<McpClient> {
             client_type: "file",
         },
     ]
+}
+
+/// Devin Desktop uses the XDG config directory on macOS as well as Linux, so
+/// `BaseDirs::config_dir` (`~/Library/Application Support` there) only fits Windows.
+fn devin_config_path(
+    home_dir: &Path,
+    os_config_dir: &Path,
+    xdg_config_home: Option<OsString>,
+    windows: bool,
+) -> PathBuf {
+    let config_dir = if windows {
+        os_config_dir.to_path_buf()
+    } else {
+        // The XDG spec says to ignore an empty or relative value.
+        xdg_config_home
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| home_dir.join(".config"))
+    };
+    config_dir.join("devin").join("mcp_config.json")
+}
+
+/// On Windows the MCP file lives in Devin Desktop's own data folder (`%APPDATA%\Devin`,
+/// same name ignoring case). Devin offers to import the Windsurf settings on its first
+/// launch only while that folder is missing, so creating it first would lose the import.
+fn would_skip_windsurf_import(devin_config_path: &Path) -> bool {
+    devin_config_path.parent().is_some_and(|devin_dir| {
+        !devin_dir.exists() && devin_dir.with_file_name("Windsurf").is_dir()
+    })
 }
 
 fn is_client_installed(client_id: &str, path: &Path) -> bool {

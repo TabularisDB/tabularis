@@ -485,7 +485,13 @@ pub async fn run_single_query(
     let (driver, params, _admitted) =
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
 
-    super::read_only::validate_query(driver.as_ref(), &params, &sanitized_query).await?;
+    super::read_only::validate_session_query(
+        driver.as_ref(),
+        &params,
+        &sanitized_query,
+        query_session_id.is_some() && !read_only,
+    )
+    .await?;
     if read_only
         && super::read_only::classify_query(driver.as_ref(), &params, &sanitized_query).await
             != "select"
@@ -749,7 +755,13 @@ pub async fn execute_query_batch(
 
     // Validate the entire batch before sending its first statement.
     for query in &sanitized_queries {
-        super::read_only::validate_query(driver.as_ref(), &params, query).await?;
+        super::read_only::validate_session_query(
+            driver.as_ref(),
+            &params,
+            query,
+            query_session_id.is_some(),
+        )
+        .await?;
     }
     // Count the run only after the grant check. A run registered earlier would
     // look busy and keep an expired grant alive.

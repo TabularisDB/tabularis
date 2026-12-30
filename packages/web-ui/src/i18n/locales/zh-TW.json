@@ -565,7 +565,7 @@
   },
   "mcp": {
     "title": "MCP 伺服器整合",
-    "subtitle": "將 Tabularis 連線到 Claude Desktop、Cursor 等",
+    "subtitle": "將 Tabularis 連線到 Claude Desktop、Grok Build 等",
     "description": "模型上下文協定（MCP）讓 AI 助理（例如 Claude）連線到您的本機工具。Tabularis 提供一個 MCP 伺服器，讓 AI 能安全地讀取資料庫結構描述並執行查詢。",
     "checking": "檢查設定中...",
     "configPath": "設定檔",
@@ -2169,6 +2169,7 @@
     "selectColumn": "選擇欄",
     "deselectColumn": "取消選擇欄",
     "freezeThroughColumn": "凍結至此欄",
+    "showAsDateTime": "顯示為日期/時間",
     "unfreezeColumns": "取消凍結欄",
     "freezeThroughRow": "凍結至此列",
     "unfreezeRows": "取消凍結列",
@@ -3132,6 +3133,7 @@
       "includedInReport": "已包含在報告中",
       "excludedFromReport": "已從報告中排除",
       "reportOutdated": "已過時",
+      "refreshOutdatedResult": "重新執行此儲存格以使用目前的輸入。",
       "reportNoOutput": "尚無輸出。請執行筆記本以載入結果。",
       "reportEmpty": "此報告中未包含任何儲存格。",
       "scalarRef": {

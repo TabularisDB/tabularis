@@ -1,7 +1,9 @@
 import type {TableColumn} from '@/types/editor';
+import type {DriverCapabilities} from '@/types/plugins';
 import {isBlobColumn} from './blob';
 import {USE_DEFAULT_SENTINEL} from './dataGrid';
 import {isGeometricType} from './geometry';
+import {isSqliteDialect} from './identifiers';
 import {isHstoreColumn, isJsonColumn} from './json';
 
 /**
@@ -97,13 +99,16 @@ export function isComparableColumn(column: TableColumn): boolean {
  * - Without a primary key, falls back to all comparable physical columns,
  *   but only when the result set exposes every physical column of the table:
  *   a subset SELECT could not distinguish rows that differ only in omitted
- *   columns, so editing stays disabled there.
+ *   columns, so editing stays disabled there. On SQLite, approximate numeric
+ *   columns stay in the identity, so rows that differ only in a REAL value
+ *   are not edited together.
  * - Returns null when no safe identity exists (editing must stay disabled).
  */
 export function resolveRowIdentity(
     pkColumns: string[] | null | undefined,
     columnMetadata: TableColumn[] | null | undefined,
     resultColumns: string[] | null | undefined,
+    driver?: string | DriverCapabilities | null,
 ): RowIdentity | null {
     if (pkColumns && pkColumns.length > 0) {
         return {columns: pkColumns, isKeyless: false};
@@ -116,7 +121,14 @@ export function resolveRowIdentity(
     const allPhysicalPresent = columnMetadata.every((c) => resultSet.has(c.name.toLowerCase()));
     if (!allPhysicalPresent) return null;
 
-    const comparable = columnMetadata.filter(isComparableColumn).map((c) => c.name);
+    // SQLite stores REAL values as 8-byte IEEE doubles and the grid sends back
+    // the same double it received, so `=` finds the row.
+    const exactFloats = isSqliteDialect(driver);
+    const comparable = columnMetadata
+        .filter(
+            (c) => isComparableColumn(c) || (exactFloats && isApproximateNumericType(c.data_type)),
+        )
+        .map((c) => c.name);
     if (comparable.length === 0) return null;
 
     return {columns: comparable, isKeyless: true};

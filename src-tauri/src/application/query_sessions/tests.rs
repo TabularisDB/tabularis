@@ -930,6 +930,31 @@ fn manual_commit_sticks_while_a_run_may_open_the_transaction() {
     forget(owner);
 }
 
+#[tokio::test]
+async fn session_property_drivers_refuse_overlapping_runs_only_on_the_same_tab() {
+    let mut manifest = crate::plugins::driver::test_manifest();
+    manifest.capabilities.readonly = true;
+    manifest.capabilities.readonly_session_properties = true;
+    let driver: Arc<dyn DatabaseDriver> = Arc::new(
+        crate::plugins::driver::test_driver_with_manifest(manifest, |_| {
+            panic!("registering a tab must not contact the plugin")
+        }),
+    );
+    let owner = Some(Uuid::new_v4());
+    let first = run(owner, "db", "tab", driver.clone(), false);
+    assert_eq!(
+        register(owner, "db", "tab", driver.clone(), false)
+            .err()
+            .as_deref(),
+        Some(STATEMENT_RUNNING)
+    );
+    let other = run(owner, "db", "other-tab", driver.clone(), false);
+    drop(first);
+    let retry = run(owner, "db", "tab", driver, false);
+    drop((other, retry));
+    forget(owner);
+}
+
 #[test]
 fn open_transactions_counts_a_first_manual_commit_run_in_flight() {
     let owner = Some(Uuid::new_v4());

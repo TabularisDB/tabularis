@@ -82,6 +82,89 @@ async fn plugin_opt_in_is_required_and_sql_preflight_fails_closed() {
 }
 
 #[test]
+fn trino_session_statements_require_one_literal_or_one_reset_name() {
+    for sql in [
+        "SET SESSION query_max_run_time = '7m'",
+        "set\nsession tpch.example = true;",
+        "SET SESSION example = -1.5e2",
+        "SET SESSION example = 'two ''quoted''; values'",
+        "RESET SESSION query_max_run_time",
+        "reset session tpch.example;",
+    ] {
+        assert!(is_trino_session_statement(sql), "{sql}");
+    }
+    for sql in [
+        "SET SESSION example = (SELECT 1)",
+        "SET SESSION example = arbitrary_function()",
+        "SET SESSION example = 'unclosed",
+        "SET SESSION example = 'x'; DROP TABLE t; -- '",
+        "SET SESSION example = 'x\\'; DROP TABLE t; -- '",
+        "SET SESSION example = true; DELETE FROM t",
+        "RESET SESSION example; DROP TABLE t",
+        "RESET SESSION example other",
+        "SET TRANSACTION READ WRITE",
+        "SET ROLE admin",
+        "DROP TABLE t",
+    ] {
+        assert!(!is_trino_session_statement(sql), "{sql}");
+    }
+}
+
+#[tokio::test]
+async fn only_opted_in_readonly_editor_sessions_can_change_session_properties() {
+    let mut manifest = crate::plugins::driver::test_manifest();
+    manifest.capabilities.readonly = true;
+    let mut capabilities = serde_json::to_value(&manifest.capabilities).unwrap();
+    assert!(capabilities.get("readonly_session_properties").is_none());
+    let mut legacy_manifest = manifest.clone();
+    legacy_manifest.capabilities = serde_json::from_value(capabilities.clone()).unwrap();
+    assert!(!legacy_manifest.capabilities.readonly_session_properties);
+    capabilities["readonly_session_properties"] = json!(true);
+    manifest.capabilities = serde_json::from_value(capabilities).unwrap();
+    let driver = crate::plugins::driver::test_driver_with_manifest(manifest, |_| {
+        panic!("the policy check must not contact the plugin")
+    });
+    let legacy_driver = crate::plugins::driver::test_driver_with_manifest(legacy_manifest, |_| {
+        panic!("the policy check must not contact the plugin")
+    });
+    let params = ConnectionParams::default();
+    let explicit_read_only = ConnectionParams {
+        read_only: true,
+        ..Default::default()
+    };
+    for sql in [
+        "SET SESSION query_max_run_time = '7m'",
+        "RESET SESSION query_max_run_time",
+    ] {
+        assert!(validate_session_query(&driver, &params, sql, true)
+            .await
+            .is_ok());
+        assert!(validate_session_query(&driver, &params, sql, false)
+            .await
+            .is_err());
+        assert!(
+            validate_session_query(&driver, &explicit_read_only, sql, true)
+                .await
+                .is_err()
+        );
+        assert!(validate_query(&driver, &params, sql).await.is_err());
+        assert!(validate_session_query(&legacy_driver, &params, sql, true)
+            .await
+            .is_err());
+        assert!(
+            validate_session_query(&sql_driver(), &explicit_read_only, sql, true)
+                .await
+                .is_err()
+        );
+    }
+    assert!(
+        validate_session_query(&driver, &params, "INSERT INTO t VALUES (1)", true)
+            .await
+            .is_err()
+    );
+}
+
+#[test]
 fn startup_scripts_are_skipped_only_for_protected_connections() {
     let original = ConnectionParams {
         startup_script: Some("DELETE FROM items".into()),
