@@ -4841,6 +4841,7 @@
       "unsuitableKey": "{{column}} kann kein Schlüssel sein: Werte dieses Typs lassen sich nicht exakt vergleichen.",
       "keyColumnMissing": "Die Schlüsselspalte {{column}} ist nicht in beiden Tabellen vorhanden.",
       "requiredColumnMissing": "Das Ziel verlangt einen Wert für {{column}}, den die Quelle nicht hat. Neue Zeilen im Skript schlagen ohne ihn fehl.",
+      "filterCanWrite": "Der Treiber {{column}} schützt Lesezugriffe nicht. Eine Funktion in der WHERE-Bedingung könnte Daten ändern.",
       "partialValues": "Werte von {{column}} werden möglicherweise vom Treiber gekürzt, sodass zwei Werte identisch aussehen können, obwohl sie es nicht sind.",
       "inexactValues": "Der Treiber rundet oder verschiebt möglicherweise Werte von {{column}}. Unterschiede darin können falsch sein, und Zeilen, deren Wert nicht genau bekannt ist, fehlen im Skript.",
       "deletesLeftOut": "Zeilen des Ziels verweisen auf andere Zeilen derselben Tabelle, und das Löschen einer Zeile ändert auch die Zeilen, die auf sie verweisen. Das Skript lässt alle Löschungen aus.",

@@ -39,6 +39,13 @@ impl PagedDriver {
         }
     }
 
+    /// Without a read that the database keeps from writing.
+    #[allow(dead_code)]
+    pub fn unprotected(mut self) -> Self {
+        self.manifest.capabilities.read_only_queries = false;
+        self
+    }
+
     #[allow(dead_code)]
     pub fn meanwhile(&self) -> Meanwhile {
         self.meanwhile.clone()

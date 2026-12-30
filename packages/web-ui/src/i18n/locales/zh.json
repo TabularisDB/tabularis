@@ -4766,6 +4766,7 @@
       "unsuitableKey": "{{column}} 不能作为键：该类型的值无法精确比较。",
       "keyColumnMissing": "键列 {{column}} 并非同时存在于两张表中。",
       "requiredColumnMissing": "目标要求 {{column}} 必须有值，但源中没有该列。缺少它，脚本中的新行将会失败。",
+      "filterCanWrite": "{{column}} 驱动不保护读取操作。WHERE 条件中的函数可能会更改数据。",
       "partialValues": "{{column}} 的值可能被驱动截断，因此两个不同的值可能看起来相同。",
       "inexactValues": "驱动可能会对 {{column}} 的值进行舍入或偏移。这些值的差异可能不真实，无法确定准确值的行不会写入脚本。",
       "deletesLeftOut": "目标中有行引用了同一张表的其他行，删除某一行也会改变引用它的行。脚本不包含任何删除操作。",

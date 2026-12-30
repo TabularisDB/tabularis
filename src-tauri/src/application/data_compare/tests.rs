@@ -610,6 +610,7 @@ fn columns_are_paired_by_their_exact_name_first() {
     };
     for (source, target, expected) in [
         (&["ID", "id"][..], &["id"][..], &[None, Some(0)][..]),
+        (&["id", "ID"], &["id"], &[Some(0), None]),
         (&["ID", "id"], &["id", "Id"], &[Some(1), Some(0)]),
         (&["Name", "id"], &["ID", "name"], &[Some(1), Some(0)]),
         // Either could be the one.

@@ -2606,8 +2606,8 @@ Any other plugin is read through `execute_read_only_query` when it declares
 `read_only_queries` and isn't `readonly`, else through `execute_query`: 1000
 rows per page, ordered by the key. The host only sends a `SELECT`, but the
 user's filter is a part of it and can call a function. A plugin that declares
-neither has nothing to stop that function from writing, so declare
-`read_only_queries` if you can. The host adds a
+neither has nothing to stop that function from writing, and the user is warned
+when they set a filter, so declare `read_only_queries` if you can. The host adds a
 `CASE WHEN <column> IS NULL THEN 1 ELSE 0 END` item for each nullable column,
 to tell `NULL` from a value you had to send as JSON `null` (NaN, infinity, a
 type you don't decode). Return the items in the order they were asked for. As

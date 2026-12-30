@@ -4899,6 +4899,7 @@
       "unsuitableKey": "{{column}} không thể làm khóa: các giá trị thuộc kiểu này không thể so sánh chính xác.",
       "keyColumnMissing": "Cột khóa {{column}} bị thiếu ở ít nhất một trong hai bảng.",
       "requiredColumnMissing": "Đích yêu cầu giá trị cho {{column}} mà nguồn không có. Nếu thiếu, các hàng mới trong tập lệnh sẽ bị lỗi.",
+      "filterCanWrite": "Trình điều khiển {{column}} không bảo vệ thao tác đọc. Một hàm trong điều kiện WHERE có thể làm thay đổi dữ liệu.",
       "partialValues": "Giá trị của {{column}} có thể bị driver cắt bớt, nên hai giá trị có thể trông giống nhau dù thực ra không phải.",
       "inexactValues": "Driver có thể làm tròn hoặc làm lệch giá trị của {{column}}. Khác biệt ở các giá trị này có thể không đúng, và những hàng có giá trị không được biết chính xác sẽ không được đưa vào tập lệnh.",
       "deletesLeftOut": "Đích có những hàng tham chiếu đến hàng khác trong cùng bảng, và xóa một hàng cũng làm thay đổi các hàng tham chiếu đến nó. Tập lệnh bỏ qua mọi thao tác xóa.",

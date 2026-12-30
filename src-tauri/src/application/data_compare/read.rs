@@ -17,7 +17,8 @@
 //! read-only transaction, SQLite and other plugins through the protected query
 //! the driver has. A plugin that declares neither `read_only_queries` nor
 //! `readonly` has none and gets the same `SELECT` through `execute_query`: it
-//! wouldn't stop a function in the user's own filter from writing.
+//! wouldn't stop a function in the user's own filter from writing. The plan
+//! warns of that when there is a filter.
 
 use super::Endpoint;
 use crate::application::table_transfers::{read_expression, ColumnRead};

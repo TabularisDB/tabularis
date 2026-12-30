@@ -4927,6 +4927,7 @@
       "unsuitableKey": "{{column}} tidak dapat menjadi kunci: nilai dengan tipe ini tidak dapat dibandingkan secara persis.",
       "keyColumnMissing": "Kolom kunci {{column}} tidak ada di setidaknya salah satu tabel.",
       "requiredColumnMissing": "Tujuan mewajibkan nilai untuk {{column}}, yang tidak dimiliki sumber. Tanpa nilai itu, baris baru dalam skrip akan gagal.",
+      "filterCanWrite": "Driver {{column}} tidak melindungi operasi baca. Fungsi dalam kondisi WHERE bisa mengubah data.",
       "partialValues": "Nilai {{column}} mungkin dipotong oleh driver, sehingga dua nilai bisa terlihat identik padahal tidak.",
       "inexactValues": "Driver mungkin membulatkan atau menggeser nilai {{column}}. Perbedaannya bisa keliru, dan baris yang nilainya tidak diketahui secara pasti tidak dimasukkan ke skrip.",
       "deletesLeftOut": "Ada baris tujuan yang merujuk ke baris lain di tabel yang sama, dan menghapus satu baris juga mengubah baris yang merujuk kepadanya. Skrip tidak menyertakan semua penghapusan.",

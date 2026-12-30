@@ -54,6 +54,7 @@ const ISSUE_CODES = [
     'unsuitableKey',
     'keyColumnMissing',
     'requiredColumnMissing',
+    'filterCanWrite',
     'partialValues',
     'inexactValues',
     'deletesLeftOut',

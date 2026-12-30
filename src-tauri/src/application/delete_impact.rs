@@ -336,7 +336,8 @@ async fn load_databases(
     database: &str,
     rule: NameRule,
 ) -> Option<(Vec<Reference>, bool)> {
-    const BETWEEN_DATABASES: &str = "SELECT DISTINCT CONSTRAINT_SCHEMA, UNIQUE_CONSTRAINT_SCHEMA \
+    // No DISTINCT: to some servers `app` to `APP` is the same as `APP` to `app`.
+    const BETWEEN_DATABASES: &str = "SELECT CONSTRAINT_SCHEMA, UNIQUE_CONSTRAINT_SCHEMA \
          FROM information_schema.REFERENTIAL_CONSTRAINTS \
          WHERE BINARY CONSTRAINT_SCHEMA <> BINARY UNIQUE_CONSTRAINT_SCHEMA";
     let own = driver.get_all_foreign_keys_batch(params, None).await.ok()?;

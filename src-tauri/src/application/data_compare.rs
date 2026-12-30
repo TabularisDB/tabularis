@@ -110,6 +110,15 @@ impl Endpoint {
     fn is_sqlite(&self) -> bool {
         self.dialect == Some(SqlDialect::Sqlite)
     }
+
+    /// The driver has no read it protects, so a function the user calls in the
+    /// filter can write.
+    fn filter_can_write(&self) -> bool {
+        let capabilities = &self.drv.manifest().capabilities;
+        self.filter.is_some()
+            && self.reader == Reader::Paged
+            && !(capabilities.read_only_queries || capabilities.readonly)
+    }
 }
 
 struct Resolved {
@@ -392,6 +401,13 @@ async fn resolve(
                 "requiredColumnMissing",
                 Some(&column.name),
             ));
+        }
+    }
+    for side in [&source, &target] {
+        let driver = &side.drv.manifest().name;
+        let issue = CompareIssue::new("filterCanWrite", Some(driver));
+        if side.filter_can_write() && !plan.warnings.contains(&issue) {
+            plan.warnings.push(issue);
         }
     }
     choose_key(request, &pairs, &source_columns, &target_columns, &mut plan);

@@ -4888,6 +4888,7 @@
       "unsuitableKey": "{{column}} 不能作為鍵：該類型的值無法精確比較。",
       "keyColumnMissing": "鍵欄位 {{column}} 並非同時存在於兩張資料表中。",
       "requiredColumnMissing": "目標要求 {{column}} 必須有值，但來源中沒有該欄位。缺少它，指令碼中的新列將會失敗。",
+      "filterCanWrite": "{{column}} 驅動程式不保護讀取作業。WHERE 條件中的函式可能會變更資料。",
       "partialValues": "{{column}} 的值可能被驅動程式截斷，因此兩個不同的值可能看起來相同。",
       "inexactValues": "驅動程式可能會對 {{column}} 的值進行捨入或偏移。這些值的差異可能不真實，無法確定準確值的資料列不會寫入指令碼。",
       "deletesLeftOut": "目標中有資料列參照同一張資料表的其他資料列，刪除其中一列也會變更參照它的資料列。指令碼不包含任何刪除作業。",

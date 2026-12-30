@@ -156,4 +156,18 @@ async fn a_driver_without_table_copy_is_read_in_pages() {
     let (result, reference) = harness.compare(&source, &target, &by_code).await;
     assert_eq!(result.counts.target_rows, 3);
     assert_eq!(reference.target_database, Some(file("right")));
+
+    // A function in a filter could write where the driver has no protected
+    // read. The user is told once, and only when there is a filter.
+    let (source, target) = (codes("default"), codes("default").database(&file("left")));
+    let filters = json!({"sourceFilter": "id > 0", "targetFilter": "id > 0"});
+    let plan = harness.plan(&source, &target, &filters).await;
+    assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
+    let unprotected = PagedDriver::new(ID, SqliteDriver::new(), asked.clone()).unprotected();
+    register_driver(unprotected).await;
+    let plan = harness.plan(&source, &target, &json!({})).await;
+    assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
+    let plan = harness.plan(&source, &target, &filters).await;
+    let warnings: Vec<_> = plan.warnings.iter().map(|w| w.code).collect();
+    assert_eq!(warnings, ["filterCanWrite"]);
 }

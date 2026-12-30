@@ -4977,6 +4977,7 @@
       "unsuitableKey": "{{column}} não pode ser uma chave: valores desse tipo não podem ser comparados com exatidão.",
       "keyColumnMissing": "A coluna de chave {{column}} falta em pelo menos uma das duas tabelas.",
       "requiredColumnMissing": "O destino exige um valor para {{column}}, que a origem não tem. Sem ele, as novas linhas do script vão falhar.",
+      "filterCanWrite": "O driver {{column}} não protege as leituras. Uma função na condição WHERE pode alterar dados.",
       "partialValues": "Os valores de {{column}} podem ser cortados pelo driver, então dois deles podem parecer idênticos sem ser.",
       "inexactValues": "O driver pode arredondar ou deslocar valores de {{column}}. Diferenças neles podem ser falsas, e linhas cujo valor não é conhecido com exatidão ficam fora do script.",
       "deletesLeftOut": "Há linhas do destino que fazem referência a outras linhas da mesma tabela, e excluir uma também altera as que fazem referência a ela. O script deixa de fora todas as exclusões.",

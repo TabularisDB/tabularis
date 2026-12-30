@@ -4848,6 +4848,7 @@
       "unsuitableKey": "Hindi maaaring maging key ang {{column}}: hindi eksaktong maikukumpara ang mga value ng ganitong uri.",
       "keyColumnMissing": "Dapat nasa parehong table ang key column na {{column}}.",
       "requiredColumnMissing": "Kailangan ng target ng value para sa {{column}}, na wala sa source. Mabibigo ang mga bagong row sa script kung wala ito.",
+      "filterCanWrite": "Hindi pinoprotektahan ng driver na {{column}} ang pagbabasa. Maaaring magbago ng data ang isang function sa kondisyong WHERE.",
       "partialValues": "Maaaring putulin ng driver ang mga value ng {{column}}, kaya maaaring magmukhang magkapareho ang dalawang value kahit hindi.",
       "inexactValues": "Maaaring i-round o ilipat ng driver ang mga value ng {{column}}. Maaaring mali ang mga pagkakaiba sa mga ito, at hindi isinasama sa script ang mga row na hindi tiyak ang value.",
       "deletesLeftOut": "May mga row sa target na tumutukoy sa ibang row ng parehong table, at kapag nag-delete ng isa, nababago rin ang mga row na tumutukoy dito. Hindi isinasama ng script ang lahat ng delete.",

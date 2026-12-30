@@ -4975,6 +4975,7 @@
       "unsuitableKey": "{{column}} cannot be a key: values of its type have no exact comparison.",
       "keyColumnMissing": "The key column {{column}} is missing from one of the tables.",
       "requiredColumnMissing": "The target requires a value for {{column}}, which the source does not have. New rows in the script will fail without it.",
+      "filterCanWrite": "The {{column}} driver does not protect reads. A function in the WHERE condition could change data.",
       "partialValues": "Values of {{column}} may be cut by the driver, so two of them can look identical when they are not.",
       "inexactValues": "The driver may round or shift values of {{column}}. Differences in them can be false, and rows whose value is not known exactly are left out of the script.",
       "deletesLeftOut": "Rows of the target refer to other rows of the same table, and deleting one also changes the rows that refer to it. The script leaves out all deletes.",
