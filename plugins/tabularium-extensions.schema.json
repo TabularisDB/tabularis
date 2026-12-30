@@ -83,7 +83,7 @@
         "identifier_quote": {
           "type": "string",
           "maxLength": 2,
-          "description": "Character used to quote SQL identifiers — `\"` for ANSI, `` ` `` for MySQL-style."
+          "description": "Opening character used to quote SQL identifiers — `\"` for ANSI, `` ` `` for MySQL-style, `[` for SQL Server style (closes with `]`)."
         },
         "alter_primary_key": {
           "type": "boolean",
