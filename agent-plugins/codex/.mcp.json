@@ -4,7 +4,8 @@
       "command": "node",
       "args": [
         "./bin/tabularis-mcp-launcher.mjs"
-      ]
+      ],
+      "cwd": "."
     }
   }
 }

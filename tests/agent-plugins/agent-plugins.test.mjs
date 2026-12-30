@@ -16,8 +16,10 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {
+    CANONICAL_LAUNCHER_PATH,
     CANONICAL_SKILL_PATH,
     detectExistingMcpRegistration,
+    parseCodexMcpServersToml,
     REPO_ROOT,
     runPreflightCheck,
     sha256File,
@@ -26,30 +28,42 @@ import {
     uninstallPluginPackage,
 } from '../../scripts/agent-plugins/manage-agent-plugin.mjs';
 import {
+    buildSpawnSpec,
     formatMissingExecutableGuidance,
     resolveTabularisExecutable,
 } from '../../scripts/agent-plugins/tabularis-mcp-launcher.mjs';
 
 const ROOT_PACKAGE = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'));
-const CANONICAL_LAUNCHER_PATH = join(
-    REPO_ROOT,
-    'scripts',
-    'agent-plugins',
-    'tabularis-mcp-launcher.mjs',
-);
 
 function createTempDir(prefix) {
     return mkdtempSync(join(tmpdir(), prefix));
 }
 
-function createFakeExecutable(dir, scriptBody) {
+/**
+ * Creates a runnable fake Tabularis executable fixture on both POSIX and Windows.
+ * On Windows, writes a `.cmd` wrapper invoking Node on a sibling `.cjs` script so
+ * `buildSpawnSpec` can execute it natively through `cmd.exe`.
+ *
+ * @param {string} dir
+ * @param {string} nodeJsBody
+ * @returns {string}
+ */
+function createFakeNodeExecutable(dir, nodeJsBody) {
+    if (process.platform === 'win32') {
+        const scriptPath = join(dir, 'tabularis-fixture.cjs');
+        writeFileSync(scriptPath, nodeJsBody, 'utf8');
+        const cmdPath = join(dir, 'tabularis.cmd');
+        writeFileSync(cmdPath, `@echo off\r\n"${process.execPath}" "${scriptPath}" %*\r\n`, 'utf8');
+        return cmdPath;
+    }
+
     const filePath = join(dir, 'tabularis');
-    writeFileSync(filePath, scriptBody, 'utf8');
+    writeFileSync(filePath, `#!${process.execPath}\n${nodeJsBody}`, 'utf8');
     chmodSync(filePath, 0o755);
     return filePath;
 }
 
-test('marketplace catalogs and plugin manifests follow Claude Code and Codex formats', () => {
+test('marketplace catalogs, plugin manifests, and version sync script are aligned', () => {
     const claudeMarketplace = JSON.parse(
         readFileSync(join(REPO_ROOT, '.claude-plugin', 'marketplace.json'), 'utf8'),
     );
@@ -96,39 +110,66 @@ test('marketplace catalogs and plugin manifests follow Claude Code and Codex for
                 mcpConfig.mcpServers.tabularis.args[0],
                 './bin/tabularis-mcp-launcher.mjs',
             );
+            assert.equal(
+                mcpConfig.mcpServers.tabularis.cwd,
+                '.',
+                'Codex MCP entry must set cwd to plugin root',
+            );
         }
     }
+
+    const syncVersionScript = readFileSync(join(REPO_ROOT, 'scripts', 'sync-version.js'), 'utf8');
+    assert.match(syncVersionScript, /agent-plugins\/claude-code\/\.claude-plugin\/plugin\.json/);
+    assert.match(syncVersionScript, /agent-plugins\/codex\/\.codex-plugin\/plugin\.json/);
+    assert.match(
+        ROOT_PACKAGE.scripts.version,
+        /agent-plugins\/claude-code\/\.claude-plugin\/plugin\.json/,
+    );
+    assert.match(
+        ROOT_PACKAGE.scripts.version,
+        /agent-plugins\/codex\/\.codex-plugin\/plugin\.json/,
+    );
 });
 
-test('both plugins share the single canonical skill and launcher via symlinks without duplication', () => {
+test('Claude Code symlinks and Codex regular synced files match canonical sources without contributor skills', () => {
     const canonicalSkillReal = realpathSync(CANONICAL_SKILL_PATH);
     const canonicalLauncherReal = realpathSync(CANONICAL_LAUNCHER_PATH);
+    const canonicalSkillSha = sha256File(CANONICAL_SKILL_PATH);
+    const canonicalLauncherSha = sha256File(CANONICAL_LAUNCHER_PATH);
 
-    for (const [clientId, client] of Object.entries(SUPPORTED_CLIENTS)) {
-        const skillDirLink = join(client.pluginSourceDir, 'skills', 'tabularis-database');
-        const launcherLink = join(client.pluginSourceDir, 'bin', 'tabularis-mcp-launcher.mjs');
+    // Claude Code keeps symlinks to the canonical files.
+    const claudeDir = SUPPORTED_CLIENTS['claude-code'].pluginSourceDir;
+    const claudeSkillLink = join(claudeDir, 'skills', 'tabularis-database');
+    const claudeLauncherLink = join(claudeDir, 'bin', 'tabularis-mcp-launcher.mjs');
+    assert.ok(lstatSync(claudeSkillLink).isSymbolicLink(), 'claude-code skill is a symlink');
+    assert.equal(realpathSync(join(claudeSkillLink, 'SKILL.md')), canonicalSkillReal);
+    assert.ok(lstatSync(claudeLauncherLink).isSymbolicLink(), 'claude-code launcher is a symlink');
+    assert.equal(realpathSync(claudeLauncherLink), canonicalLauncherReal);
+    assert.deepEqual(readdirSync(join(claudeDir, 'skills')), ['tabularis-database']);
 
-        assert.ok(lstatSync(skillDirLink).isSymbolicLink(), `${clientId} skill is a symlink`);
-        assert.equal(
-            realpathSync(join(skillDirLink, 'SKILL.md')),
-            canonicalSkillReal,
-            `${clientId} resolves to canonical SKILL.md`,
-        );
-
-        assert.ok(lstatSync(launcherLink).isSymbolicLink(), `${clientId} launcher is a symlink`);
-        assert.equal(
-            realpathSync(launcherLink),
-            canonicalLauncherReal,
-            `${clientId} resolves to canonical launcher`,
-        );
-
-        const listedSkills = readdirSync(join(client.pluginSourceDir, 'skills'));
-        assert.deepEqual(
-            listedSkills,
-            ['tabularis-database'],
-            `${clientId} bundles only tabularis-database`,
-        );
-    }
+    // Codex ships regular files (because Codex's local installer skips symlinks) verified byte-identical.
+    const codexDir = SUPPORTED_CLIENTS.codex.pluginSourceDir;
+    const codexSkillDir = join(codexDir, 'skills', 'tabularis-database');
+    const codexSkillFile = join(codexSkillDir, 'SKILL.md');
+    const codexLauncherFile = join(codexDir, 'bin', 'tabularis-mcp-launcher.mjs');
+    assert.equal(lstatSync(codexSkillDir).isSymbolicLink(), false, 'codex skill dir is real');
+    assert.equal(lstatSync(codexSkillFile).isSymbolicLink(), false, 'codex SKILL.md is regular');
+    assert.equal(
+        lstatSync(codexLauncherFile).isSymbolicLink(),
+        false,
+        'codex launcher is regular',
+    );
+    assert.equal(
+        sha256File(codexSkillFile),
+        canonicalSkillSha,
+        'codex SKILL.md matches canonical source (run manage-agent-plugin.mjs sync if updated)',
+    );
+    assert.equal(
+        sha256File(codexLauncherFile),
+        canonicalLauncherSha,
+        'codex launcher matches canonical source (run manage-agent-plugin.mjs sync if updated)',
+    );
+    assert.deepEqual(readdirSync(join(codexDir, 'skills')), ['tabularis-database']);
 });
 
 test('missing executable is detected with actionable stderr guidance and clean stdout', () => {
@@ -178,12 +219,102 @@ test('missing executable is detected with actionable stderr guidance and clean s
     }
 });
 
-test('isolated install, duplicate MCP detection, and uninstall preserve user-managed entries', () => {
+test('buildSpawnSpec handles Windows .cmd wrappers and native executables properly', () => {
+    const cmdSpec = buildSpawnSpec('C:\\Program Files\\Tabularis\\tabularis.cmd', {
+        platform: 'win32',
+        env: {ComSpec: 'C:\\Windows\\System32\\cmd.exe'},
+    });
+    assert.equal(cmdSpec.command, 'C:\\Windows\\System32\\cmd.exe');
+    assert.deepEqual(cmdSpec.args, [
+        '/d',
+        '/s',
+        '/c',
+        '""C:\\Program Files\\Tabularis\\tabularis.cmd" --mcp"',
+    ]);
+    assert.equal(cmdSpec.options.windowsVerbatimArguments, true);
+
+    const exeSpec = buildSpawnSpec('C:\\Program Files\\Tabularis\\tabularis.exe', {
+        platform: 'win32',
+        env: {},
+    });
+    assert.equal(exeSpec.command, 'C:\\Program Files\\Tabularis\\tabularis.exe');
+    assert.deepEqual(exeSpec.args, ['--mcp']);
+    assert.equal(exeSpec.options.windowsVerbatimArguments, undefined);
+});
+
+test('detects Claude Code local-scope project registrations and flexible Codex TOML spellings', () => {
+    const tmp = createTempDir('tabularis-config-detect-');
+    try {
+        // Claude Code local-scope registration under projects[projectPath].mcpServers.tabularis
+        const claudeConfigPath = join(tmp, '.claude.json');
+        writeFileSync(
+            claudeConfigPath,
+            JSON.stringify({
+                projects: {
+                    '/workspace/analytics': {
+                        mcpServers: {
+                            tabularis: {command: '/usr/bin/tabularis', args: ['--mcp']},
+                        },
+                    },
+                },
+            }),
+            'utf8',
+        );
+
+        const claudeLocal = detectExistingMcpRegistration('claude-code', tmp);
+        assert.equal(claudeLocal.registered, true);
+        assert.equal(claudeLocal.userScope, false);
+        assert.deepEqual(claudeLocal.projectPaths, ['/workspace/analytics']);
+
+        const claudePreflight = runPreflightCheck({
+            clientId: 'claude-code',
+            homeDir: tmp,
+            env: {PATH: ''},
+            platform: 'linux',
+        });
+        assert.equal(claudePreflight.hasDuplicateRisk, true);
+        assert.ok(
+            claudePreflight.guidance.some((line) => line.includes('/workspace/analytics')),
+            'guidance includes local project path',
+        );
+
+        // Codex TOML variations and malformed TOML reporting
+        const spacedQuoted = parseCodexMcpServersToml(
+            '[ mcp_servers . "tabularis" ]\ncommand = "tabularis"\n',
+        );
+        assert.equal(spacedQuoted.registered, true);
+        assert.equal(spacedQuoted.parseError, null);
+
+        const bothQuoted = parseCodexMcpServersToml(
+            '["mcp_servers"."tabularis"]\ncommand = "tabularis"\n',
+        );
+        assert.equal(bothQuoted.registered, true);
+        assert.equal(bothQuoted.parseError, null);
+
+        const inlineTable = parseCodexMcpServersToml(
+            'mcp_servers = { tabularis = { command = "tabularis" } }\n',
+        );
+        assert.equal(inlineTable.registered, true);
+        assert.equal(inlineTable.parseError, null);
+
+        const dottedKey = parseCodexMcpServersToml('mcp_servers.tabularis.command = "tabularis"\n');
+        assert.equal(dottedKey.registered, true);
+        assert.equal(dottedKey.parseError, null);
+
+        const malformed = parseCodexMcpServersToml('[mcp_servers.tabularis\ncommand = "x"\n');
+        assert.equal(malformed.registered, false);
+        assert.ok(malformed.parseError, 'malformed TOML reports parseError');
+    } finally {
+        rmSync(tmp, {recursive: true, force: true});
+    }
+});
+
+test('isolated install, duplicate MCP detection, target safety, atomic forced update, and uninstall', () => {
     const tmp = createTempDir('tabularis-agent-plugin-');
     try {
         const fakeBinDir = join(tmp, 'bin');
         mkdirSync(fakeBinDir, {recursive: true});
-        const fakeBin = createFakeExecutable(fakeBinDir, '#!/bin/sh\nexit 0\n');
+        const fakeBin = createFakeNodeExecutable(fakeBinDir, 'process.exit(0);\n');
 
         const fakeHome = join(tmp, 'home');
         mkdirSync(join(fakeHome, '.codex'), {recursive: true});
@@ -204,7 +335,7 @@ test('isolated install, duplicate MCP detection, and uninstall preserve user-man
         const codexConfigPath = join(fakeHome, '.codex', 'config.toml');
         const originalCodexConfig = [
             '[mcp_servers.tabularis]',
-            `command = "${fakeBin}"`,
+            `command = "${fakeBin.replace(/\\/g, '\\\\')}"`,
             'args = ["--mcp"]',
             '',
             '[mcp_servers.other_tool]',
@@ -225,6 +356,47 @@ test('isolated install, duplicate MCP detection, and uninstall preserve user-man
 
         const canonicalSha = sha256File(CANONICAL_SKILL_PATH);
 
+        // Safety guard: reject targets overlapping plugin source or repo root.
+        assert.throws(
+            () =>
+                stagePluginPackage({
+                    clientId: 'claude-code',
+                    targetDir: SUPPORTED_CLIENTS['claude-code'].pluginSourceDir,
+                    homeDir: fakeHome,
+                    env: {TABULARIS_EXECUTABLE: fakeBin},
+                    force: true,
+                }),
+            /overlaps protected repository path/,
+        );
+        assert.throws(
+            () =>
+                stagePluginPackage({
+                    clientId: 'claude-code',
+                    targetDir: REPO_ROOT,
+                    homeDir: fakeHome,
+                    env: {TABULARIS_EXECUTABLE: fakeBin},
+                    force: true,
+                }),
+            /overlaps protected repository path/,
+        );
+
+        // Safety guard: refuse to --force replace an unrelated existing directory.
+        const unrelatedDir = join(tmp, 'unrelated-existing');
+        mkdirSync(unrelatedDir, {recursive: true});
+        writeFileSync(join(unrelatedDir, 'keep.txt'), 'precious', 'utf8');
+        assert.throws(
+            () =>
+                stagePluginPackage({
+                    clientId: 'claude-code',
+                    targetDir: unrelatedDir,
+                    homeDir: fakeHome,
+                    env: {TABULARIS_EXECUTABLE: fakeBin},
+                    force: true,
+                }),
+            /Refusing to replace/,
+        );
+        assert.equal(readFileSync(join(unrelatedDir, 'keep.txt'), 'utf8'), 'precious');
+
         for (const clientId of ['claude-code', 'codex']) {
             const existing = detectExistingMcpRegistration(clientId, fakeHome);
             assert.equal(existing.registered, true, `${clientId} detects pre-existing tabularis`);
@@ -232,8 +404,7 @@ test('isolated install, duplicate MCP detection, and uninstall preserve user-man
             const preflight = runPreflightCheck({
                 clientId,
                 homeDir: fakeHome,
-                env: {PATH: fakeBinDir, TABULARIS_DATA_DIR: dataDir},
-                platform: 'linux',
+                env: {TABULARIS_EXECUTABLE: fakeBin, TABULARIS_DATA_DIR: dataDir},
             });
             assert.equal(preflight.executableFound, true);
             assert.equal(preflight.hasDuplicateRisk, true);
@@ -247,8 +418,7 @@ test('isolated install, duplicate MCP detection, and uninstall preserve user-man
                 clientId,
                 targetDir,
                 homeDir: fakeHome,
-                env: {PATH: fakeBinDir, TABULARIS_DATA_DIR: dataDir},
-                platform: 'linux',
+                env: {TABULARIS_EXECUTABLE: fakeBin, TABULARIS_DATA_DIR: dataDir},
             });
             assert.deepEqual(staged.bundledSkills, ['tabularis-database']);
             assert.equal(staged.skillSha256, canonicalSha);
@@ -259,8 +429,37 @@ test('isolated install, duplicate MCP detection, and uninstall preserve user-man
             assert.equal(
                 lstatSync(join(targetDir, 'skills', 'tabularis-database')).isSymbolicLink(),
                 false,
-                'staged bundle dereferences symlinks for portability',
+                'staged bundle contains regular directories/files',
             );
+
+            // Atomic forced update: if staging fails, the existing working installation stays intact.
+            assert.throws(
+                () =>
+                    stagePluginPackage({
+                        clientId,
+                        targetDir,
+                        homeDir: fakeHome,
+                        env: {TABULARIS_EXECUTABLE: fakeBin, TABULARIS_DATA_DIR: dataDir},
+                        force: true,
+                        canonicalSkillPath: join(tmp, 'missing-skill.md'),
+                    }),
+                /ENOENT/,
+            );
+            assert.equal(
+                sha256File(join(targetDir, 'skills', 'tabularis-database', 'SKILL.md')),
+                canonicalSha,
+                'failed forced update preserves existing installation',
+            );
+
+            // Successful forced update replaces cleanly.
+            const restaged = stagePluginPackage({
+                clientId,
+                targetDir,
+                homeDir: fakeHome,
+                env: {TABULARIS_EXECUTABLE: fakeBin, TABULARIS_DATA_DIR: dataDir},
+                force: true,
+            });
+            assert.equal(restaged.skillSha256, canonicalSha);
 
             const uninstalled = uninstallPluginPackage({
                 clientId,
@@ -277,9 +476,7 @@ test('isolated install, duplicate MCP detection, and uninstall preserve user-man
         assert.equal(readFileSync(codexConfigPath, 'utf8'), originalCodexConfig);
         assert.equal(readFileSync(appConfigPath, 'utf8'), originalAppConfig);
 
-        // Safety guard: refuse to delete an unrelated directory.
-        const unrelatedDir = join(tmp, 'not-a-plugin');
-        mkdirSync(unrelatedDir, {recursive: true});
+        // Safety guard: uninstall refuses to delete an unrelated directory.
         assert.throws(
             () =>
                 uninstallPluginPackage({
@@ -295,6 +492,26 @@ test('isolated install, duplicate MCP detection, and uninstall preserve user-man
     }
 });
 
+test('launcher preserves abnormal child signal termination on POSIX', {
+    skip: process.platform === 'win32',
+}, () => {
+    const tmp = createTempDir('tabularis-signal-');
+    try {
+        const fakeBin = createFakeNodeExecutable(
+            tmp,
+            'process.kill(process.pid, "SIGTERM");\n',
+        );
+        const result = spawnSync(process.execPath, [CANONICAL_LAUNCHER_PATH], {
+            env: {PATH: '', TABULARIS_EXECUTABLE: fakeBin},
+            encoding: 'utf8',
+        });
+        assert.equal(result.signal, 'SIGTERM', 'launcher should re-raise SIGTERM instead of exiting 0');
+        assert.notEqual(result.status, 0);
+    } finally {
+        rmSync(tmp, {recursive: true, force: true});
+    }
+});
+
 test('launcher runs local executable with --mcp and enforces disposable read-only profile read and blocked write', async () => {
     const tmp = createTempDir('tabularis-mcp-e2e-');
     try {
@@ -302,8 +519,7 @@ test('launcher runs local executable with --mcp and enforces disposable read-onl
         mkdirSync(fakeBinDir, {recursive: true});
 
         // Minimal disposable MCP stdio server simulating a Tabularis read-only profile.
-        const mockServerScript = `#!${process.execPath}
-const readline = require('node:readline');
+        const mockServerBody = `const readline = require('node:readline');
 if (!process.argv.includes('--mcp')) {
     process.stderr.write('Expected --mcp flag\\n');
     process.exit(2);
@@ -342,14 +558,13 @@ rl.on('line', (line) => {
     }
 });
 `;
-        const fakeBin = createFakeExecutable(fakeBinDir, mockServerScript);
+        const fakeBin = createFakeNodeExecutable(fakeBinDir, mockServerBody);
         const stagedDir = join(tmp, 'staged-claude');
         stagePluginPackage({
             clientId: 'claude-code',
             targetDir: stagedDir,
             homeDir: tmp,
-            env: {PATH: fakeBinDir},
-            platform: 'linux',
+            env: {TABULARIS_EXECUTABLE: fakeBin},
         });
 
         const stagedLauncher = join(stagedDir, 'bin', 'tabularis-mcp-launcher.mjs');

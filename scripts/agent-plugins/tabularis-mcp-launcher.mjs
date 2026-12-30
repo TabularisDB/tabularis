@@ -9,7 +9,7 @@
 import {spawn} from 'node:child_process';
 import {accessSync, constants, realpathSync, statSync} from 'node:fs';
 import {homedir} from 'node:os';
-import {delimiter, join, resolve} from 'node:path';
+import {delimiter, extname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const DOWNLOAD_URL = 'https://tabularis.dev/download';
@@ -160,6 +160,45 @@ export function resolveTabularisExecutable({
 }
 
 /**
+ * Builds the `child_process.spawn` command, arguments, and options for launching
+ * Tabularis in MCP mode. On Windows, `.cmd` and `.bat` wrappers are invoked
+ * explicitly through `cmd.exe` with verbatim quoting so paths containing spaces
+ * execute reliably without relying on shell heuristics.
+ *
+ * @param {string} executable
+ * @param {object} [options]
+ * @param {NodeJS.Platform} [options.platform]
+ * @param {NodeJS.ProcessEnv} [options.env]
+ * @returns {{command: string, args: string[], options: import('node:child_process').SpawnOptions}}
+ */
+export function buildSpawnSpec(
+    executable,
+    {platform = process.platform, env = process.env} = {},
+) {
+    const extension = extname(executable).toLowerCase();
+    if (platform === 'win32' && (extension === '.cmd' || extension === '.bat')) {
+        const comspec = env.ComSpec || env.COMSPEC || 'cmd.exe';
+        const escapedExe = executable.replace(/"/g, '""');
+        return {
+            command: comspec,
+            args: ['/d', '/s', '/c', `""${escapedExe}" --mcp"`],
+            options: {
+                stdio: 'inherit',
+                windowsVerbatimArguments: true,
+            },
+        };
+    }
+
+    return {
+        command: executable,
+        args: ['--mcp'],
+        options: {
+            stdio: 'inherit',
+        },
+    };
+}
+
+/**
  * Formats an actionable error message when the local Tabularis executable is missing.
  *
  * @param {{searched: string[], overrideInvalid: boolean}} resolution
@@ -179,9 +218,7 @@ export function formatMissingExecutableGuidance(resolution) {
             '2. Ensure `tabularis` is on PATH, or set TABULARIS_EXECUTABLE to the full path of the Tabularis binary.',
         );
     }
-    lines.push(
-        `3. For manual client setup or troubleshooting, see ${MCP_WIKI_URL}.`,
-    );
+    lines.push(`3. For manual client setup or troubleshooting, see ${MCP_WIKI_URL}.`);
     return lines.join('\n');
 }
 
@@ -195,19 +232,26 @@ function main() {
         process.exit(127);
     }
 
-    const child = spawn(resolution.executable, ['--mcp'], {
-        stdio: 'inherit',
-    });
+    const spec = buildSpawnSpec(resolution.executable);
+    const child = spawn(spec.command, spec.args, spec.options);
 
     const forwardSignal = (signal) => {
         if (!child.killed) {
             child.kill(signal);
         }
     };
-    process.on('SIGINT', () => forwardSignal('SIGINT'));
-    process.on('SIGTERM', () => forwardSignal('SIGTERM'));
+    const onSigint = () => forwardSignal('SIGINT');
+    const onSigterm = () => forwardSignal('SIGTERM');
+    process.on('SIGINT', onSigint);
+    process.on('SIGTERM', onSigterm);
+
+    const detachSignalHandlers = () => {
+        process.off('SIGINT', onSigint);
+        process.off('SIGTERM', onSigterm);
+    };
 
     child.on('error', (error) => {
+        detachSignalHandlers();
         process.stderr.write(
             `Tabularis MCP launcher: failed to start "${resolution.executable} --mcp": ${error.message}\n`,
         );
@@ -215,6 +259,7 @@ function main() {
     });
 
     child.on('exit', (code, signal) => {
+        detachSignalHandlers();
         if (signal) {
             process.kill(process.pid, signal);
             return;
