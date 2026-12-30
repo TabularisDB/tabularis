@@ -457,6 +457,20 @@ tabularis --mcp
 
 Reads run without a prompt by default. Writes, schema changes and unrecognized statements require approval in Tabularis. Enable MCP read-only mode globally or per connection to block them.
 
+#### Schema design skill for coding agents
+
+Install the [Tabularis schema design skill](skills/tabularis-schema-design/SKILL.md) from your project directory for Claude Code, Codex or Cursor. The command selects just this skill from the repository.
+
+```bash
+npx skills add TabularisDB/tabularis --skill tabularis-schema-design
+```
+
+The skill drafts schema reviews and DDL proposals for the target dialect, from supplied DDL or authorized schema inspection through Tabularis MCP. It never applies DDL or changes data. Use `tabularis-database` for ordinary queries.
+
+Adapt this example to your connection and tables.
+
+> On Demo Store, review the `orders` and `customers` tables. Propose a foreign key and show how to check for orphan rows. Leave the database unchanged.
+
 #### Available tools
 
 Once connected, your AI agent can:
