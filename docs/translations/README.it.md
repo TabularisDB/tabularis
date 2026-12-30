@@ -347,7 +347,7 @@ Client supportati:
 - Claude Code
 - Codex
 - Grok Build (Cursor)
-- Windsurf
+- Devin Desktop (Windsurf)
 - Antigravity
 
 Per impostazione predefinita le letture vengono eseguite senza conferma. Scritture, modifiche allo schema e istruzioni non riconosciute richiedono approvazione in Tabularis. Puoi bloccarle attivando la sola lettura MCP globalmente o per singola connessione.
