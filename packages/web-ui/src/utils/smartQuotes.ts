@@ -73,43 +73,60 @@ function readString(source: string, start: number, quote: Quote): Literal | null
     return null;
 }
 
-/** The `x` option inside a group such as `(?x)`, `(?-x:…)` or `(?^:…)`, and where it applies. */
-function groupOptions(group: string, isExtended: boolean) {
+/** The `x` option: `x` ignores whitespace outside classes, `xx` also spaces and tabs inside. */
+type Extended = '' | 'x' | 'xx';
+
+/** The `x` option inside a group such as `(?x)`, `(?-x:…)` or `(?^:…)`, and after it. */
+function groupOptions(group: string, extended: Extended) {
     const match = /^\(\?(\^?)([a-zA-Z]*)(?:-([a-zA-Z]*))?([:)])/.exec(group);
-    if (!match) return {inside: isExtended, after: isExtended};
+    if (!match) return {inside: extended, after: extended};
     const [, reset, on, off = '', closer] = match;
-    const inside = !off.includes('x') && (on.includes('x') || (isExtended && !reset));
-    return {inside, after: closer === ')' ? inside : isExtended};
+    let inside = reset ? '' : extended;
+    if (on.includes('x')) inside = on.includes('xx') ? 'xx' : 'x';
+    if (off.includes('x')) inside = '';
+    return {inside, after: closer === ')' ? inside : extended};
 }
 
 /** The source of a regex (PCRE syntax) with its quotes and fragile whitespace escaped. */
-function escapeRegexBody(source: string, isExtendedByFlag: boolean): string {
-    // The `x` option ignores plain whitespace, so there it must not become a literal one.
-    let isExtended = isExtendedByFlag;
-    const extendedAfterGroup: boolean[] = [];
+function escapeRegexBody(source: string, extendedByFlag: Extended): string {
+    let extended = extendedByFlag;
+    const extendedAfterGroup: Extended[] = [];
     // Between `\Q` and `\E` everything is literal, escapes included, so an escape goes outside.
     let isQuoted = false;
-    // What closes the comment being read. In a comment `\Q` and escapes mean nothing.
-    let commentCloser: string | null = null;
+    // In a `(?#…)` comment `\Q` and escapes mean nothing.
+    let inComment = false;
     let inClass = false;
     // Index of the `]` that belongs to the class instead of closing it: `[]a]`, `[[:alpha:]]`.
     let memberBracket = -1;
     let text = '';
     let previous = '';
     for (let i = 0; i < source.length; i++) {
-        const isEscaped =
-            source[i] === '\\' && !commentCloser && (!isQuoted || source[i + 1] === 'E');
+        const isEscaped = source[i] === '\\' && !inComment && (!isQuoted || source[i + 1] === 'E');
         if (isEscaped) i++;
-        const character = source[i];
-        const isFragile = (isQuoted || !isExtended) && isFragileSpace(character, previous);
+        let character = source[i];
+        const isSyntax = !isEscaped && !isQuoted && !inComment;
+        if (isSyntax && !inClass && extended && character === '#') {
+            // Without its line break this comment would hide the rest: a space stands for it.
+            const lineEnd = source.indexOf('\n', i);
+            i = lineEnd === -1 ? source.length : lineEnd;
+            character = ' ';
+        }
+        // Whitespace the `x` option ignores must not become a literal one.
+        const isIgnored =
+            isSyntax &&
+            (inClass
+                ? extended === 'xx' && /[ \t]/.test(character)
+                : extended !== '' && /[\t-\r \u2028\u2029]/.test(character));
+        // A backslash before a space already keeps it apart from the one before.
+        const isFragile = !isIgnored && isFragileSpace(character, isEscaped ? '' : previous);
         if (straightQuote(character) || isFragile) {
             const escape = regexEscape(character);
             text += isQuoted ? `\\E${escape}\\Q` : escape;
         } else text += isEscaped ? `\\${character}` : character;
         previous = character;
 
-        if (commentCloser) {
-            if (character === commentCloser) commentCloser = null;
+        if (inComment) {
+            inComment = character !== ')';
         } else if (isEscaped) {
             if (character === 'Q' || character === 'E') isQuoted = character === 'Q';
         } else if (isQuoted) {
@@ -122,15 +139,13 @@ function escapeRegexBody(source: string, isExtendedByFlag: boolean): string {
             inClass = true;
             memberBracket = source[i + 1] === '^' ? i + 2 : i + 1;
         } else if (source.startsWith('(?#', i)) {
-            commentCloser = ')';
+            inComment = true;
         } else if (character === '(') {
-            const {inside, after} = groupOptions(source.slice(i, i + 32), isExtended);
+            const {inside, after} = groupOptions(source.slice(i, i + 32), extended);
             extendedAfterGroup.push(after);
-            isExtended = inside;
+            extended = inside;
         } else if (character === ')') {
-            isExtended = extendedAfterGroup.pop() ?? isExtended;
-        } else if (isExtended && character === '#') {
-            commentCloser = '\n';
+            extended = extendedAfterGroup.pop() ?? extended;
         }
     }
     return text;
@@ -148,7 +163,7 @@ function readRegex(source: string, start: number): Literal | null {
     }
     if (end >= source.length) return null;
     const isExtended = /^[a-z]*x/.test(source.slice(end + 1));
-    const body = escapeRegexBody(source.slice(start + 1, end), isExtended);
+    const body = escapeRegexBody(source.slice(start + 1, end), isExtended ? 'x' : '');
     return {text: `/${body}/`, end: end + 1};
 }
 

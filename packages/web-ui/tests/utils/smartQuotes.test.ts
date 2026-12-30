@@ -48,7 +48,9 @@ describe('smartQuotes', () => {
             // In a comment, or after an escaped backslash, \Q quotes nothing.
             [String.raw`{ a: /(?#\Q)^it's$/ }`, String.raw`{ a: /(?#\Q)^it\x{27}s$/ }`],
             [String.raw`{ a: /(?#\)\Qit's/ }`, String.raw`{ a: /(?#\)\Qit\E\x{27}\Qs/ }`],
-            ["{ a: /a # \\Q\n'/x }", '{ a: /a # \\Q\n\\x{27}/x }'],
+            // Without its line break a `#` comment would hide the rest: a space stands for it.
+            ["{ a: /a # \\Q\n'/x }", '{ a: /a  \\x{27}/x }'],
+            ["{ a: /(?x)a # it's\n b # c/ }", '{ a: /(?x)a   b  / }'],
             [String.raw`{ a: /# \Q'/ }`, String.raw`{ a: /# \Q\E\x{27}\Q/ }`],
             [String.raw`{ a: /[#(?#]\Q'/x }`, String.raw`{ a: /[#(?#]\Q\E\x{27}\Q/x }`],
             // A `]` that belongs to the class does not close it.
@@ -57,8 +59,13 @@ describe('smartQuotes', () => {
             [String.raw`{ a: /[[:alpha:]#]\Q'/x }`, String.raw`{ a: /[[:alpha:]#]\Q\E\x{27}\Q/x }`],
             // The `x` option of a group counts only where it applies.
             [String.raw`{ a: /(?-x:#\Qit's\E)/x }`, String.raw`{ a: /(?-x:#\Qit\E\x{27}\Qs\E)/x }`],
-            [String.raw`{ a: /(?-x:a)#\Q'/x }`, String.raw`{ a: /(?-x:a)#\Q\x{27}/x }`],
-            [String.raw`{ a: /(?x)a  #\Q'/ }`, String.raw`{ a: /(?x)a  #\Q\x{27}/ }`],
+            [String.raw`{ a: /(?-x:a)#\Q'/x }`, '{ a: /(?-x:a) /x }'],
+            [String.raw`{ a: /(?x)a  #\Q'/ }`, '{ a: /(?x)a   / }'],
+            // It ignores whitespace, but not in a class or after a backslash.
+            ['{ a: /(?x)^[a\tb]$\t/ }', '{ a: /(?x)^[a\\x{9}b]$\t/ }'],
+            ['{ a: /a\\\t b\\ \\ c/x }', '{ a: /a\\x{9} b\\ \\ c/x }'],
+            ['{ a: /[a  b](?xx)[a  b]/ }', '{ a: /[a \\x{20}b](?xx)[a  b]/ }'],
+            ['{ a: /a\u00a0b/x }', '{ a: /a\\x{a0}b/x }'],
             [String.raw`{ a: /((?x)a)  b/ }`, String.raw`{ a: /((?x)a) \x{20}b/ }`],
             // Comments.
             ["{ a: 1, // it's\n b: 2 }", '{ a: 1,  \n b: 2 }'],
