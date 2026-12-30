@@ -565,7 +565,7 @@
   },
   "mcp": {
     "title": "تكامل خادم MCP",
-    "subtitle": "اربط Tabularis بـ Claude Desktop وCursor وغيرهما",
+    "subtitle": "اربط Tabularis بـ Claude Desktop وGrok Build وغيرهما",
     "description": "يتيح بروتوكول سياق النموذج (MCP) لمساعدي الذكاء الاصطناعي (مثل Claude) الاتصال بأدواتك المحلية. يوفّر Tabularis خادم MCP يتيح للذكاء الاصطناعي قراءة مخطط قاعدة بياناتك وتنفيذ الاستعلامات بأمان.",
     "checking": "جارٍ التحقق من التكوين...",
     "configPath": "ملف التكوين",

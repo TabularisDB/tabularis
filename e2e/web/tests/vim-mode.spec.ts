@@ -2,6 +2,20 @@ import {expect, test} from '@playwright/test';
 import path from 'node:path';
 import {rpc} from './rpc';
 
+interface CellEditor {
+    setValue(value: string): void;
+    focus(): void;
+    getContentHeight(): number;
+    getLayoutInfo(): {height: number};
+    getContainerDomNode(): HTMLElement;
+}
+
+declare global {
+    interface Window {
+        __e2e_monaco?: {editor: {getEditors(): readonly CellEditor[]}};
+    }
+}
+
 test('Vim notebook cells preserve their content height and execute run shortcuts', async ({
     page,
 }) => {
@@ -24,23 +38,25 @@ test('Vim notebook cells preserve their content height and execute run shortcuts
         await page.getByTitle('New Notebook', {exact: true}).click();
         const status = page.locator('[data-testid="vim-status-line"]:visible');
         await expect(status).toContainText('NORMAL');
-        await page.evaluate(() => {
-            const editor = window.__e2e_editor;
-            editor.setValue(
+        // `__e2e_editor` is the editor that mounted last. When Monaco loads slowly, that
+        // is the one of the hidden Console tab and not the one of the cell.
+        const cell = await page.waitForFunction(() =>
+            window.__e2e_monaco?.editor
+                .getEditors()
+                .find((editor) => editor.getContainerDomNode().closest('.notebook-sql-editor')),
+        );
+        await cell.evaluate((editor) => {
+            editor!.setValue(
                 Array.from({length: 15}, (_, i) => `-- line ${i + 1}`).join('\n') +
                     '\nSELECT 42 AS vim_result;',
             );
-            editor.focus();
+            editor!.focus();
         });
         await expect
             .poll(() =>
-                page.evaluate(() => {
-                    const editor = window.__e2e_editor as typeof window.__e2e_editor & {
-                        getContentHeight(): number;
-                        getLayoutInfo(): {height: number};
-                    };
-                    return editor.getLayoutInfo().height >= editor.getContentHeight();
-                }),
+                cell.evaluate(
+                    (editor) => editor!.getLayoutInfo().height >= editor!.getContentHeight(),
+                ),
             )
             .toBe(true);
         await page.keyboard.press('i');
