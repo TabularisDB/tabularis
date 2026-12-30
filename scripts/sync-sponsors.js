@@ -23,6 +23,8 @@ console.log(`🔄 Syncing ${sponsors.length} sponsors...`);
 
 function withUtm(url) {
     const u = new URL(url);
+    // Keep campaign links supplied by sponsors intact.
+    if (u.searchParams.has('utm_campaign')) return url;
     u.searchParams.set('utm_source', 'tabularis');
     u.searchParams.set('utm_medium', 'referral');
     u.searchParams.set('utm_campaign', 'sponsor');
@@ -59,7 +61,8 @@ for (const s of sponsors) {
 
     lines.push(`**${s.tagline}**`);
     lines.push('');
-    lines.push(`🔗 [${s.url}](${withUtm(s.url)})`);
+    const label = s.url.includes('?') ? new URL(s.url).hostname : s.url;
+    lines.push(`🔗 [${label}](${withUtm(s.url)})`);
     lines.push('');
 
     if (s.features && s.features.length > 0) {
