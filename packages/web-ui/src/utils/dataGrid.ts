@@ -21,6 +21,8 @@ import {
     trimSqlPreservingTrailingLineComment,
 } from './sqlSplitter/comments';
 import {resolveSqlSyntax} from './sqlSyntax';
+import {getDocumentSortInfo, updateDocumentSort} from './documentSort';
+import {usesQueryDocuments} from './driverCapabilities';
 
 /** Sentinel value indicating that the database DEFAULT value should be used */
 export const USE_DEFAULT_SENTINEL = '__USE_DEFAULT__';
@@ -1056,6 +1058,7 @@ export function getColumnSortInfo(
     byColumn: Map<string, {direction: SortDirection; priority: number}>;
     termCount: number;
 } {
+    if (usesQueryDocuments(driver)) return getDocumentSortInfo(sortClause);
     const resolved = resolveSortClause(columnNames, sortClause, getSortDialectOptions(driver));
     return {
         byColumn: resolved.byColumn,
@@ -1075,6 +1078,9 @@ export function updateSortClause(
     driver?: string | PluginManifest | DriverCapabilities | null,
     columnNames: readonly string[] = [columnName],
 ): string {
+    if (usesQueryDocuments(driver)) {
+        return updateDocumentSort(currentSortClause, columnName, additive, defaultSortDirection);
+    }
     const dialectOptions = getSortDialectOptions(driver);
     const terms = parseSortClause(currentSortClause, dialectOptions);
     const lookup = prepareSortColumnLookup(columnNames, columnName);

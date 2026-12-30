@@ -2143,6 +2143,16 @@ describe('query document drivers (query_documents)', () => {
         );
     });
 
+    it('sorts from the column headers with a sort document, keeping the filter', async () => {
+        const tab = documentTab("{ plan: 'pro' }");
+        const {container} = render(<Harness initialTabs={[tab]} />);
+        fireEvent.click(container.querySelector('[data-sort-column-name="city"]')!);
+        await waitFor(() => expect(executeQueryCalls()).toHaveLength(1));
+        expect((executeQueryCalls()[0][1] as {query: string}).query).toContain(
+            "WHERE { plan: 'pro' } ORDER BY { city: 1 }",
+        );
+    });
+
     it('keeps SQL filters for a document driver that does not opt in', async () => {
         mocks.capabilities = {schemas: false, identifier_quote: '`', sql_dialect: 'mysql'};
         expect(await sentQuery(documentTab(), 'city', '=', 'Porto', 'String')).toMatch(
