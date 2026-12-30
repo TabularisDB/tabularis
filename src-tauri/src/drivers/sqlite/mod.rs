@@ -755,6 +755,28 @@ async fn statement_column_names(conn: &mut sqlx::SqliteConnection, sql: &str) ->
     }
 }
 
+/// The part of a dump that creates the triggers of `tables` again, or an
+/// empty string if they have none.
+pub async fn dump_triggers(params: &ConnectionParams, tables: &[String]) -> Result<String, String> {
+    let pool = get_sqlite_pool(params).await?;
+    let triggers: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT tbl_name, name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY rowid",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    // `tbl_name` is spelled as in the `CREATE TRIGGER`, not as the table is.
+    Ok(triggers
+        .into_iter()
+        .filter(|(on, _, _)| tables.iter().any(|table| table.eq_ignore_ascii_case(on)))
+        // A table renamed since the dump still has the trigger.
+        .map(|(_, name, sql)| {
+            let name = name.replace('"', "\"\"");
+            format!("DROP TRIGGER IF EXISTS \"{name}\";\n{sql};\n")
+        })
+        .collect())
+}
+
 /// Executes one statement against an already-acquired SQLite connection.
 /// Shared between `execute_query` and `execute_batch` so the latter can
 /// keep a single connection open for transaction (`BEGIN`/`COMMIT`) and

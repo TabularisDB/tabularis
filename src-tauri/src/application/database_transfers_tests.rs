@@ -631,6 +631,25 @@ fn keeps_a_dollar_quoted_function_body_together() {
 }
 
 #[test]
+fn keeps_the_body_of_a_sqlite_trigger_together() {
+    let first = "CREATE TEMP TRIGGER \"a;\" AFTER UPDATE ON t WHEN new.a = 'END;'\n\
+                 BEGIN\n\
+                 -- two statements;\n\
+                 \n\
+                 UPDATE t SET b = CASE WHEN a > 0 THEN 1 ELSE 0 END;\n\
+                 DELETE FROM \"end\";\n\
+                 END -- done\n\
+                 ;";
+    let second = "create trigger b after insert on t begin select 1; end;";
+    let table = "CREATE TABLE trigger_log (\"end\" TEXT);";
+    let script = format!("{table}\n{first}\n{second}\n-- note\n{table}\nSELECT 1;\n");
+    assert_eq!(
+        split_script(&script, SqlDialect::Sqlite),
+        [table, first, second, table, "SELECT 1;"]
+    );
+}
+
+#[test]
 fn streams_sql_statements_and_ignores_line_comments() {
     let input = Cursor::new(
         b"-- dump header\nCREATE TABLE users (id INTEGER);\n\nINSERT INTO users VALUES (1);\n"
@@ -1603,6 +1622,90 @@ async fn sqlite_restore_over_the_same_database_keeps_rows_that_reference_a_table
             "1:Ada,2:Bob 10:1,11:2"
         );
     }
+}
+
+const AUDITED: [&str; 6] = [
+    "CREATE TABLE orders (id INTEGER PRIMARY KEY, total REAL)",
+    "CREATE TABLE audit (order_id INTEGER, note TEXT)",
+    "INSERT INTO orders VALUES (1, 10), (2, 20)",
+    // SQLite keeps the table name as it is spelled here.
+    "CREATE TRIGGER orders_ins AFTER INSERT ON ORDERS\nBEGIN\n  \
+     INSERT INTO audit VALUES (new.id, 'added;');\n\n  -- keep\n  \
+     DELETE FROM audit WHERE order_id < 0;\nEND",
+    "CREATE TRIGGER orders_del AFTER DELETE ON orders BEGIN \
+     INSERT INTO audit VALUES (old.id, 'removed'); END",
+    "CREATE TRIGGER audit_del BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'no'); END",
+];
+const TRIGGERS: &str =
+    "SELECT group_concat(sql, '|') FROM (SELECT sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name)";
+
+#[tokio::test]
+async fn sqlite_dump_restores_the_triggers_of_its_tables() {
+    let _registry_guard = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    crate::drivers::registry::register_driver(crate::drivers::sqlite::SqliteDriver::new()).await;
+    let source_dir = tempfile::tempdir().unwrap();
+    let target_dir = tempfile::tempdir().unwrap();
+    let source = sqlite_params(source_dir.path());
+    let target = sqlite_params(target_dir.path());
+    run_sqlite(&source, &AUDITED).await;
+    let triggers = sqlite_text(&source, TRIGGERS).await;
+
+    // Into an empty database, over the source, and one table over the source.
+    let one_table = Some(vec!["orders".to_string()]);
+    for (tables, restored) in [(None, &target), (None, &source), (one_table, &source)] {
+        restore_sqlite_dump(source_dir.path(), &source, tables, restored)
+            .await
+            .unwrap();
+        assert_eq!(sqlite_text(restored, TRIGGERS).await, triggers);
+        // The restored rows did not fire them.
+        let count = "SELECT CAST(COUNT(*) AS TEXT) FROM audit";
+        assert_eq!(sqlite_text(restored, count).await, "0");
+    }
+
+    // The trigger went along with a table that was renamed after the dump.
+    run_sqlite(&source, &["ALTER TABLE orders RENAME TO orders_old"]).await;
+    execute_import(
+        &test_runtime(source_dir.path()),
+        None,
+        &source_dir.path().join("dump.sql"),
+        "dump.sql",
+        "target",
+        &source,
+        "sqlite",
+        None,
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(sqlite_text(&source, TRIGGERS).await, triggers);
+
+    run_sqlite(&source, &["INSERT INTO orders VALUES (3, 30)"]).await;
+    let audit = "SELECT group_concat(order_id || note) FROM audit";
+    assert_eq!(sqlite_text(&source, audit).await, "3added;");
+}
+
+#[tokio::test]
+async fn a_dump_without_the_structure_has_no_triggers() {
+    let _registry_guard = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    crate::drivers::registry::register_driver(crate::drivers::sqlite::SqliteDriver::new()).await;
+    let directory = tempfile::tempdir().unwrap();
+    let params = sqlite_params(directory.path());
+    run_sqlite(&params, &AUDITED).await;
+    let path = directory.path().join("dump.sql");
+    let options = DumpOptions {
+        format: None,
+        structure: false,
+        data: true,
+        tables: None,
+    };
+    let runtime = test_runtime(directory.path());
+    write_dump(
+        &runtime, None, "source", &path, &params, "sqlite", None, &options,
+    )
+    .await
+    .unwrap();
+    let dump = fs::read_to_string(&path).unwrap();
+    assert!(!dump.contains("TRIGGER"), "{dump}");
 }
 
 #[tokio::test]
