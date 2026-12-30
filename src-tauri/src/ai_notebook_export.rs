@@ -75,7 +75,7 @@ fn build_notebook(
                     query_index += 1;
                 }
             }
-            "list_tables" | "describe_table" => {
+            "list_schemas" | "list_objects" | "list_tables" | "describe_table" => {
                 cells.push(NotebookCellExport {
                     cell_type: "markdown".to_string(),
                     content: build_metadata_cell(ev),

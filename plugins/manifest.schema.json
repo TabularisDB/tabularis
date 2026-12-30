@@ -216,8 +216,8 @@
         },
         "identifier_quote": {
           "type": "string",
-          "enum": ["\"", "`"],
-          "description": "Character used to quote SQL identifiers: double-quote for ANSI SQL, backtick for MySQL-style."
+          "enum": ["\"", "`", "["],
+          "description": "Opening character used to quote SQL identifiers: double-quote for ANSI SQL, backtick for MySQL-style, [ for SQL Server style (closes with ])."
         },
         "sql_dialect": {
           "type": "string",
@@ -450,6 +450,11 @@
           "type": "boolean",
           "default": false,
           "description": "Implements execute_read_only_query with database-enforced write protection. Enables optional read-only mode per connection. Errors must never fall back to ordinary execution."
+        },
+        "readonly_session_properties": {
+          "type": "boolean",
+          "default": false,
+          "description": "Opt in to literal SET SESSION and RESET SESSION in scoped editor runs on readonly drivers. execute_query must keep property changes local to session_id. The host preserves session_id for auto-commit batch fallback. Explicit read-only runs remain protected."
         },
         "manual_commit": {
           "type": "boolean",

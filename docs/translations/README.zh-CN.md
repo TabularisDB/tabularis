@@ -346,8 +346,8 @@ tabularis --mcp
 - Claude Desktop
 - Claude Code
 - Codex
-- Cursor
-- Windsurf
+- Grok Build (Cursor)
+- Devin Desktop (Windsurf)
 - Antigravity
 
 默认情况下，读取查询无需确认。写入、结构变更和无法识别的语句需要在 Tabularis 中批准。可以全局或按连接启用 MCP 只读模式来阻止这些操作。

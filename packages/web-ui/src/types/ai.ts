@@ -86,6 +86,8 @@ export type AiActivityStatus =
 export type AiToolName =
     | 'list_connections'
     | 'list_databases'
+    | 'list_schemas'
+    | 'list_objects'
     | 'list_tables'
     | 'describe_table'
     | 'run_query'

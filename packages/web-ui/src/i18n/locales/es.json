@@ -591,7 +591,7 @@
   },
   "mcp": {
     "title": "Integración del Servidor MCP",
-    "subtitle": "Conecta Tabularis a Claude Desktop, Cursor y más",
+    "subtitle": "Conecta Tabularis a Claude Desktop, Grok Build y más",
     "description": "El Model Context Protocol (MCP) permite a los asistentes de IA (como Claude) conectarse a tus herramientas locales. Tabularis expone un servidor MCP que permite a la IA leer el esquema de tu base de datos y ejecutar consultas de forma segura.",
     "checking": "Verificando configuración...",
     "configPath": "Archivo de Configuración",
@@ -2217,6 +2217,7 @@
     "selectColumn": "Seleccionar Columna",
     "deselectColumn": "Deseleccionar Columna",
     "freezeThroughColumn": "Fijar hasta esta columna",
+    "showAsDateTime": "Mostrar como fecha/hora",
     "unfreezeColumns": "Liberar columnas",
     "freezeThroughRow": "Fijar hasta esta fila",
     "unfreezeRows": "Liberar filas",
@@ -3241,6 +3242,7 @@
       "includedInReport": "Incluido en el informe",
       "excludedFromReport": "Excluido del informe",
       "reportOutdated": "Desactualizado",
+      "refreshOutdatedResult": "Vuelve a ejecutar esta celda para usar las entradas actuales.",
       "reportNoOutput": "Sin resultados aún. Ejecuta el cuaderno para cargarlos.",
       "reportEmpty": "No hay celdas incluidas en este informe.",
       "scalarRef": {
