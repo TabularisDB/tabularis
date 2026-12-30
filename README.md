@@ -403,6 +403,20 @@ Tabularis is **hackable with an external plugin system**. Plugins are standalone
 - **Developer Guide:** See [`plugins/PLUGIN_GUIDE.md`](./plugins/PLUGIN_GUIDE.md) to build your own driver in any language.
 - **Declarative themes (development):** **Settings → Appearance** supports local packages (**Import theme → Local package**), previews and personal/VS Code imports without executable plugin activation. See the [theme author guide](./packages/create-plugin/THEMES.md) for the separate `tabularis-theme` CLI, packaging and release gates; public runtime/tooling rollout is not implied by this development feature.
 
+#### Plugin development skill for coding agents
+
+Install the [Tabularis plugin development skill](skills/tabularis-plugin-development/SKILL.md) inside your standalone driver repository for Claude Code, Codex or Cursor. The command installs only this skill, skipping Tabularis's internal contributor skills (such as GitNexus and PR review).
+
+```bash
+npx skills add TabularisDB/tabularis --skill tabularis-plugin-development
+```
+
+Use it when scaffolding, implementing or validating a database driver in its own repository without checking out Tabularis. Contributors modifying the Tabularis app itself should keep using the in-repo contributor skill and `.rules/plugins.md`.
+
+Adapt this example to your target engine or data source.
+
+> Scaffold a read-only driver for a demo data source. Implement table discovery and describe how to test the first query. Advertise only capabilities the driver actually supports.
+
 ### Logging
 
 - Real-time log viewer in Settings, with level filtering and export to `.log` files.
