@@ -1,4 +1,5 @@
 use super::*;
+use crate::drivers::common::encode_blob;
 use crate::models::Pagination;
 use serde_json::json;
 
@@ -89,18 +90,99 @@ fn more_rows_below_the_limit_is_a_driver_cut() {
     assert_eq!(no_limit.truncated_by, Some(TruncationReason::Driver));
 }
 
+fn one_value(value: String) -> OutputTable {
+    OutputTable::from_query_result(result(&["b"], vec![vec![json!(value)]]), None)
+}
+
 #[test]
 fn a_blob_preview_is_a_value_cut() {
-    let preview = format!("BLOB:{}:image/png:AAAA", MAX_BLOB_PREVIEW_SIZE + 1);
-    let whole = format!("BLOB:{MAX_BLOB_PREVIEW_SIZE}:image/png:AAAA");
+    let preview = encode_blob(&vec![7; MAX_BLOB_PREVIEW_SIZE + 1]);
+    let whole = encode_blob(&vec![7; MAX_BLOB_PREVIEW_SIZE]);
 
-    let cut = OutputTable::from_query_result(result(&["b"], vec![vec![json!(preview)]]), None);
-    let full = OutputTable::from_query_result(result(&["b"], vec![vec![json!(whole)]]), None);
-    let text = OutputTable::from_query_result(result(&["b"], vec![vec![json!("BLOB:x")]]), None);
+    assert_eq!(
+        one_value(preview).truncated_by,
+        Some(TruncationReason::Value)
+    );
+    assert_eq!(one_value(whole).truncated_by, None);
+}
 
-    assert_eq!(cut.truncated_by, Some(TruncationReason::Value));
-    assert_eq!(full.truncated_by, None);
-    assert_eq!(text.truncated_by, None);
+#[test]
+fn text_that_only_looks_like_a_blob_is_complete() {
+    let preview_data = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        vec![7; MAX_BLOB_PREVIEW_SIZE],
+    );
+    let lookalikes = [
+        "BLOB:x".to_string(),
+        "BLOB:99999:x".to_string(),
+        "BLOB:99999:text/plain:AAAA".to_string(),
+        format!("BLOB:99999::{preview_data}"),
+        format!("BLOB:99999:text plain:{preview_data}"),
+        format!("BLOB:99999:text/plain:{preview_data}!"),
+    ];
+
+    for text in lookalikes {
+        let shown = text.chars().take(30).collect::<String>();
+        assert_eq!(one_value(text).truncated_by, None, "{shown}");
+    }
+}
+
+#[test]
+fn further_result_sets_are_a_result_sets_cut() {
+    let mut first = result(&["id"], numbered(1));
+    first.additional_results = Some(vec![result(&["n"], numbered(1))]);
+    let mut none_left = result(&["id"], numbered(1));
+    none_left.additional_results = Some(Vec::new());
+
+    let table = OutputTable::from_query_result(first, None);
+
+    assert_eq!(table.rows, numbered(1));
+    assert_eq!(table.truncated_by, Some(TruncationReason::ResultSets));
+    assert_eq!(
+        OutputTable::from_query_result(none_left, None).truncated_by,
+        None
+    );
+}
+
+#[test]
+fn one_reason_wins_limit_then_driver_then_result_sets_then_value() {
+    let preview = json!(encode_blob(&vec![7; MAX_BLOB_PREVIEW_SIZE + 1]));
+    let cut_everywhere = |driver_cut: bool, more_sets: bool| {
+        let mut all = result(&["b"], vec![vec![preview.clone()]; 3]);
+        all.truncated = driver_cut;
+        if more_sets {
+            all.additional_results = Some(vec![result(&["n"], numbered(1))]);
+        }
+        all
+    };
+
+    let reason = |all: QueryResult, limit| OutputTable::from_query_result(all, limit).truncated_by;
+
+    assert_eq!(
+        reason(cut_everywhere(true, true), Some(2)),
+        Some(TruncationReason::Limit)
+    );
+    assert_eq!(
+        reason(cut_everywhere(true, true), None),
+        Some(TruncationReason::Driver)
+    );
+    assert_eq!(
+        reason(cut_everywhere(false, true), None),
+        Some(TruncationReason::ResultSets)
+    );
+    assert_eq!(
+        reason(cut_everywhere(false, false), None),
+        Some(TruncationReason::Value)
+    );
+}
+
+#[test]
+fn a_limit_of_zero_is_no_limit() {
+    let table = OutputTable::from_query_result(result(&["id"], numbered(3)), Some(0));
+
+    assert_eq!(table.rows, numbered(3));
+    assert_eq!(table.limit, None);
+    assert_eq!(table.truncated_by, None);
 }
 
 #[test]
@@ -117,8 +199,12 @@ fn truncation_reasons_serialize_in_snake_case() {
     let reasons = [
         TruncationReason::Limit,
         TruncationReason::Driver,
+        TruncationReason::ResultSets,
         TruncationReason::Value,
     ];
 
-    assert_eq!(json!(reasons), json!(["limit", "driver", "value"]));
+    assert_eq!(
+        json!(reasons),
+        json!(["limit", "driver", "result_sets", "value"])
+    );
 }

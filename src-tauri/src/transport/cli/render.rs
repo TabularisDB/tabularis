@@ -94,9 +94,13 @@ fn write_json_line(out: &mut dyn Write, value: &impl Serialize) -> io::Result<()
 }
 
 /// The header is written even for zero rows, and duplicate names are kept.
+/// Zero columns get only the (empty) header line: rows would be blank lines.
 fn write_csv(table: &OutputTable, out: &mut dyn Write) -> io::Result<()> {
     let header = table.columns.iter().map(|column| quote_csv(&column.name));
     write_csv_record(out, header)?;
+    if table.columns.is_empty() {
+        return Ok(());
+    }
     for row in &table.rows {
         write_csv_record(out, row.iter().map(csv_field))?;
     }
@@ -130,7 +134,11 @@ fn quote_csv(text: &str) -> Cow<'_, str> {
     Cow::Owned(format!("\"{}\"", text.replace('"', "\"\"")))
 }
 
+/// Zero columns print nothing; the row count still goes to stderr.
 fn write_text_table(table: &OutputTable, out: &mut dyn Write) -> io::Result<()> {
+    if table.columns.is_empty() {
+        return Ok(());
+    }
     let header: Vec<String> = table
         .columns
         .iter()
@@ -167,7 +175,8 @@ fn cell_text(value: &Value) -> Cow<'_, str> {
 }
 
 /// Escape every control character (C0 with ESC, DEL, C1), so a value cannot
-/// move the cursor or send terminal escape sequences. Taken from #313.
+/// move the cursor or send terminal escape sequences (from #313), and every
+/// bidi or zero-width character, so a value cannot hide or reorder text.
 pub(super) fn sanitize_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -175,11 +184,20 @@ pub(super) fn sanitize_text(text: &str) -> String {
             '\r' => out.push_str("\\r"),
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
-            c if c.is_control() => out.extend(c.escape_unicode()),
+            c if c.is_control() || is_invisible_format(c) => out.extend(c.escape_unicode()),
             c => out.push(c),
         }
     }
     out
+}
+
+/// Bidi embeddings, overrides, isolates and marks, zero-width characters
+/// and the BOM.
+fn is_invisible_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}'
+    )
 }
 
 fn column_widths(header: &[String], rows: &[Vec<String>]) -> Vec<usize> {

@@ -161,6 +161,55 @@ fn table_escapes_control_characters() {
     assert!(output.contains("| c\\r "));
 }
 
+/// Bidi overrides and isolates, the LTR/RTL marks and zero-width characters.
+const INVISIBLE: [char; 15] = [
+    '\u{200b}', '\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}',
+    '\u{202d}', '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', '\u{feff}',
+];
+
+#[test]
+fn table_escapes_bidi_and_zero_width_characters() {
+    let text: String = INVISIBLE.iter().collect();
+
+    let output = rendered(&table(&["c"], vec![vec![json!(text)]]), OutputFormat::Table);
+
+    assert!(!output.contains(INVISIBLE), "{output:?}");
+    assert!(output.contains("\\u{202e}\\u{2066}"));
+    assert!(output.contains("\\u{200b}"));
+    assert!(output.contains("\\u{feff}"));
+}
+
+#[test]
+fn json_and_csv_keep_bidi_and_zero_width_characters() {
+    let text: String = INVISIBLE.iter().collect();
+    let values = table(&["c"], vec![vec![json!(text)]]);
+
+    let json: Value = serde_json::from_str(&rendered(&values, OutputFormat::Json)).unwrap();
+    let csv = rendered(&values, OutputFormat::Csv);
+
+    assert_eq!(json["rows"][0][0], json!(text));
+    assert_eq!(csv, format!("c\n{text}\n"));
+}
+
+#[test]
+fn csv_writes_a_one_column_null_as_an_empty_line() {
+    let output = rendered(
+        &table(&["a"], vec![vec![json!(null)], vec![json!("")]]),
+        OutputFormat::Csv,
+    );
+
+    assert_eq!(output, "a\n\n\"\"\n");
+}
+
+#[test]
+fn zero_columns_write_no_row_lines() {
+    let rows = vec![Vec::new(), Vec::new()];
+    let no_columns = table(&[], rows);
+
+    assert_eq!(rendered(&no_columns, OutputFormat::Csv), "\n");
+    assert_eq!(rendered(&no_columns, OutputFormat::Table), "");
+}
+
 #[test]
 fn sanitize_text_leaves_plain_text_alone() {
     assert_eq!(sanitize_text("héllo 😀"), "héllo 😀");
@@ -207,6 +256,18 @@ fn only_table_and_csv_note_truncation_on_stderr() {
     assert_eq!(truncation_note(OutputFormat::Json, &cut), None);
     assert_eq!(truncation_note(OutputFormat::Jsonl, &cut), None);
     assert_eq!(truncation_note(OutputFormat::Csv, &complete), None);
+}
+
+#[test]
+fn csv_notes_further_result_sets() {
+    let mut cut = duplicate_ids();
+    cut.truncated_by = Some(TruncationReason::ResultSets);
+
+    assert_eq!(
+        truncation_note(OutputFormat::Csv, &cut).as_deref(),
+        Some("Truncated: the statement returned more result sets; only the first is shown.")
+    );
+    assert_eq!(completion(&cut), Err(FailureKind::Incomplete));
 }
 
 #[test]

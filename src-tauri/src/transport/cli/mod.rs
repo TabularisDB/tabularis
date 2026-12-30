@@ -92,6 +92,10 @@ fn truncation_note(format: OutputFormat, table: &OutputTable) -> Option<String> 
         TruncationReason::Driver => {
             "Truncated: the driver returned only part of the result.".to_string()
         }
+        TruncationReason::ResultSets => {
+            "Truncated: the statement returned more result sets; only the first is shown."
+                .to_string()
+        }
         TruncationReason::Value => {
             "Truncated: a binary value is only its 10 KiB preview.".to_string()
         }

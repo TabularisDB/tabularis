@@ -6,6 +6,8 @@
 
 use crate::drivers::common::MAX_BLOB_PREVIEW_SIZE;
 use crate::models::QueryResult;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -25,6 +27,9 @@ pub enum TruncationReason {
     Limit,
     /// The driver returned fewer rows than asked and reported more.
     Driver,
+    /// The statement returned more result sets (a MySQL `CALL`); only the
+    /// first is shown.
+    ResultSets,
     /// A binary value is only its 10 KiB preview.
     Value,
 }
@@ -44,11 +49,22 @@ pub struct OutputTable {
 
 impl OutputTable {
     /// Build the table from a driver result and the effective row limit.
+    /// A limit of 0 is no limit.
     pub fn from_query_result(result: QueryResult, limit: Option<u64>) -> Self {
+        let limit = limit.filter(|&limit| limit > 0);
         let driver_has_more =
             result.truncated || result.pagination.is_some_and(|page| page.has_more);
+        let more_result_sets = result
+            .additional_results
+            .is_some_and(|sets| !sets.is_empty());
         let (rows, cut_here) = keep_within_limit(result.rows, limit);
-        let truncated_by = truncation_reason(&rows, limit, cut_here, driver_has_more);
+        let at_limit = limit.is_some_and(|limit| rows.len() as u64 >= limit);
+        let cuts = Cuts {
+            limit: cut_here || (driver_has_more && at_limit),
+            driver: driver_has_more,
+            result_sets: more_result_sets,
+            value: rows.iter().flatten().any(is_blob_preview),
+        };
         Self {
             columns: result
                 .columns
@@ -58,7 +74,7 @@ impl OutputTable {
             row_count: rows.len(),
             rows,
             limit,
-            truncated_by,
+            truncated_by: cuts.reason(),
         }
     }
 }
@@ -73,33 +89,46 @@ fn keep_within_limit(mut rows: Vec<Vec<Value>>, limit: Option<u64>) -> (Vec<Vec<
     (rows, cut)
 }
 
-/// More rows at the limit are a limit cut; more rows below it, a driver cut.
-fn truncation_reason(
-    rows: &[Vec<Value>],
-    limit: Option<u64>,
-    cut_here: bool,
-    driver_has_more: bool,
-) -> Option<TruncationReason> {
-    let at_limit = limit.is_some_and(|limit| rows.len() as u64 >= limit);
-    if cut_here || (driver_has_more && at_limit) {
-        Some(TruncationReason::Limit)
-    } else if driver_has_more {
-        Some(TruncationReason::Driver)
-    } else if rows.iter().flatten().any(is_blob_preview) {
-        Some(TruncationReason::Value)
-    } else {
-        None
+/// Every way the output can be incomplete. More rows at the limit are a
+/// limit cut; more rows below it, a driver cut.
+struct Cuts {
+    limit: bool,
+    driver: bool,
+    result_sets: bool,
+    value: bool,
+}
+
+impl Cuts {
+    /// One reason, by a fixed priority: limit, driver, result sets, value.
+    fn reason(&self) -> Option<TruncationReason> {
+        [
+            (self.limit, TruncationReason::Limit),
+            (self.driver, TruncationReason::Driver),
+            (self.result_sets, TruncationReason::ResultSets),
+            (self.value, TruncationReason::Value),
+        ]
+        .into_iter()
+        .find_map(|(cut, reason)| cut.then_some(reason))
     }
 }
 
-/// A `BLOB:<size>:…` value larger than the preview holds only its first bytes.
+/// Only the driver's preview format: `BLOB:<size>:<mime>:<base64>` with a
+/// size above the preview and exactly the preview's bytes in the base64.
 fn is_blob_preview(value: &Value) -> bool {
     let Some(rest) = value.as_str().and_then(|text| text.strip_prefix("BLOB:")) else {
         return false;
     };
-    rest.split_once(':')
-        .and_then(|(size, _)| size.parse::<usize>().ok())
-        .is_some_and(|size| size > MAX_BLOB_PREVIEW_SIZE)
+    let mut parts = rest.splitn(3, ':');
+    let (Some(size), Some(mime), Some(data)) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    size.parse::<usize>()
+        .is_ok_and(|size| size > MAX_BLOB_PREVIEW_SIZE)
+        && !mime.is_empty()
+        && !mime.contains(char::is_whitespace)
+        && STANDARD
+            .decode(data)
+            .is_ok_and(|bytes| bytes.len() == MAX_BLOB_PREVIEW_SIZE)
 }
 
 /// Why a data command failed. The CLI exits with the code in this table:
@@ -112,7 +141,7 @@ fn is_blob_preview(value: &Value) -> bool {
 /// | 3 | `NotFoundOrDenied` | Connection not found or CLI access off, so a hidden connection looks missing |
 /// | 4 | `ExecutionFailed` | Connection or query failed |
 /// | 5 | `Incomplete` | What was written is valid, but rows or values were cut |
-/// | 130 | `Interrupted` | Interrupted by SIGINT (128 + signal) |
+/// | 130 | `Interrupted` | Reserved for commands that can be interrupted (SIGINT); nothing returns it yet |
 /// | 141 | `BrokenPipe` | The reader closed stdout (EPIPE): stop quietly, as `cat` does |
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FailureKind {
