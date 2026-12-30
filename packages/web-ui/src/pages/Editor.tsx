@@ -1730,8 +1730,16 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                       activeTab?.pkColumns,
                       activeTab?.columnMetadata,
                       activeTab?.result?.columns,
+                      activeCapabilities ?? activeDriver,
                   ),
-        [joinEdit, activeTab?.pkColumns, activeTab?.columnMetadata, activeTab?.result?.columns],
+        [
+            joinEdit,
+            activeTab?.pkColumns,
+            activeTab?.columnMetadata,
+            activeTab?.result?.columns,
+            activeCapabilities,
+            activeDriver,
+        ],
     );
 
     const selectionHasPending = useMemo(() => {
@@ -4931,6 +4939,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             currentTab.pkColumns,
                             currentTab.columnMetadata,
                             currentTab.result?.columns,
+                            activeCapabilities ?? activeDriver,
                         )?.columns;
                         nextOriginals = capturePendingOriginalValue(nextOriginals, {
                             rowKey: pkKey,
@@ -4972,7 +4981,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 };
             });
         },
-        [updateTab],
+        [updateTab, activeCapabilities, activeDriver],
     );
 
     const handleUndoGrid = useCallback(() => {

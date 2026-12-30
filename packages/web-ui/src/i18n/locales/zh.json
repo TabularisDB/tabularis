@@ -552,7 +552,7 @@
   },
   "mcp": {
     "title": "MCP 服务器集成",
-    "subtitle": "将 Tabularis 连接到 Claude Desktop、Cursor 等",
+    "subtitle": "将 Tabularis 连接到 Claude Desktop、Grok Build 等",
     "description": "模型上下文协议 (MCP) 允许 AI 助手（如 Claude）连接到您的本地工具。Tabularis 暴露了一个 MCP 服务器，让 AI 可以安全地读取数据库模式并执行查询。",
     "checking": "检查配置中...",
     "configPath": "配置文件",
