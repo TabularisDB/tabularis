@@ -214,6 +214,17 @@ describe('Editor tab context menu move actions (#1160)', () => {
         await user.keyboard('{Enter}');
         expect(mocks.reorderTab).toHaveBeenCalledExactlyOnceWith('middle', 0);
     });
+
+    it('scrolls the strip to the tab that was clicked', () => {
+        render(<Harness initialTabs={tabs} />);
+        const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView');
+        const last = document.querySelectorAll<HTMLElement>('[data-tab-id]')[tabs.length - 1];
+
+        fireEvent.click(last);
+
+        expect(scrollIntoView.mock.contexts).toContain(last);
+        scrollIntoView.mockRestore();
+    });
 });
 
 describe('Editor tab pinning (#1304)', () => {

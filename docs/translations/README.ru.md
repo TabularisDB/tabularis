@@ -347,8 +347,8 @@ tabularis --mcp
 - Claude Desktop
 - Claude Code
 - Codex
-- Cursor
-- Windsurf
+- Grok Build (Cursor)
+- Devin Desktop (Windsurf)
 - Antigravity
 
 По умолчанию запросы на чтение выполняются без подтверждения. Запись, изменения схемы и нераспознанные команды требуют одобрения в Tabularis. Их можно заблокировать, включив режим MCP «только чтение» для всех или отдельных подключений.

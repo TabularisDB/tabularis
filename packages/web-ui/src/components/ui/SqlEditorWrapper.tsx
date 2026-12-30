@@ -1,6 +1,6 @@
 import {useMonacoVimMode} from '@/hooks/useMonacoVimMode';
 import {VIM_STATUS_LINE_HEIGHT} from '@/utils/editorLayout';
-import React, {useRef, useCallback, useContext, useEffect, useState} from 'react';
+import React, {useRef, useCallback, useContext, useEffect, useMemo, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import type {OnMount, BeforeMount} from '@monaco-editor/react';
 import {MonacoEditor} from './LazyMonaco';
@@ -37,7 +37,10 @@ import type {DriverCapabilities} from '@/types/plugins';
 import {loadTableColumns} from '@/utils/sqlActions/tableColumns';
 import {
     expandWildcardsInEditor,
+    hideBuiltInRename,
     insertSemicolonsInEditor,
+    qualifyObjectNamesInEditor,
+    registerAliasRenameProvider,
     SQL_EDITOR_ACTIONS,
 } from '@/utils/sqlEditorActions';
 import {toSqlList} from '@/utils/editor';
@@ -68,6 +71,8 @@ import {
     type SqlDiagnosticsOptions,
     type SqlDiagnosticsTarget,
 } from '@/hooks/useSqlDiagnostics';
+import {useSqlSmells, type SqlSmellsOptions} from '@/hooks/useSqlSmells';
+import {disabledSmellRules} from '@/utils/sqlSmells/analyze';
 import {
     getEditorCursorStatus,
     isSameEditorCursorStatus,
@@ -134,6 +139,11 @@ interface SqlEditorWrapperProps {
      * aliases) as editor markers. Omit to leave the editor without them.
      */
     diagnostics?: SqlDiagnosticsOptions;
+    /**
+     * Marks advisory SQL smells, with quick-fixes, while the `sqlSmellsEnabled`
+     * setting is on. Omit to leave the editor without them.
+     */
+    smells?: boolean;
     /**
      * Authoritative relation metadata resolver and driver capabilities bound to
      * the consumer's exact connection/database/schema target for Format SQL
@@ -205,6 +215,7 @@ const SqlEditorInternal = ({
     bookmarks = false,
     cursorStatus = false,
     diagnostics,
+    smells = false,
     formatMetadata,
     inlineCompletion,
     editorKey,
@@ -396,6 +407,22 @@ const SqlEditorInternal = ({
     const togglePaletteRef = useRef(commandPaletteDispatch?.togglePalette);
     togglePaletteRef.current = commandPaletteDispatch?.togglePalette;
     const vimEnabled = settings.editorVimMode ?? false;
+    const smellsEnabled = smells && settings.sqlSmellsEnabled === true;
+    const smellCapabilities = formatMetadata?.capabilities;
+    const smellRulesSetting = settings.sqlSmellsDisabledRules;
+    const smellsOptions = useMemo<SqlSmellsOptions | undefined>(
+        () =>
+            smellsEnabled
+                ? {
+                      dialect,
+                      capabilities: smellCapabilities,
+                      disabledRules: disabledSmellRules(smellRulesSetting),
+                      getMetadata: () => formatMetadataRef.current ?? diagnosticsRef.current,
+                  }
+                : undefined,
+        [smellsEnabled, dialect, smellCapabilities, smellRulesSetting],
+    );
+    useSqlSmells(diagnosticsTarget, smellsOptions);
     const isRunShortcut = useCallback(
         (event: KeyboardEvent) =>
             ['run_query', 'run_query_editor', 'run_all', 'run_all_editor'].some((id) =>
@@ -755,6 +782,8 @@ const SqlEditorInternal = ({
                         'editor.action.clipboardCutAction',
                         'editor.action.clipboardCopyAction',
                         'editor.action.clipboardPasteAction',
+                        // "Rename alias" below runs it under its own name.
+                        'editor.action.rename',
                     ]);
                     return actions.filter((a) => !a.id || !builtIns.has(a.id));
                 };
@@ -955,6 +984,45 @@ const SqlEditorInternal = ({
                 const result = insertSemicolonsInEditor(ed, dialectRef.current);
                 if (result === 'unchanged') showToast(t('editor.insertSemicolonsNothing'));
             },
+        });
+
+        // Qualify bare columns with their table's alias, from the loaded columns.
+        editor.addAction({
+            id: SQL_EDITOR_ACTIONS.qualifyObjectNames,
+            label: t('editor.qualifyObjectNames'),
+            contextMenuGroupId: '1_modification',
+            contextMenuOrder: 1.53,
+            run: async (ed) => {
+                const result = await qualifyObjectNamesInEditor(
+                    ed,
+                    dialectRef.current,
+                    () => formatMetadataRef.current ?? diagnosticsRef.current,
+                );
+                if (result === 'unchanged') showToast(t('editor.qualifyObjectNamesNothing'));
+            },
+        });
+
+        // F2 renames an alias in the current statement through Monaco's rename input.
+        const aliasRename = registerAliasRenameProvider(monaco, editor, {
+            getDialect: () => dialectRef.current,
+            getCapabilities: () => formatMetadataRef.current?.capabilities,
+            messages: {
+                notAlias: t('editor.renameAliasNotAlias'),
+                unsafe: t('editor.renameAliasUnsafe'),
+                nameTaken: t('editor.renameAliasNameTaken'),
+                invalidName: t('editor.renameAliasInvalidName'),
+            },
+            notify: showToast,
+        });
+        editor.onDidDispose(() => aliasRename.dispose());
+        hideBuiltInRename(editor);
+        editor.addAction({
+            id: SQL_EDITOR_ACTIONS.renameAlias,
+            label: t('editor.renameAlias'),
+            contextMenuGroupId: '1_modification',
+            contextMenuOrder: 1.54,
+            keybindings: [monaco.KeyCode.F2],
+            run: (ed) => ed.getAction('editor.action.rename')?.run(),
         });
 
         // An explicit, undoable repair for hidden characters pasted from rich text.

@@ -20,13 +20,14 @@ function resolveKey(obj: Record<string, unknown>, path: string): string {
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
         t: (key: string, params?: Record<string, unknown>) => {
-            let text = resolveKey(en as unknown as Record<string, unknown>, key);
-            if (params) {
-                for (const [k, v] of Object.entries(params)) {
-                    text = text.replace(new RegExp(`\\{\\{${k}\\}\\}`, 'g'), String(v));
-                }
+            const text = resolveKey(en as unknown as Record<string, unknown>, key);
+            if (params?.skipInterpolation === true) {
+                return text;
             }
-            return text;
+            return text.replace(/\{\{(.*?)\}\}/g, (match, name: string) => {
+                const token = name.trim();
+                return params && Object.hasOwn(params, token) ? String(params[token]) : match;
+            });
         },
     }),
 }));
@@ -248,12 +249,23 @@ describe('MarkdownCell scalar interpolation', () => {
         fireEvent.keyDown(textarea, {key: 'Enter'});
         expect(onContentChange).toHaveBeenCalledWith('Total: {{value:cell_1.total}}');
 
+        expect(
+            screen.getByText(
+                'Type {{ to insert a SQL scalar: {{value:cell_1.column}} or {{value:alias.column}}',
+            ),
+        ).toBeInTheDocument();
+
         const helpBtn = screen.getByRole('button', {
             name: 'Toggle scalar reference syntax help',
         });
         fireEvent.click(helpBtn);
         expect(
             screen.getByText(/Reference a single-row SQL cell value in Markdown/),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByText(
+                'Example: {{value:cell_1.total}} or {{value:revenue_summary."total revenue"}}',
+            ),
         ).toBeInTheDocument();
     });
 });

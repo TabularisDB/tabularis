@@ -141,6 +141,25 @@ describe('read-only policy and the production guard', () => {
         expect(mocks.showAlert).toHaveBeenCalledWith('readOnly.writeBlocked', {kind: 'warning'});
     });
 
+    it('confirms a SELECT ... INTO behind a dollar-quoted string on a PostgreSQL plugin with its own ID', async () => {
+        mocks.connection.params.driver = 'custom-postgres-plugin';
+        mocks.connection.params.read_only = false;
+        mocks.connectionDataMap = {
+            connection: {capabilities: {sql_dialect: 'postgres'}},
+        };
+        const sql = "SELECT $$'$$ AS q INTO backup FROM notes -- '";
+        const {result} = renderHook(useProductionGuard, {wrapper});
+        // The unknown-dialect fallback would confirm the hidden INTO too. Only
+        // the PostgreSQL reading takes this E string for text, so no
+        // confirmation here shows the capabilities were used.
+        expect(await result.current('connection', "SELECT E'it\\'s INTO t'")).toBe(true);
+        expect(mocks.request).not.toHaveBeenCalled();
+
+        expect(await result.current('connection', sql)).toBe(true);
+        expect(mocks.request).toHaveBeenCalledWith('connection', 'Production', sql);
+        expect(mocks.showAlert).not.toHaveBeenCalled();
+    });
+
     it('preserves statement boundaries in batches when an earlier statement ends with a # comment', async () => {
         mocks.connection.params.driver = 'mysql';
         mocks.connection.params.read_only = false;

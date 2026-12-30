@@ -1391,8 +1391,8 @@
   .w-\[5\.5rem\] {
     width: 5.5rem;
   }
-  .w-\[5\.25rem\] {
-    width: 5.25rem;
+  .w-\[6\.75rem\] {
+    width: 6.75rem;
   }
   .w-\[8\.5rem\] {
     width: 8.5rem;
@@ -5565,6 +5565,14 @@
       }
     }
   }
+  .placeholder-shown\:pr-2 {
+    &:-moz-placeholder {
+      padding-right: calc(var(--spacing) * 2);
+    }
+    &:placeholder-shown {
+      padding-right: calc(var(--spacing) * 2);
+    }
+  }
   .empty\:hidden {
     &:empty {
       display: none;
@@ -7702,6 +7710,22 @@
       outline-color: var(--color-focus);
     }
   }
+  .\[\&_\[data-setting-match\]\]\:outline-2 {
+    & [data-setting-match] {
+      outline-style: var(--tw-outline-style);
+      outline-width: 2px;
+    }
+  }
+  .\[\&_\[data-setting-match\]\]\:outline-offset-2 {
+    & [data-setting-match] {
+      outline-offset: 2px;
+    }
+  }
+  .\[\&_\[data-setting-match\]\]\:outline-focus {
+    & [data-setting-match] {
+      outline-color: var(--color-focus);
+    }
+  }
   .\[\&_a\]\:cursor-pointer {
     & a {
       cursor: pointer;
@@ -8364,6 +8388,11 @@
     &::-webkit-outer-spin-button {
       -webkit-appearance: none;
               appearance: none;
+    }
+  }
+  .\[\&\:\:-webkit-search-cancel-button\]\:hidden {
+    &::-webkit-search-cancel-button {
+      display: none;
     }
   }
   .\[\&\>\*\:first-child\]\:mt-0 {

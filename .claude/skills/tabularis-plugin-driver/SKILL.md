@@ -5,9 +5,15 @@ description: "Use when creating or updating a Tabularis database driver plugin i
 
 # Tabularis Plugin Driver
 
-Use this skill when building or updating a database plugin for Tabularis.
+Use this skill when building or updating a database plugin while working inside this repository.
 
-The skill is optimized for this repository. Follow `AGENTS.md`, the files in `.rules/`, and the current plugin-system behavior in `src-tauri/src/plugins/` and `packages/web-ui/src/types/plugins.ts`.
+The skill is optimized for contributors with a `TabularisDB/tabularis` checkout. Follow `AGENTS.md`, the files in `.rules/`, and the current plugin-system behavior in `src-tauri/src/plugins/` and `packages/web-ui/src/types/plugins.ts`.
+
+## Scope and Alignment with the Public Skill
+
+- **This internal skill (`.claude/skills/tabularis-plugin-driver`)** activates inside a `TabularisDB/tabularis` checkout for contributor work that references repo-local files (`AGENTS.md`, `.rules/plugins.md`, `src-tauri/src/plugins/`, `packages/web-ui/src/types/plugins.ts`, GitNexus).
+- **The public skill (`skills/tabularis-plugin-development/SKILL.md`)** is independently installable into standalone external driver repositories (`npx skills add TabularisDB/tabularis --skill tabularis-plugin-development`), assumes no Tabularis checkout, and points only to maintained public documentation.
+- **Staying aligned:** whenever you update `.tabularium` manifest fields, capability flags, JSON-RPC methods, or `@tabularis/create-plugin` conventions in `plugins/PLUGIN_GUIDE.md`, `plugins/manifest.schema.json`, `packages/create-plugin/`, or `.rules/plugins.md`, review and update both skills together. Keep repo-local paths, `AGENTS.md`, `.rules/`, and GitNexus instructions out of the public skill.
 
 ## Goals
 
@@ -24,7 +30,7 @@ Prefer this structure for a new plugin repository:
 ```text
 plugin-root/
 ├── Cargo.toml
-├── manifest.json
+├── .tabularium           # canonical manifest (manifest.json is legacy fallback)
 ├── README.md
 ├── src/
 │   ├── main.rs
@@ -255,7 +261,7 @@ Before finishing:
 - `cargo test`
 - `cargo build --release`
 - smoke test at least one JSON-RPC request through stdin/stdout
-- verify `manifest.json` matches current Tabularis schema and capabilities
+- verify `.tabularium` (or legacy `manifest.json`) matches current Tabularis schema and capabilities
 - verify any advertised capability has corresponding handler behavior
 - verify unsupported operations return clear errors
 

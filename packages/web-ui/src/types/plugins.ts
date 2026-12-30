@@ -133,10 +133,15 @@ export interface DriverCapabilities {
     readonly?: boolean;
     /** Implements the protected execute_read_only_query RPC. Defaults to false. */
     read_only_queries?: boolean;
+    /** A readonly driver supports literal SET/RESET SESSION scoped to an editor session. Defaults to false. */
+    readonly_session_properties?: boolean;
     /** Supports the editor's Manual commit mode: a tab's statements share one
      * transaction until Commit or Rollback, and the driver reports when it
      * ends. Without it the editor stays in auto-commit. Defaults to false. */
     manual_commit?: boolean;
+    /** Lets the user undo an approved MCP `UPDATE` or `DELETE`. Requires
+     * `manual_commit` and `sql_dialect: "postgres"`. Defaults to false. */
+    write_undo?: boolean;
     /** Implements the lossless `read_rows`, `insert_records` and `release_session` RPCs, so tables can be copied row by row to or from this driver. Requires `sql_dialect: "postgres"`. Defaults to false. */
     table_copy?: boolean;
     /** Guarantees single-connection atomic transactional batch execution (`execute_transactional_batch`). Defaults to false. */

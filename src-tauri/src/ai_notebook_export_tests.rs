@@ -31,6 +31,8 @@ mod tests {
             approval_id: None,
             preview_sql: None,
             preview_stale: None,
+            undo: None,
+            undo_of: None,
         }
     }
 
@@ -163,6 +165,21 @@ mod tests {
         assert_eq!(nb.cells[2].cell_type, "markdown");
         assert!(nb.cells[2].content.contains("describe_table"));
         assert_eq!(nb.cells[3].cell_type, "sql");
+    }
+
+    #[test]
+    fn export_keeps_object_browsing_as_context() {
+        let tmp = TempDir::new().unwrap();
+        for (id, tool) in [("1", "list_schemas"), ("2", "list_objects")] {
+            let time = format!("2026-04-24T10:00:0{id}Z");
+            append(tmp.path(), ev(id, "s", tool, &time, None, "dev"));
+        }
+        let nb = export_session_in(tmp.path(), "s", None).unwrap();
+        assert_eq!(nb.cells.len(), 3);
+        for (cell, tool) in nb.cells[1..].iter().zip(["list_schemas", "list_objects"]) {
+            assert_eq!(cell.cell_type, "markdown");
+            assert!(cell.content.contains(tool));
+        }
     }
 
     #[test]

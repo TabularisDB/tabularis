@@ -347,8 +347,8 @@ tabularis --mcp
 - Claude Desktop
 - Claude Code
 - Codex
-- Cursor
-- Windsurf
+- Grok Build (Cursor)
+- Devin Desktop (Windsurf)
 - Antigravity
 
 기본 설정에서는 읽기 쿼리를 확인 없이 실행합니다. 쓰기, 스키마 변경 및 분류할 수 없는 구문은 Tabularis에서 승인해야 합니다. MCP 읽기 전용 모드를 전체 또는 연결별로 켜면 이러한 작업을 차단할 수 있습니다.

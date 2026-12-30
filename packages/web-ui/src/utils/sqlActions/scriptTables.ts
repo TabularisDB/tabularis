@@ -1,13 +1,14 @@
 import type {RelationRequest} from '@/utils/sqlDiagnostics';
 import type {QuoteRule} from '@/utils/sqlSplitter';
 import type {TextRange} from './textEdits';
-import {findClosingParen, isSymbol, isWord, tokenName, type SqlToken} from './tokens';
-
-/** One statement of the script and its tokens. */
-export interface TokenizedStatement {
-    range: TextRange;
-    tokens: SqlToken[];
-}
+import {
+    findClosingParen,
+    isSymbol,
+    isWord,
+    tokenName,
+    type SqlToken,
+    type TokenizedStatement,
+} from './tokens';
 
 /** Whether `table`, written at `offset`, names a table the script defines itself. */
 export type LocalTableChecker = (table: RelationRequest, offset: number) => boolean;
@@ -38,22 +39,35 @@ function skipSearchCycle(tokens: readonly SqlToken[], k: number): number {
     return idx;
 }
 
+/**
+ * The CTE list of the `WITH` at `withIdx`: its name tokens, the index of the
+ * `(` that opens each body, and the index after the list.
+ */
+export function readCteList(
+    tokens: readonly SqlToken[],
+    withIdx: number,
+): {names: SqlToken[]; bodies: number[]; end: number} {
+    const names: SqlToken[] = [];
+    const bodies: number[] = [];
+    let k = isWord(tokens[withIdx + 1], 'RECURSIVE') ? withIdx + 2 : withIdx + 1;
+    for (;;) {
+        const body = findCteBody(tokens, k + 1);
+        if (!isNameToken(tokens[k]) || body === -1) return {names, bodies, end: k};
+        names.push(tokens[k]);
+        bodies.push(body);
+        k = skipSearchCycle(tokens, findClosingParen(tokens, body) + 1);
+        if (!isSymbol(tokens[k], ',')) return {names, bodies, end: k};
+        k += 1;
+    }
+}
+
 /** CTE names: `WITH [RECURSIVE] name [(cols)] AS [[NOT] MATERIALIZED] (...), ...`. */
 export function findCteNames(tokens: readonly SqlToken[], rules: readonly QuoteRule[]): string[] {
-    const names: string[] = [];
-    tokens.forEach((token, idx) => {
-        if (!isWord(token, 'WITH')) return;
-        let k = isWord(tokens[idx + 1], 'RECURSIVE') ? idx + 2 : idx + 1;
-        for (;;) {
-            const body = findCteBody(tokens, k + 1);
-            if (!isNameToken(tokens[k]) || body === -1) return;
-            names.push(tokenName(tokens[k], rules));
-            k = skipSearchCycle(tokens, findClosingParen(tokens, body) + 1);
-            if (!isSymbol(tokens[k], ',')) return;
-            k += 1;
-        }
-    });
-    return names;
+    return tokens.flatMap((token, idx) =>
+        isWord(token, 'WITH')
+            ? readCteList(tokens, idx).names.map((name) => tokenName(name, rules))
+            : [],
+    );
 }
 
 /** The table a `CREATE [TEMPORARY] TABLE [IF NOT EXISTS] [schema.]name` statement creates. */
@@ -77,10 +91,9 @@ export function findCreatedTable(
     return k > start ? {name, schema: tokenName(tokens[k - 2], rules)} : {name};
 }
 
-/** Same name, and same schema when both name one. */
-function sameTable(a: RelationRequest, b: RelationRequest): boolean {
-    const same = (x?: string, y?: string) => x?.toLowerCase() === y?.toLowerCase();
-    return same(a.name, b.name) && (!a.schema || !b.schema || same(a.schema, b.schema));
+/** Two schemas match when they are equal, or when either is not written. */
+function sameSchema(a?: string, b?: string): boolean {
+    return !a || !b || a.toLowerCase() === b.toLowerCase();
 }
 
 const lowerSet = (names: readonly string[]) => new Set(names.map((name) => name.toLowerCase()));
@@ -100,17 +113,37 @@ export function createLocalTableChecker(
         range,
         ctes: lowerSet(findCteNames(tokens, rules)),
     }));
-    const created = statements.flatMap(({range, tokens}) => {
+    // Each created table, by name, with the offsets where it starts to exist.
+    const created = new Map<string, Array<{schema?: string; from: number}>>();
+    for (const {range, tokens} of statements) {
         const table = findCreatedTable(tokens, rules);
-        return table ? [{table, from: range.end}] : [];
-    });
+        if (!table) continue;
+        const name = table.name.toLowerCase();
+        created.set(name, [...(created.get(name) ?? []), {schema: table.schema, from: range.end}]);
+    }
     return (table, offset) => {
         const name = table.name.toLowerCase();
-        if (created.some((entry) => offset >= entry.from && sameTable(entry.table, table))) {
+        const entries = created.get(name) ?? [];
+        if (
+            entries.some((entry) => offset >= entry.from && sameSchema(entry.schema, table.schema))
+        ) {
             return true;
         }
         if (table.schema) return false;
-        const scope = scopes.find(({range}) => offset >= range.start && offset < range.end);
-        return inherited.has(name) || Boolean(scope?.ctes.has(name));
+        return inherited.has(name) || Boolean(findScope(scopes, offset)?.ctes.has(name));
     };
+}
+
+/** The scope whose range holds `offset`, by binary search: scopes are in text order. */
+function findScope<T extends {range: TextRange}>(scopes: readonly T[], offset: number) {
+    let low = 0;
+    let high = scopes.length - 1;
+    while (low <= high) {
+        const mid = (low + high) >> 1;
+        const {range} = scopes[mid];
+        if (offset < range.start) high = mid - 1;
+        else if (offset >= range.end) low = mid + 1;
+        else return scopes[mid];
+    }
+    return undefined;
 }

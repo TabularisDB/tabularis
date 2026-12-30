@@ -2575,8 +2575,10 @@ async fn list_databases(
         crate::application::tunnels::expand_connection_params(runtime, &request.params)?;
     expanded.connection_id = request.connection_id;
     let runtime_for_tunnel = runtime.clone();
-    let resolved = tokio::task::spawn_blocking(move || {
-        crate::application::tunnels::resolve_connection_params(
+    // The lease is held until the listing is done, so a Docker relay whose
+    // saved connections all disconnected stops once it returns.
+    let (resolved, _relay_lease) = tokio::task::spawn_blocking(move || {
+        crate::application::tunnels::resolve_connection_params_with_lease(
             &runtime_for_tunnel,
             &expanded,
             session_id,
@@ -2844,19 +2846,19 @@ async fn test_connection_inner(
     {
         resolved.password = Some(String::new());
     }
-    // A reused tunnel may hold the failure of an earlier attempt; only one
-    // recorded during this probe explains its error.
-    if let Some(port) = resolved.port.filter(|_| tunnel_step.is_some()) {
-        crate::ssh_tunnel::take_forward_error(port);
-    }
+    // A reused tunnel may hold the failure of an earlier attempt; snapshot the
+    // current sequence so only a failure recorded during this probe explains it
+    // without erasing a pending error for a concurrent dial.
+    let forward_error_cursor = resolved
+        .port
+        .filter(|_| tunnel_step.is_some() && resolved.socks5_proxy_port.is_none())
+        .map(|port| (port, crate::ssh_tunnel::current_forward_error_seq(port)));
     driver.test_connection(&resolved).await.map_err(|error| {
         // Through an SSH tunnel the client only sees its socket close; the
         // tunnel knows why. A SOCKS5 tunnel reports it to the client itself.
-        let error = match resolved
-            .port
-            .filter(|_| tunnel_step.is_some() && resolved.socks5_proxy_port.is_none())
-            .and_then(crate::ssh_tunnel::take_forward_error)
-        {
+        let error = match forward_error_cursor.and_then(|(port, after_seq)| {
+            crate::ssh_tunnel::read_forward_error_since(port, after_seq)
+        }) {
             Some(reason) => format!("{reason}\n{error}"),
             None => error,
         };

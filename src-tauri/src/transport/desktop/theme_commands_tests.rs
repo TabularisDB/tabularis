@@ -72,7 +72,9 @@ async fn a_contended_theme_lock_is_waited_for_off_the_calling_thread() {
     );
 
     let held = OpenOptions::new().write(true).open(&lock_path).unwrap();
-    FileExt::try_lock_exclusive(&held).unwrap();
+    // Wait for the lock instead of trying it once: a process that another test
+    // starts can keep the one just released for a moment (see `LOCK_GRACE`).
+    FileExt::lock_exclusive(&held).unwrap();
     // Only a task on the calling thread can let go of the lock, so the delete
     // can get it only if that thread is free while the delete waits.
     let holder = tokio::spawn(async move { drop(held) });
