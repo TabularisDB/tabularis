@@ -9106,6 +9106,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             <DocumentView
                                                 columns={activeTab.result.columns}
                                                 rows={activeTab.result.rows}
+                                                tableName={activeTab.activeTable}
+                                                connectionId={activeConnectionId}
                                             />
                                         </div>
                                     ) : (

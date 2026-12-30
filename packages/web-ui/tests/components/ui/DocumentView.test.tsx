@@ -1,7 +1,15 @@
-import {describe, it, expect} from 'vitest';
+import {beforeEach, describe, it, expect, vi} from 'vitest';
 import {fireEvent, render, screen, within} from '@testing-library/react';
 import {DocumentView} from '@/components/ui/DocumentView';
 import {DOCUMENT_RENDER_LIMIT} from '@/utils/documentView';
+import {MASKED_PLACEHOLDER} from '@/utils/columnMasking';
+
+const settings = vi.hoisted(() => ({current: {} as Record<string, unknown>}));
+vi.mock('@/hooks/useSettings', () => ({useSettings: () => ({settings: settings.current})}));
+
+beforeEach(() => {
+    settings.current = {};
+});
 
 const columns = ['_id', 'name', 'owners', 'attributes', 'assets', 'note'];
 
@@ -139,5 +147,84 @@ describe('DocumentView', () => {
         expect(
             screen.queryByRole('button', {name: 'documentView.showMore'}),
         ).not.toBeInTheDocument();
+    });
+
+    describe('sensitive fields', () => {
+        const SECRET = 'ana@example.com';
+        const user = {email: SECRET, city: 'Porto', contacts: [{email: SECRET, kind: 'work'}]};
+        const renderUser = (props: {tableName?: string; connectionId?: string} = {}) =>
+            render(
+                <DocumentView
+                    columns={Object.keys(user)}
+                    rows={[Object.values(user)]}
+                    tableName="users"
+                    connectionId="conn-1"
+                    {...props}
+                />,
+            );
+
+        const openContact = () => {
+            fireEvent.click(screen.getByRole('button', {name: 'documentView.expand'}));
+            fireEvent.click(screen.getByRole('button', {name: 'documentView.expand'}));
+        };
+
+        it('masks them by default and leaves the others readable', () => {
+            const {container} = renderUser();
+            expect(screen.getByText(MASKED_PLACEHOLDER)).toBeInTheDocument();
+            expect(screen.getByText('"Porto"')).toBeInTheDocument();
+            expect(container.innerHTML).not.toContain(SECRET);
+        });
+
+        it('masks them inside nested objects and arrays', () => {
+            const {container} = renderUser();
+            openContact();
+            expect(screen.getByText('"work"')).toBeInTheDocument();
+            expect(screen.getAllByText(MASKED_PLACEHOLDER)).toHaveLength(2);
+            expect(container.innerHTML).not.toContain(SECRET);
+        });
+
+        it('keeps a long value out of the tooltip', () => {
+            const long = 'x'.repeat(5000);
+            const {container} = render(<DocumentView columns={['password']} rows={[[long]]} />);
+            expect(screen.getByText(MASKED_PLACEHOLDER)).toBeInTheDocument();
+            expect(container.innerHTML).not.toContain('xxx');
+        });
+
+        it('does not let a masked object be opened', () => {
+            const {container} = render(
+                <DocumentView columns={['password']} rows={[[{hash: 'abc123'}]]} />,
+            );
+            expect(screen.queryByRole('button')).not.toBeInTheDocument();
+            expect(container.innerHTML).not.toContain('abc123');
+        });
+
+        it('shows everything when masking is off', () => {
+            settings.current = {columnMaskingEnabled: false};
+            renderUser();
+            expect(screen.getByText(`"${SECRET}"`)).toBeInTheDocument();
+            expect(screen.queryByText(MASKED_PLACEHOLDER)).not.toBeInTheDocument();
+        });
+
+        it('follows the overrides of its connection, nested paths included', () => {
+            settings.current = {
+                columnMaskingOverrides: {
+                    'conn-1': {include: ['users.city'], exclude: ['users.contacts.email']},
+                },
+            };
+            const {container} = renderUser();
+            // `email` by pattern, `city` by override.
+            expect(screen.getAllByText(MASKED_PLACEHOLDER)).toHaveLength(2);
+            expect(container.innerHTML).not.toContain('Porto');
+            openContact();
+            expect(screen.getByText(`"${SECRET}"`)).toBeInTheDocument();
+        });
+
+        it('ignores the overrides of another connection', () => {
+            settings.current = {
+                columnMaskingOverrides: {'conn-1': {include: ['users.city'], exclude: []}},
+            };
+            renderUser({connectionId: 'conn-2'});
+            expect(screen.getByText('"Porto"')).toBeInTheDocument();
+        });
     });
 });

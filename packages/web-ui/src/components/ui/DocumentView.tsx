@@ -15,15 +15,23 @@ import {
     formatExtendedScalar,
     type ExtendedScalarKind,
 } from '@/utils/extendedJson';
+import {MASKED_PLACEHOLDER} from '@/utils/columnMasking';
+import {useFieldMasking, type IsFieldMasked} from '@/hooks/useFieldMasking';
 
 interface DocumentViewProps {
     columns: readonly string[];
     rows: readonly (readonly unknown[])[];
+    /** Table and connection the rows come from, for the per-connection masking overrides. */
+    tableName?: string | null;
+    connectionId?: string | null;
 }
 
 interface FieldProps {
     name: string;
+    /** Dotted path in the document, without array indexes (`contacts.email`). */
+    path: string;
     value: unknown;
+    isMasked: IsFieldMasked;
 }
 
 const PLAIN_CLASS = {
@@ -93,9 +101,20 @@ function FieldName({name}: {name: string}) {
 }
 
 /** One `name: value` line. Objects and arrays fold; their children render only once opened. */
-function Field({name, value}: FieldProps) {
+function Field({name, path, value, isMasked}: FieldProps) {
     const {t} = useTranslation();
     const [open, setOpen] = useState(false);
+
+    // The value of a masked field never reaches the page, not even to be opened or in a tooltip.
+    if (isMasked(name, path)) {
+        return (
+            <div className={ROW_CLASS}>
+                <span className="w-3 shrink-0" aria-hidden="true" />
+                <FieldName name={name} />
+                <span className="select-none tracking-widest text-muted">{MASKED_PLACEHOLDER}</span>
+            </div>
+        );
+    }
 
     if (!isNestedValue(value) || asExtendedScalar(value)) {
         return (
@@ -133,7 +152,13 @@ function Field({name, value}: FieldProps) {
             {open && (
                 <div className="ml-[9px] border-l border-default pl-2">
                     {nestedEntries(value).map(([childName, childValue]) => (
-                        <Field key={childName} name={childName} value={childValue} />
+                        <Field
+                            key={childName}
+                            name={childName}
+                            path={Array.isArray(value) ? path : `${path}.${childName}`}
+                            value={childValue}
+                            isMasked={isMasked}
+                        />
                     ))}
                 </div>
             )}
@@ -144,13 +169,14 @@ function Field({name, value}: FieldProps) {
 interface DocumentCardProps {
     columns: readonly string[];
     row: readonly unknown[];
+    isMasked: IsFieldMasked;
 }
 
-const DocumentCard = memo(function DocumentCard({columns, row}: DocumentCardProps) {
+const DocumentCard = memo(function DocumentCard({columns, row, isMasked}: DocumentCardProps) {
     return (
         <div role="listitem" className="rounded-md border border-default bg-elevated px-2.5 py-2">
             {rowToDocument(columns, row).map(([name, value]) => (
-                <Field key={name} name={name} value={value} />
+                <Field key={name} name={name} path={name} value={value} isMasked={isMasked} />
             ))}
         </div>
     );
@@ -158,10 +184,12 @@ const DocumentCard = memo(function DocumentCard({columns, row}: DocumentCardProp
 
 /**
  * Read-only document list for document databases: each row is one document,
- * fields on their own lines, objects and arrays folded until opened.
+ * fields on their own lines, objects and arrays folded until opened. Masked fields stay masked;
+ * revealing them is up to the grid.
  */
-export function DocumentView({columns, rows}: DocumentViewProps) {
+export function DocumentView({columns, rows, tableName, connectionId}: DocumentViewProps) {
     const {t} = useTranslation();
+    const isMasked = useFieldMasking(tableName, connectionId);
     const [limit, setLimit] = useState(DOCUMENT_RENDER_LIMIT);
     const shown = rows.slice(0, limit);
     const hidden = rows.length - shown.length;
@@ -177,7 +205,7 @@ export function DocumentView({columns, rows}: DocumentViewProps) {
             className="h-full select-text space-y-1.5 overflow-auto bg-base p-2 font-mono text-[12px]"
         >
             {shown.map((row, index) => (
-                <DocumentCard key={index} columns={columns} row={row} />
+                <DocumentCard key={index} columns={columns} row={row} isMasked={isMasked} />
             ))}
             {hidden > 0 && (
                 <button
