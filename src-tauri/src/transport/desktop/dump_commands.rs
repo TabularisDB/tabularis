@@ -1,7 +1,12 @@
 use crate::application::connection_files::GeneratedFile;
+use crate::application::data_compare;
 use crate::application::database_transfers::{self, DumpDestination, ImportSource, JobKind};
 use crate::application::table_row_transfers::{self, TableTransferPlan, TableTransferResult};
 use crate::application::table_transfers;
+use crate::data_compare::model::{
+    CompareRow, CompareRowRequest, CompareRowsPage, CompareRowsRequest, CompareScript,
+    CompareScriptRequest, DataComparePlan, DataCompareRequest, DataCompareResult,
+};
 use crate::dump_commands::*;
 use crate::runtime::RuntimeContext;
 use crate::table_transfer::{TableTransferCapabilities, TableTransferRequest};
@@ -118,6 +123,72 @@ pub async fn cancel_table_transfer(
     transfer_id: String,
 ) -> Result<(), String> {
     table_row_transfers::cancel(state.inner(), None, &transfer_id)
+}
+
+#[tauri::command]
+pub async fn plan_data_compare<R: Runtime>(
+    window: Window<R>,
+    runtime: State<'_, RuntimeContext>,
+    request: DataCompareRequest,
+) -> Result<DataComparePlan, String> {
+    crate::transport::desktop::commands::in_caller_window(&window, async move {
+        data_compare::plan(runtime.inner(), None, request).await
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn run_data_compare<R: Runtime>(
+    window: Window<R>,
+    runtime: State<'_, RuntimeContext>,
+    state: State<'_, std::sync::Arc<DumpCancellationState>>,
+    request: DataCompareRequest,
+) -> Result<DataCompareResult, String> {
+    crate::transport::desktop::commands::in_caller_window(&window, async move {
+        data_compare::run(runtime.inner(), &state.data_compares, None, request).await
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn cancel_data_compare(
+    state: State<'_, std::sync::Arc<DumpCancellationState>>,
+    compare_id: String,
+) -> Result<(), String> {
+    state.data_compares.cancel(None, &compare_id)
+}
+
+#[tauri::command]
+pub async fn get_data_compare_rows(
+    state: State<'_, std::sync::Arc<DumpCancellationState>>,
+    request: CompareRowsRequest,
+) -> Result<CompareRowsPage, String> {
+    data_compare::rows(&state.data_compares, None, &request)
+}
+
+#[tauri::command]
+pub async fn get_data_compare_row(
+    state: State<'_, std::sync::Arc<DumpCancellationState>>,
+    request: CompareRowRequest,
+) -> Result<CompareRow, String> {
+    data_compare::row(&state.data_compares, None, &request)
+}
+
+#[tauri::command]
+pub async fn build_data_compare_script(
+    state: State<'_, std::sync::Arc<DumpCancellationState>>,
+    request: CompareScriptRequest,
+) -> Result<CompareScript, String> {
+    data_compare::script(&state.data_compares, None, request).await
+}
+
+#[tauri::command]
+pub async fn release_data_compare(
+    state: State<'_, std::sync::Arc<DumpCancellationState>>,
+    compare_id: String,
+) -> Result<(), String> {
+    state.data_compares.release(None, &compare_id);
+    Ok(())
 }
 
 #[tauri::command]

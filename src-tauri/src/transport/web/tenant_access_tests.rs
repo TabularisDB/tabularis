@@ -981,6 +981,13 @@ async fn database_override_schema_routing_and_table_transfer_escape() {
         .put_grant("tenant-a", "alice", &conn_multi, Some(vec!["app_prod"]))
         .await;
     harness.put_grant("tenant-b", "bob", &conn_b, None).await;
+    // Its default database isn't one of the granted ones.
+    let conn_default = harness
+        .provision_connection("escape-default", "fake_tenant_schemaless", json!("billing"))
+        .await;
+    harness
+        .put_grant("tenant-a", "alice", &conn_default, Some(vec!["app_prod"]))
+        .await;
 
     let (alice_cookie, alice_csrf, _) = harness.sign_in(Some("tenant-a"), "alice").await;
 
@@ -1074,6 +1081,72 @@ async fn database_override_schema_routing_and_table_transfer_escape() {
         .unwrap();
     let body: Value = serde_json::from_slice(&body_bytes).unwrap();
     assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED, "{body}");
+
+    // Every comparison command names both sides, and both are checked.
+    let compare = json!({
+        "compareId": "c",
+        "sourceConnectionId": conn_a,
+        "sourceDatabase": "app_prod",
+        "targetConnectionId": conn_b,
+        "targetDatabase": "billing"
+    });
+    let mut tables = compare.clone();
+    tables["sourceTable"] = json!("orders");
+    tables["targetTable"] = json!("orders");
+    let mut disallowed = tables.clone();
+    disallowed["targetConnectionId"] = json!(conn_a);
+    disallowed["targetDatabase"] = json!("postgres");
+    // A comparison reads the default database whatever `schema` says, so a
+    // granted name there doesn't open it.
+    let default_database = json!({
+        "sourceConnectionId": conn_default,
+        "sourceSchema": "app_prod",
+        "sourceTable": "orders",
+        "targetConnectionId": conn_multi,
+        "targetDatabase": "app_prod",
+        "targetTable": "orders"
+    });
+    for (command, request) in [
+        ("plan_data_compare", default_database.clone()),
+        ("run_data_compare", default_database),
+        ("plan_data_compare", tables.clone()),
+        ("run_data_compare", tables),
+        ("plan_data_compare", disallowed),
+        (
+            "get_data_compare_rows",
+            json!({"compare": compare, "kinds": ["insert"], "offset": 0, "limit": 1}),
+        ),
+        ("get_data_compare_row", json!({"compare": compare, "id": 0})),
+        (
+            "build_data_compare_script",
+            json!({"compare": compare, "selection": {}, "transaction": true}),
+        ),
+    ] {
+        let resp = dispatcher
+            .dispatch_with_principal(
+                command,
+                super::rpc::RequestId("compare-cross-tenant".into()),
+                &json_headers,
+                axum::body::Bytes::from(serde_json::to_vec(&json!({"request": request})).unwrap()),
+                Some(sid),
+                AuthorizationLevel::Sensitive,
+                Some(alice.clone()),
+            )
+            .await;
+        assert_eq!(
+            resp.status(),
+            axum::http::StatusCode::FORBIDDEN,
+            "{command}"
+        );
+        let body_bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&body_bytes).unwrap();
+        assert_eq!(
+            body["error"]["code"], TENANT_ACCESS_DENIED,
+            "{command}: {body}"
+        );
+    }
 
     // Disallowed sourceDatabase -> 403 tenant_access_denied
     let resp = dispatcher

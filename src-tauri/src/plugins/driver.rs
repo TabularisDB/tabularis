@@ -334,13 +334,15 @@ impl PluginProcess {
 
             let mut stdin = child.stdin.take().expect("Failed to open stdin");
             let stdout = child.stdout.take().expect("Failed to open stdout");
-            let mut reader = BufReader::new(stdout);
+            // `next_line` keeps a partial line when another branch of the
+            // `select!` below wins; `read_line` would lose it, and with it
+            // the reply.
+            let mut replies = BufReader::new(stdout).lines();
 
             let mut pending_requests: HashMap<
                 u64,
                 oneshot::Sender<Result<Value, PluginCallError>>,
             > = HashMap::new();
-            let mut line_buf = String::new();
             let mut shutting_down = false;
             let mut shutdown_deadline: Option<tokio::time::Instant> = None;
             let mut channel_drained = false;
@@ -426,14 +428,14 @@ impl PluginProcess {
                             }
                         }
                     }
-                    line_result = reader.read_line(&mut line_buf) => {
+                    line_result = replies.next_line() => {
                         match line_result {
-                            Ok(0) => {
+                            Ok(None) => {
                                 log::error!("Plugin process exited unexpectedly");
                                 break;
                             }
-                            Ok(_) => {
-                                match serde_json::from_str::<JsonRpcResponse>(&line_buf) {
+                            Ok(Some(line)) => {
+                                match serde_json::from_str::<JsonRpcResponse>(&line) {
                                     Ok(JsonRpcResponse::Success { result, id, .. }) => {
                                         if let Some(tx) = id.and_then(|id| pending_requests.remove(&id)) {
                                             let _ = tx.send(Ok(result));
@@ -455,7 +457,6 @@ impl PluginProcess {
                                         log::error!("Failed to parse plugin response: {}", e);
                                     }
                                 }
-                                line_buf.clear();
                             }
                             Err(e) => {
                                 log::error!("Failed to read from plugin stdout: {}", e);

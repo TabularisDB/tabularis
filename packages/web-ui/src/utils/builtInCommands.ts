@@ -19,6 +19,7 @@ interface BuiltInCommandLabels {
     countRows: string;
     exportTableToSql?: string;
     importTableFromSql?: string;
+    compareData?: string;
     navigationCategory: string;
     connectionCategory: string;
     editorCategory: string;
@@ -262,6 +263,22 @@ export function createBuiltInCommandItems(
                 id: 'table.import-from-sql',
                 label: labels.importTableFromSql,
                 execute: importTable.run,
+            },
+        });
+    }
+    const compareData = tableTransfer?.compareData;
+    if (compareData && labels.compareData) {
+        items.push({
+            id: 'table.compare-data',
+            title: labels.compareData,
+            description: compareData.description,
+            group: labels.tableCategory,
+            keywords: ['compare', 'data', 'diff', 'difference', 'sync', 'table', 'rows'],
+            icon: 'command',
+            primaryAction: {
+                id: 'table.compare-data',
+                label: labels.compareData,
+                execute: compareData.run,
             },
         });
     }

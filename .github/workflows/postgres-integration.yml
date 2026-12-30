@@ -92,6 +92,14 @@ jobs:
           TABULARIS_TEST_PSQL: psql postgresql://postgres:password@127.0.0.1:54320/testdb
         run: cargo test --test postgres_plugin_table_copy -- --include-ignored
 
+      # The comparison with MySQL needs its server too, and is skipped here.
+      - name: Compare data through the plugin
+        working-directory: src-tauri
+        env:
+          RUST_TEST_THREADS: "1"
+          TABULARIS_TEST_PSQL: psql postgresql://postgres:password@127.0.0.1:54320/testdb
+        run: cargo test --test postgres_plugin_data_compare -- --include-ignored
+
       - name: Import row modes through the plugin
         working-directory: src-tauri
         env:

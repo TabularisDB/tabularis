@@ -70,6 +70,8 @@ pub struct Reference {
     /// Columns of `ref_table`, in the same order as `columns`.
     pub ref_columns: Vec<String>,
     pub action: DeleteAction,
+    /// What happens when the referenced columns change instead: `ON UPDATE`.
+    pub on_update: DeleteAction,
     /// The driver reported an `ON DELETE` rule for this constraint.
     pub reported: bool,
 }
@@ -107,6 +109,7 @@ pub fn group_references(
                     .or_else(|| schema.map(str::to_string)),
                 ref_columns: fks.iter().map(|fk| fk.ref_column.clone()).collect(),
                 action: parse_action(first.on_delete.as_deref()),
+                on_update: parse_action(first.on_update.as_deref()),
                 reported: first.on_delete.is_some(),
             }
         })

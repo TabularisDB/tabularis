@@ -1,4 +1,12 @@
-import {useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef} from 'react';
+import {
+    useState,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useCallback,
+    useRef,
+    useSyncExternalStore,
+} from 'react';
 import type {ReactNode} from 'react';
 import type {Tab, SchemaCache, TableSchema, QueryResultEntry} from '@/types/editor';
 import {EditorContext, type AddTabOptions} from './EditorContext';
@@ -46,6 +54,8 @@ import {
     insertReopenedTab,
     type ClosedTabsByConnection,
 } from '@/utils/closedTabs';
+import {getTabRequest, subscribeTabRequests, takeTabRequest} from '@/utils/tabRequests';
+import {forgetCompareSessions} from '@/utils/dataCompareStore';
 import {createNotebookFromState, evictFromCache, flushAllPendingSaves} from '@/utils/notebookStore';
 import {flushPendingEditorChanges} from '@/utils/pendingEditorChanges';
 import {useTransactionGuard} from '@/hooks/useTransactionGuard';
@@ -172,9 +182,9 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
     // chart views, hidden columns and SQL bookmarks. The list cleared with no active connection
     // is skipped: disconnect and a failed health check release in the backend,
     // and a detached window reopens the same tabs and continues them. Column
-    // orders, pinned results and bookmarks go with the tabs in that case too: they
-    // belong to this window, which the saved tabs do not keep, and nothing else
-    // would drop them.
+    // orders, pinned results, bookmarks and comparisons go with the tabs in that
+    // case too: they belong to this window, which the saved tabs do not keep, and
+    // nothing else would drop them.
     const releasedFromTabsRef = useRef<Tab[]>([]);
     useEffect(() => {
         const previous = releasedFromTabsRef.current;
@@ -184,6 +194,10 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
         forgetColumnOrders(closed.map((tab) => tab.id));
         forgetPinnedResults(closed.map((tab) => tab.id));
         forgetSqlBookmarks(closed.map((tab) => tab.id));
+        forgetCompareSessions(
+            client,
+            closed.map((tab) => tab.id),
+        );
         if (!activeConnectionId) return;
         forgetResultChartStates(closed.map((tab) => tab.id));
         forgetHiddenColumns(closed.map((tab) => tab.id));
@@ -528,6 +542,13 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
     useEffect(() => {
         resolvePendingNotebook();
     }, [resolvePendingNotebook]);
+
+    // A tab asked for from outside this editor, such as the script of a comparison.
+    const tabRequest = useSyncExternalStore(subscribeTabRequests, getTabRequest);
+    useEffect(() => {
+        if (!tabRequest || !tabsLoaded || tabRequest.connectionId !== activeConnectionId) return;
+        if (takeTabRequest(tabRequest)) addTab(tabRequest.tab);
+    }, [activeConnectionId, addTab, tabRequest, tabsLoaded]);
 
     // Record tabs closed by the close actions below on their connection's
     // reopen stack. Runs outside the setTabs updater so React strict mode's

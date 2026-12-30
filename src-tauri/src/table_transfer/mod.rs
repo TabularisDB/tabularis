@@ -12,5 +12,6 @@ mod tests;
 
 pub use convert::apply as apply_conversion;
 pub use mapping::{build_table_plan, PlanInputs};
+pub(crate) use mapping::display_type;
 pub use model::*;
 pub use types::{capabilities, classify_source, dialect_for_manifest, ensure_supported_pair};

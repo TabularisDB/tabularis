@@ -46,7 +46,7 @@ pub(super) fn is_stopped(error: &str) -> bool {
 /// the pool. If the run is dropped first (Stop, or an error path), the server
 /// is asked to stop the running statement and the connection is closed
 /// rather than returned, so the next borrower never waits on the old statement.
-pub(super) struct InFlight {
+pub(crate) struct InFlight {
     conn: Option<PoolConnection<MySql>>,
     killer: Killer,
     /// A `USE` may have run, so the connection may be on another database.
@@ -56,7 +56,7 @@ pub(super) struct InFlight {
 impl InFlight {
     /// Takes the connection's id from the handshake the server opened it
     /// with, so a run starts without asking for it.
-    pub(super) fn new(conn: PoolConnection<MySql>, pool: &Pool<MySql>) -> Self {
+    pub(crate) fn new(conn: PoolConnection<MySql>, pool: &Pool<MySql>) -> Self {
         let announced_id = conn.handshake_connection_id();
         Self {
             conn: Some(conn),
@@ -68,7 +68,7 @@ impl InFlight {
         }
     }
 
-    pub(super) fn conn(&mut self) -> &mut MySqlConnection {
+    pub(crate) fn conn(&mut self) -> &mut MySqlConnection {
         self.conn
             .as_mut()
             .expect("connection taken only by release or drop")
@@ -86,6 +86,14 @@ impl InFlight {
             if self.switched_database {
                 conn.close_on_drop();
             }
+        }
+    }
+
+    /// Ends a run whose statement is done, and closes the connection rather
+    /// than returning it to the pool.
+    pub(crate) fn close(mut self) {
+        if let Some(mut conn) = self.conn.take() {
+            conn.close_on_drop();
         }
     }
 

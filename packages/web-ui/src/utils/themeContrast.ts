@@ -43,6 +43,8 @@ const HOVERED_ROWS = TINT_SURFACES.map((surface) => `tint:surface.hover/40@${sur
 const SELECTED_ROWS = TINT_SURFACES.map((surface) => `tint:accent.info/10@${surface}`);
 /** Every row background a Visual Explain diagnostic chip can sit on. */
 const CHIP_ROWS = [...TINT_SURFACES, ...HOVERED_ROWS, ...SELECTED_ROWS];
+/** Rows of a data comparison: plain and hovered (`hover:bg-surface-secondary/60`). */
+const COMPARED_ROWS = ['bg.base', 'tint:surface.secondary/60@bg.base'];
 
 /**
  * Foreground/background token combinations the UI actually paints, as
@@ -145,6 +147,33 @@ export const CONTRAST_PAIRS: ContrastPair[] = [
     //                    border.focus on bg.elevated            (covered above)
     //   accent bar and check mark, drawn over the hovered/active row:
     ...pairs(['text.accent'], ['surface.tertiary'], UI_CONTRAST),
+    // Data compare (CompareGrid, CompareRowDetail): rows on one side only are tinted, and so
+    // are changed values, whose text is text.primary for that reason.
+    ...pairs(
+        ['text.primary', 'text.secondary'],
+        [
+            ...COMPARED_ROWS,
+            ...COMPARED_ROWS.flatMap((row) => [
+                `tint:semantic.new/10@${row}`,
+                `tint:semantic.deleted/10@${row}`,
+            ]),
+            'tint:semantic.modified/10@bg.elevated',
+        ],
+        TEXT_CONTRAST,
+    ),
+    ...pairs(
+        ['text.primary'],
+        COMPARED_ROWS.map((row) => `tint:semantic.modified/20@${row}`),
+        TEXT_CONTRAST,
+    ),
+    // Its signs (+, ~, −) in the grid and on the buttons that filter by them.
+    ...(['new', 'modified', 'deleted'] as const).flatMap((kind) =>
+        pairs(
+            [`semantic.${kind}`],
+            [...COMPARED_ROWS, `tint:semantic.${kind}/10@bg.elevated`],
+            UI_CONTRAST,
+        ),
+    ),
     // Pinned result bar (PinnedResultView): `bg-accent-info/10` over the results panel's
     // `bg-elevated`, its text covered above; the partial-result badge paints
     // `text-primary` on `bg-accent-warning/15` laid over that bar.

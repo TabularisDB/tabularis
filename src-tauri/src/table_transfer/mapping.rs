@@ -13,7 +13,7 @@ pub struct PlanInputs<'a> {
     pub same_table: bool,
 }
 
-pub(super) fn display_type(column: &TableColumn) -> String {
+pub(crate) fn display_type(column: &TableColumn) -> String {
     let full_type = column
         .full_type
         .clone()

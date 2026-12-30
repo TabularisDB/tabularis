@@ -55,6 +55,7 @@ import {
     PinOff,
     History,
     FileDown,
+    GitCompareArrows,
     FileUp,
     Sparkles,
     Type,
@@ -187,6 +188,8 @@ import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {useSecondaryWindows} from '@/hooks/useSecondaryWindows';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {useRegisterTableTransferCommands} from '@/hooks/useTableTransferCommands';
+import {compareTabTitle, createCompareConfig, sideFromTable} from '@/utils/dataCompare';
+import {requestTab} from '@/utils/tabRequests';
 import type {TableTransferCommands} from '@/utils/tableTransferCommands';
 import type {ChosenInputFile} from '@/platform/capabilities';
 import {
@@ -1160,6 +1163,33 @@ export const ExplorerSidebar = ({
     // Diagram" there opened a diagram with no schema and no tables.
     const isNestedMultiDb = isSchemaBasedMultiDb(activeCapabilities, selectedDatabases);
 
+    // Opens a new compare tab with the table as its source. Without a table,
+    // only the connection is filled in.
+    const compareTable = useCallback(
+        (table: {table?: string; schema?: string | null; database?: string}) => {
+            if (!activeConnectionId) return;
+            const source = sideFromTable(
+                {
+                    connectionId: activeConnectionId,
+                    table: table.table,
+                    schema: table.schema ?? undefined,
+                    database: table.database,
+                },
+                activeCapabilities,
+            );
+            const compareConfig = createCompareConfig(source);
+            requestTab({
+                connectionId: activeConnectionId,
+                tab: {
+                    type: 'compare',
+                    title: compareTabTitle(compareConfig, t('dataCompare.tabTitle')),
+                    compareConfig,
+                },
+            });
+        },
+        [activeCapabilities, activeConnectionId, t],
+    );
+
     // Command palette entries (#709) for the selected sidebar node: export
     // the selected table, import into its database (and schema). The nested
     // multi-database tree keeps them in its own menus, since the selected
@@ -1167,12 +1197,21 @@ export const ExplorerSidebar = ({
     const importTableRef = useRef(handleImportTable);
     importTableRef.current = handleImportTable;
     const tableTransferCommands = useMemo<TableTransferCommands>(() => {
-        if (!activeConnectionId || isNestedMultiDb) return {};
+        if (!activeConnectionId) return {};
+        const canCompare = supportsTableExport(activeCapabilities);
+        if (isNestedMultiDb) return canCompare ? {compareData: {run: () => compareTable({})}} : {};
         const database = isMultiDb ? (activeSchema ?? undefined) : activeDatabaseName || undefined;
         const schema = isMultiDb ? undefined : (activeSchema ?? undefined);
-        if (isMultiDb && !database) return {};
+        const compareData = canCompare
+            ? {
+                  description: activeTable ?? undefined,
+                  run: () => compareTable({table: activeTable ?? undefined, schema: activeSchema}),
+              }
+            : undefined;
+        if (isMultiDb && !database) return {compareData};
         const target = [database, schema].filter(Boolean).join('.');
         return {
+            compareData,
             exportTable:
                 activeTable && supportsTableExport(activeCapabilities)
                     ? {
@@ -1195,6 +1234,7 @@ export const ExplorerSidebar = ({
         activeDatabaseName,
         activeSchema,
         activeTable,
+        compareTable,
         isMultiDb,
         isNestedMultiDb,
     ]);
@@ -4128,6 +4168,19 @@ export const ExplorerSidebar = ({
                                                         table: contextMenu.id,
                                                         schema:
                                                             ctxSchema ?? activeSchema ?? undefined,
+                                                        database: ctxDatabase,
+                                                    }),
+                                            }
+                                          : null,
+                                      supportsTableExport(activeCapabilities)
+                                          ? {
+                                                label: t('dataCompare.menuLabel'),
+                                                icon: GitCompareArrows,
+                                                disabled: !activeConnectionId,
+                                                action: () =>
+                                                    compareTable({
+                                                        table: contextMenu.id,
+                                                        schema: ctxSchema ?? activeSchema,
                                                         database: ctxDatabase,
                                                     }),
                                             }

@@ -123,6 +123,7 @@ export function createActiveEditorCommands({
         tabType !== 'notebook' &&
         tabType !== 'users' &&
         tabType !== 'sessions' &&
+        tabType !== 'compare' &&
         tabType !== 'plugin-workspace';
 
     if (!canRun) {

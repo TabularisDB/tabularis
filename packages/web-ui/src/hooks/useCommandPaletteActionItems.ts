@@ -68,6 +68,7 @@ export function useCommandPaletteActionItems(
                 countRows: t('editor.quickNavigator.actions.countRows'),
                 exportTableToSql: t('tableTransfer.exportMenu'),
                 importTableFromSql: t('tableTransfer.importMenu'),
+                compareData: t('dataCompare.menuLabel'),
                 navigationCategory: t('commandPalette.categories.navigation'),
                 connectionCategory,
                 editorCategory: t('settings.shortcuts.categories.editor'),

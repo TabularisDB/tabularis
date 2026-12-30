@@ -697,6 +697,153 @@ export interface TableTransferSelection {
     columns?: TableTransferColumnMapping[];
 }
 
+/** How text is compared; the other types always compare by value. */
+export interface CompareOptions {
+    ignoreCase: boolean;
+    trimWhitespace: boolean;
+    emptyEqualsNull: boolean;
+}
+
+/** The source is the reference, the target is what a script changes. */
+export interface DataCompareRequest {
+    sourceConnectionId: string;
+    sourceDatabase?: string;
+    sourceSchema?: string;
+    sourceTable: string;
+    sourceFilter?: string;
+    targetConnectionId: string;
+    targetDatabase?: string;
+    targetSchema?: string;
+    targetTable: string;
+    targetFilter?: string;
+    /** Source names. Empty: the suggested key. */
+    keyColumns?: string[];
+    ignoredColumns?: string[];
+    options?: CompareOptions;
+    compareId?: string;
+}
+
+export interface CompareIssue {
+    code: string;
+    column?: string;
+}
+
+export interface ComparedColumn {
+    sourceName: string;
+    targetName: string;
+    sourceType: string;
+    targetType: string;
+    isKey: boolean;
+    ignored: boolean;
+    canBeKey: boolean;
+}
+
+export type CompareScriptSupport =
+    | 'available'
+    | 'readOnlyConnection'
+    | 'readOnlyDriver'
+    | 'unsupportedDialect'
+    /** Of a result only: rows may have been matched wrongly. */
+    | 'uncertainKey';
+
+export interface DataComparePlan {
+    columns: ComparedColumn[];
+    sourceOnly: string[];
+    targetOnly: string[];
+    generated: string[];
+    /** Reasons not to start. */
+    issues: CompareIssue[];
+    warnings: CompareIssue[];
+    script: CompareScriptSupport;
+}
+
+/** `insert`: only in the source. `update`: different. `delete`: only in the target. */
+export type DiffKind = 'insert' | 'update' | 'delete';
+
+export interface CompareCounts {
+    sourceRows: number;
+    targetRows: number;
+    identical: number;
+    insert: number;
+    update: number;
+    delete: number;
+    nullKeys: number;
+    duplicateKeys: number;
+    outsideFilter: number;
+    skipped: number;
+}
+
+export interface DataCompareResult {
+    /** What every later request for the result has to name. */
+    reference: DataCompareRef;
+    status: 'completed' | 'cancelled';
+    columns: ComparedColumn[];
+    counts: CompareCounts;
+    /** Differences kept for the grid and the script. */
+    kept: number;
+    /** Kept updates each column differs in, by position in `columns`. */
+    changed: number[];
+    duplicateSample: string[] | null;
+    warnings: CompareIssue[];
+    script: CompareScriptSupport;
+    finishedAt: string;
+    durationMs: number;
+}
+
+/** Names a finished comparison together with the connections and databases it read. */
+export interface DataCompareRef {
+    compareId: string;
+    sourceConnectionId: string;
+    sourceDatabase?: string;
+    sourceSchema?: string;
+    targetConnectionId: string;
+    targetDatabase?: string;
+    targetSchema?: string;
+}
+
+/** Every value is text: a number would lose digits in JavaScript. */
+export interface CompareValue {
+    text: string;
+    /** Only the beginning of the value. */
+    cut?: boolean;
+}
+
+export interface CompareRow {
+    id: number;
+    kind: DiffKind;
+    source: (CompareValue | null)[] | null;
+    target: (CompareValue | null)[] | null;
+    /** Positions of the columns that differ. */
+    changed: number[];
+}
+
+/** All rows of a kind but `except`, or none but `except`. */
+export interface KindSelection {
+    all: boolean;
+    except: number[];
+}
+
+export type CompareSelection = Record<DiffKind, KindSelection>;
+
+export interface CompareScriptRequest {
+    compare: DataCompareRef;
+    selection: CompareSelection;
+    transaction: boolean;
+    /** For a preview: `sql` stops after about this many bytes. */
+    maxBytes?: number;
+}
+
+export interface CompareScript {
+    sql: string;
+    deletes: number;
+    updates: number;
+    inserts: number;
+    /** Rows with a value the target's SQL can't write exactly, and deletes that would reach others. */
+    leftOut: number;
+    totalBytes: number;
+    cut: boolean;
+}
+
 export interface TableTransferRequest {
     sourceConnectionId: string;
     sourceDatabase?: string;
@@ -1259,6 +1406,33 @@ export interface CommandMap {
         'sensitive'
     >;
     cancel_table_transfer: CommandDefinition<{transferId: string}, void, 'sensitive'>;
+    plan_data_compare: CommandDefinition<
+        {request: DataCompareRequest},
+        DataComparePlan,
+        'sensitive'
+    >;
+    run_data_compare: CommandDefinition<
+        {request: DataCompareRequest & {compareId: string}},
+        DataCompareResult,
+        'sensitive'
+    >;
+    cancel_data_compare: CommandDefinition<{compareId: string}, void, 'sensitive'>;
+    get_data_compare_rows: CommandDefinition<
+        {request: {compare: DataCompareRef; kinds: DiffKind[]; offset: number; limit: number}},
+        {total: number; rows: CompareRow[]},
+        'sensitive'
+    >;
+    get_data_compare_row: CommandDefinition<
+        {request: {compare: DataCompareRef; id: number}},
+        CompareRow,
+        'sensitive'
+    >;
+    build_data_compare_script: CommandDefinition<
+        {request: CompareScriptRequest},
+        CompareScript,
+        'sensitive'
+    >;
+    release_data_compare: CommandDefinition<{compareId: string}, void, 'sensitive'>;
     export_table_to_sql: CommandDefinition<TableExportRequest, TableExportResult, 'sensitive'>;
     read_table_sql_header: CommandDefinition<
         TableImportFileRequest,

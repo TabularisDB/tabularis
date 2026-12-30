@@ -267,19 +267,22 @@ describe('createActiveEditorCommands', () => {
         expect(commands.aiGenerate).toBeUndefined();
         expect(commands.aiExplain).toBeUndefined();
     });
-    it('disables SQL, AI and save commands for a plugin workspace even with stale SQL state', () => {
-        const commands = createActiveEditorCommands({
-            tabType: 'plugin-workspace',
-            hasConnection: true,
-            hasRunnableQuery: true,
-            isReadOnly: false,
-            isLoading: false,
-            canSaveSqlFile: true,
-            statementCount: 3,
-            aiEnabled: true,
-            labels,
-            actions: actions(),
-        });
-        expect(Object.keys(commands)).toEqual(['closeTab']);
-    });
+    it.each(['compare', 'plugin-workspace'] as const)(
+        'disables SQL, AI and save commands for a %s tab even with stale SQL state',
+        (tabType) => {
+            const commands = createActiveEditorCommands({
+                tabType,
+                hasConnection: true,
+                hasRunnableQuery: true,
+                isReadOnly: false,
+                isLoading: false,
+                canSaveSqlFile: true,
+                statementCount: 3,
+                aiEnabled: true,
+                labels,
+                actions: actions(),
+            });
+            expect(Object.keys(commands)).toEqual(['closeTab']);
+        },
+    );
 });

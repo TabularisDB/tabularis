@@ -285,3 +285,34 @@ async fn a_cancelled_background_query_is_reported_as_unconfirmed() {
     assert_eq!(lines[1]["method"], "cancel");
     assert_eq!(lines[1]["params"]["id"], lines[0]["id"]);
 }
+
+/// A large reply arrives in parts. Another request sent in between must not
+/// lose the part that is already here.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_reply_that_arrives_in_parts_survives_another_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("plugin.sh");
+    std::fs::write(
+        &script,
+        r#"read -r first
+printf '{"jsonrpc":"2.0","id":1,"result":"one '
+read -r second
+printf 'piece"}\n{"jsonrpc":"2.0","id":2,"result":"two"}\n'
+read -r end
+"#,
+    )
+    .unwrap();
+    let process = PluginProcess::new("test-plugin".to_string(), script, Some("/bin/sh".into()))
+        .await
+        .expect("spawn sh");
+    let wait = Some(Duration::from_secs(5));
+    let (first, second) = tokio::join!(process.send_request("read_rows", json!({}), wait), async {
+        // The first part of the reply is read by now.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        process.send_request("read_rows", json!({}), wait).await
+    });
+    process.shutdown().await;
+    assert_eq!(second.unwrap(), json!("two"));
+    assert_eq!(first.unwrap(), json!("one piece"));
+}

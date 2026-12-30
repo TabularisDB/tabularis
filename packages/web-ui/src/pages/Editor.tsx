@@ -136,6 +136,7 @@ import {
     Database,
     Table as TableIcon,
     FileCode,
+    GitCompareArrows,
     FolderOpen,
     Network,
     ChevronLeft,
@@ -263,6 +264,7 @@ import {inlineSchema, inlineTables} from '@/utils/aiInlineCompletion';
 import {NotebookView} from '@/components/notebook/NotebookView';
 import {UserManagementView} from '@/components/users/UserManagementView';
 import {ServerSessionsView} from '@/components/sessions/ServerSessionsView';
+import {DataCompareView} from '@/components/compare/DataCompareView';
 import {supportsServerSessionBlockingChains} from '@/utils/blockingChains';
 import {supportsServerSessionCancel} from '@/utils/serverSessions';
 import {useSqlAutocompleteRegistration} from '@/hooks/useSqlAutocompleteRegistration';
@@ -896,7 +898,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // Users tabs render full-height like notebooks: no SQL toolbar, no results panel.
     const isUsersTab = activeTab?.type === 'users';
     const isSessionsTab = activeTab?.type === 'sessions';
+    const isCompareTab = activeTab?.type === 'compare';
     const isPluginWorkspaceTab = activeTab?.type === 'plugin-workspace';
+    const isFullHeightTab =
+        isNotebookTab || isUsersTab || isSessionsTab || isCompareTab || isPluginWorkspaceTab;
     // Grid | Chart toggle for a query tab's single result (table tabs keep the grid).
     const resultChartEnabled =
         !!activeTab && !isTableTab && (activeTab.result?.columns.length ?? 0) > 0;
@@ -2038,7 +2043,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (!activeConnectionId || !targetTabId) return;
 
             const originalTab = tabsRef.current.find((t) => t.id === targetTabId);
-            if (!originalTab || originalTab.type === 'plugin-workspace') return;
+            if (
+                !originalTab ||
+                originalTab.type === 'plugin-workspace' ||
+                originalTab.type === 'compare'
+            )
+                return;
             // A restored builder may target a database that left the selection.
             // Its schema-qualified SQL is not safe to replay on the new default.
             const database = originalTab.database;
@@ -2589,7 +2599,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (!activeConnectionId || !targetTabId) return;
 
             const targetTab = tabsRef.current.find((t) => t.id === targetTabId);
-            if (!targetTab || targetTab.type === 'plugin-workspace') return;
+            if (!targetTab || targetTab.type === 'plugin-workspace' || targetTab.type === 'compare')
+                return;
 
             const mayRun = await guardQueryExecution(
                 queries.flatMap((q) => splitQueries(q, activeDialect)),
@@ -3761,7 +3772,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     );
 
     const handleRunAll = useCallback(() => {
-        if (!activeTab || activeTab.type === 'plugin-workspace') return;
+        if (!activeTab || activeTab.type === 'plugin-workspace' || activeTab.type === 'compare')
+            return;
         // Prefer the live editor content — activeTab.query lags behind by the
         // onChange debounce.
         const editor = editorsRef.current[activeTab.id];
@@ -3773,7 +3785,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     }, [activeTab, activeDialect, runQuery, runMultipleQueries]);
 
     const handleRunButton = useCallback(() => {
-        if (!activeTab || activeTab.type === 'plugin-workspace') return;
+        if (!activeTab || activeTab.type === 'plugin-workspace' || activeTab.type === 'compare')
+            return;
 
         // Table Tab: run query with filter/sort/limit from activeTab
         if (activeTab.type === 'table') {
@@ -6696,13 +6709,18 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         monaco: monacoInstance,
         schema: activeTabQuerySchema,
         database: activeTab?.database,
-        enabled: !isNotebookTab && !isUsersTab && !isSessionsTab && !isPluginWorkspaceTab,
+        enabled:
+            !isNotebookTab &&
+            !isUsersTab &&
+            !isSessionsTab &&
+            !isCompareTab &&
+            !isPluginWorkspaceTab,
     });
 
     const sqlDiagnostics = useSqlDiagnosticsOptions(activeConnectionId, {
         schema: activeTabQuerySchema,
         database: activeTab?.database,
-        enabled: !isNotebookTab && !isUsersTab && !isSessionsTab,
+        enabled: !isNotebookTab && !isUsersTab && !isSessionsTab && !isCompareTab,
     });
 
     const sqlFormatMetadata = useMemo<SqlFormatMetadataOptions | undefined>(() => {
@@ -6711,6 +6729,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             isNotebookTab ||
             isUsersTab ||
             isSessionsTab ||
+            isCompareTab ||
             isPluginWorkspaceTab
         ) {
             return undefined;
@@ -6749,6 +6768,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         activeTab?.database,
         activeTabQuerySchema,
         client,
+        isCompareTab,
         isNotebookTab,
         isPluginWorkspaceTab,
         isSessionsTab,
@@ -7447,6 +7467,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 <UsersRound size={12} className="text-accent-success shrink-0" />
                             ) : tab.type === 'sessions' ? (
                                 <Activity size={12} className="text-accent shrink-0" />
+                            ) : tab.type === 'compare' ? (
+                                <GitCompareArrows size={12} className="text-accent shrink-0" />
                             ) : (
                                 <FileCode size={12} className="text-accent-secondary shrink-0" />
                             )}
@@ -7633,7 +7655,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
           keeps its dropdowns above the editor and the table toolbar (z-30):
           the container creates a stacking context that would otherwise paint
           below later siblings. */}
-            {!isNotebookTab && !isUsersTab && !isSessionsTab && !isPluginWorkspaceTab && (
+            {!isFullHeightTab && (
                 <div className="@container relative z-40 flex items-center py-2 pl-2 pr-3 border-b border-default bg-elevated gap-1.5 @[560px]:gap-2 h-[50px]">
                     {!activeTab.readOnly && activeTab.isLoading ? (
                         <button
@@ -8122,6 +8144,26 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     );
                 }
 
+                if (tab.type === 'compare') {
+                    return (
+                        <div
+                            key={tab.id}
+                            style={{display: isActive ? 'flex' : 'none'}}
+                            className="flex-1 flex flex-col min-h-0 overflow-hidden"
+                        >
+                            <DataCompareView
+                                tab={tab}
+                                updateTab={updateTab}
+                                isActive={isActive}
+                                isPaneFocused={
+                                    commandScopeId === undefined ||
+                                    isFocusedPane(explorerConnectionId, activeConnectionId)
+                                }
+                            />
+                        </div>
+                    );
+                }
+
                 if (tab.type === 'sessions') {
                     const tabConnectionReadOnly =
                         connections.find((c) => c.id === tab.connectionId)?.params.read_only ===
@@ -8264,6 +8306,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             {!isNotebookTab &&
             !isUsersTab &&
             !isSessionsTab &&
+            !isCompareTab &&
             !isPluginWorkspaceTab &&
             (isTableTab || !isResultsCollapsed) ? (
                 <>
@@ -9244,7 +9287,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         )}
                     </div>
                 </>
-            ) : isPluginWorkspaceTab || isSessionsTab ? null : (
+            ) : isPluginWorkspaceTab || isSessionsTab || isCompareTab ? null : (
                 // Show Results Button (when collapsed)
                 <div className="h-10 bg-elevated border-t border-default flex items-center justify-end px-2">
                     <button
@@ -9471,6 +9514,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     'query_builder',
                                     'users',
                                     'sessions',
+                                    'compare',
                                     'plugin-workspace',
                                 ].includes(contextTab?.type ?? '')
                                     ? [

@@ -513,6 +513,22 @@ describe('default shortcut conflicts', () => {
         ).toBe(true);
     });
 
+    it('lists the shortcuts between differences as rebindable and free of conflicts', () => {
+        for (const id of ['next_difference', 'previous_difference']) {
+            const step = shortcutDefs.find((shortcut) => shortcut.id === id);
+            expect(step?.category).toBe('data_grid');
+            expect(step?.overridable).toBe(true);
+            for (const other of shortcutDefs) {
+                if (other.id === id) continue;
+                expect(keyMatchesOverlap(step!.macMatch, other.macMatch, true)).toBe(false);
+                expect(keyMatchesOverlap(step!.winMatch, other.winMatch, false)).toBe(false);
+            }
+        }
+        const next = shortcutDefs.find((shortcut) => shortcut.id === 'next_difference')!;
+        expect(matchesEvent(makeEvent({key: 'F7'}), next.winMatch)).toBe(true);
+        expect(matchesEvent(makeEvent({key: 'F7', shiftKey: true}), next.winMatch)).toBe(false);
+    });
+
     it('reopen_closed_tab does not overlap any other default shortcut', () => {
         const reopen = shortcutDefs.find((shortcut) => shortcut.id === 'reopen_closed_tab');
         expect(reopen).toBeDefined();

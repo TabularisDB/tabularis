@@ -6,6 +6,7 @@ import type {Theme} from '@/types/theme';
 interface MonacoDiffMockProps {
     modified?: string;
     options?: Record<string, unknown>;
+    onMount?: (editor: unknown, monaco: unknown) => void;
 }
 
 const lastProps: {current: MonacoDiffMockProps | null} = {current: null};
@@ -110,4 +111,19 @@ describe('CellDiffEditor', () => {
             expect(editor).toHaveValue('modified content');
         },
     );
+
+    it('takes the models out of the editor before they are disposed', () => {
+        const steps: string[] = [];
+        const model = (name: string) => ({dispose: () => steps.push(`dispose ${name}`)});
+        const {unmount} = render(<CellDiffEditor original="before" modified="after" />);
+        lastProps.current?.onMount?.(
+            {
+                getModel: () => ({original: model('original'), modified: model('modified')}),
+                setModel: (value: unknown) => steps.push(`set ${String(value)}`),
+            },
+            {},
+        );
+        unmount();
+        expect(steps).toEqual(['set null', 'dispose original', 'dispose modified']);
+    });
 });

@@ -18,6 +18,7 @@ import {openEditor} from '@/utils/editorNavigation';
 import {FOLDERS_FILE_UNREADABLE} from '@/utils/savedQueryFolders';
 import {UI_STATE_KEYS, uiStateStore} from '@/utils/uiStateStore';
 import {tableTransferCommandStore} from '@/utils/tableTransferCommands';
+import {getTabRequest, requestTab} from '@/utils/tabRequests';
 
 const translateMock = vi.hoisted(() => (key: string) => key);
 const toastSpy = vi.hoisted(() => vi.fn());
@@ -989,6 +990,39 @@ describe('ExplorerSidebar — database object navigation', () => {
 
         expect(
             screen.queryByRole('button', {name: 'tableTransfer.exportMenu'}),
+        ).not.toBeInTheDocument();
+    });
+
+    it('opens a compare tab with the table as its source', () => {
+        openContextMenuOn('orders');
+
+        fireEvent.click(screen.getByRole('button', {name: 'dataCompare.menuLabel'}));
+
+        // As a request, so that a pane of the split view can take it.
+        expect(getTabRequest()).toEqual({
+            connectionId: 'c1',
+            tab: {
+                type: 'compare',
+                title: 'orders ⇄',
+                compareConfig: expect.objectContaining({
+                    source: expect.objectContaining({connectionId: 'c1', table: 'orders'}),
+                    target: expect.objectContaining({connectionId: '', table: ''}),
+                }),
+            },
+        });
+        requestTab(null);
+    });
+
+    it('hides Compare data for drivers that cannot be read by SELECT', () => {
+        vi.mocked(useDatabase).mockReturnValue({
+            ...databaseState,
+            activeCapabilities: {...databaseState.activeCapabilities, table_export: false},
+        } as unknown as ReturnType<typeof useDatabase>);
+
+        openContextMenuOn('orders');
+
+        expect(
+            screen.queryByRole('button', {name: 'dataCompare.menuLabel'}),
         ).not.toBeInTheDocument();
     });
 

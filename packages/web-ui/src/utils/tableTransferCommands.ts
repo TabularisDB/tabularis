@@ -1,8 +1,8 @@
 /**
- * "Export table to SQL" and "Import table from SQL" for the command palette
- * (#709). The explorer sidebar owns both modals and knows the selected node,
- * so it registers what the two commands do for its connection, and the
- * palette offers them for the active connection.
+ * "Export table to SQL", "Import table from SQL" (#709) and "Compare data" for
+ * the command palette. The explorer sidebar owns both modals and knows the
+ * selected node, so it registers what the commands do for its connection, and
+ * the palette offers them for the active connection.
  */
 
 export interface TableTransferCommand {
@@ -14,6 +14,7 @@ export interface TableTransferCommand {
 export interface TableTransferCommands {
     exportTable?: TableTransferCommand;
     importTable?: TableTransferCommand;
+    compareData?: TableTransferCommand;
 }
 
 type Listener = () => void;

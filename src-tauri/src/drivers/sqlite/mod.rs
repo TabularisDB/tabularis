@@ -21,6 +21,7 @@ use extract::extract_value;
 use predicate::{push_twin_eq, real_twin};
 use sqlx::{Column, Row};
 
+pub(crate) use cancel::InFlight;
 pub use explain::explain_query;
 
 // Helper function to escape double quotes in identifiers for SQLite
