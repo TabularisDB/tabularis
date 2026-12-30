@@ -596,6 +596,8 @@ const TableToolbarInternal = ({
     // The input turns pasted line breaks into spaces, so a line comment in a
     // multi-line paste would hide the code after it.
     const handleWherePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+        // The clean-up below reads SQL comments, which a query document does not have.
+        if (isDocumentQuery) return;
         const input = e.currentTarget;
         const before = input.value.slice(0, input.selectionStart ?? input.value.length);
         const text = e.clipboardData.getData('text/plain');
@@ -1005,7 +1007,7 @@ const TableToolbarInternal = ({
                         onChange={handleSortChange}
                         onBlur={handleSortBlur}
                         onKeyDown={handleSortKeyDown}
-                        aria-label="ORDER BY"
+                        aria-label={isDocumentQuery ? 'SORT' : 'ORDER BY'}
                         role="combobox"
                         aria-autocomplete="list"
                         aria-expanded={sortAcOpen && sortAcItems.length > 0}

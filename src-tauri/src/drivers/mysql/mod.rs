@@ -2934,6 +2934,7 @@ impl MysqlDriver {
                     serial_type: String::new(),
                     inline_pk: false,
                     table_query_templates: false,
+                    query_documents: false,
                     column_comments: true,
                     drop_table_sql: false,
                     column_stats: false,

@@ -96,6 +96,8 @@ export interface DriverCapabilities {
     inline_pk?: boolean;
     /** Opts Generate SQL into the optional get_table_query_template RPC. Defaults to false. */
     table_query_templates?: boolean;
+    /** The table filter and sort are query documents (`{ field: 'value' }`), not SQL. Defaults to false. */
+    query_documents?: boolean;
     /** DDL builders honour ColumnDefinition.comment; shows the column description field. Defaults to false. */
     column_comments?: boolean;
     /** Opts the explorer's Drop table action into the optional get_drop_table_sql RPC. Defaults to false. */

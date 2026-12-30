@@ -103,6 +103,7 @@ import {
     isReadonly,
     speaksGenericSql,
     supportsExplain,
+    usesQueryDocuments,
 } from '@/utils/driverCapabilities';
 import {canShowPreviewAction, supportsDmlPreview} from '@/utils/dmlPreview';
 import type {DmlPreview} from '@/api/contract';
@@ -908,6 +909,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const isDocumentDriver = isDocumentParadigm(
         allDrivers.find((driver) => driver.id === activeDriver)?.paradigms,
     );
+    const queryDocuments = usesQueryDocuments(activeCapabilities);
     const documentViewEnabled = isDocumentDriver && (activeTab?.result?.columns.length ?? 0) > 0;
     // The grid shows and edits plain text, so it gets BSON types (ids, dates) without their
     // Extended JSON wrappers; the Documents view keeps them to show the types.
@@ -8305,7 +8307,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             resetToken={toolbarResetTokens[activeTab?.id ?? ''] ?? 0}
                             placeholderColumn={placeholders.column}
                             placeholderSort={placeholders.sort}
-                            queryStyle={isDocumentDriver ? 'document' : 'sql'}
+                            queryStyle={queryDocuments ? 'document' : 'sql'}
                             defaultLimit={settings.resultPageSize || 100}
                             columnMetadata={activeTab?.columnMetadata}
                             tableName={activeTab?.activeTable}

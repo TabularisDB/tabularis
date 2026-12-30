@@ -811,7 +811,7 @@ describe('TableToolbar', () => {
             expect(screen.queryByText('WHERE')).not.toBeInTheDocument();
             expect(screen.queryByText('ORDER BY')).not.toBeInTheDocument();
             expect(screen.getByPlaceholderText("{ field: 'value' }")).toBeInTheDocument();
-            expect(screen.getByPlaceholderText('{ created_at: -1 }')).toBeInTheDocument();
+            expect(screen.getByPlaceholderText('{ created_at: -1 }')).toHaveAccessibleName('SORT');
         });
 
         it('sends the filter and the sort document exactly as typed', () => {
@@ -831,6 +831,17 @@ describe('TableToolbar', () => {
                 undefined,
                 {filters: [], combinator: 'AND'},
             );
+        });
+
+        it('leaves a pasted document alone, even with text that reads as a SQL comment', () => {
+            const clipboardData = {getData: () => "{ note: 'a' -- b\n}"};
+            const {rerender} = render(<TableToolbar {...defaultProps} queryStyle="document" />);
+            const pasteIsNative = (placeholder: string) =>
+                fireEvent.paste(screen.getByPlaceholderText(placeholder), {clipboardData});
+            expect(pasteIsNative("{ field: 'value' }")).toBe(true);
+
+            rerender(<TableToolbar {...defaultProps} />);
+            expect(pasteIsNative("id > 5 AND status = 'active'")).toBe(false);
         });
 
         it('does not offer the SQL filter builder or column autocomplete', () => {
