@@ -20,7 +20,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tabularis_lib::application::database_transfers::{
-    dump_database, import_database, DumpCancellationState, DumpDestination, ImportSource,
+    cancel_job, dump_database, import_database, DumpCancellationState, DumpDestination,
+    ImportSource, JobKind,
 };
 use tabularis_lib::application::table_transfers::{
     export_table, import_table, IfTableExists, TableExportDestination, TableExportOptions,
@@ -32,7 +33,7 @@ use tabularis_lib::export::ExportCancellationState;
 use tabularis_lib::models::{
     ConnectionParams, ConnectionsFile, DatabaseSelection, SavedConnection,
 };
-use tabularis_lib::pool_manager::close_pool;
+use tabularis_lib::pool_manager::{close_pool, close_pool_with_id, get_mysql_pool};
 use tabularis_lib::runtime::events::NoopRuntimeEvents;
 use tabularis_lib::runtime::paths::FixedRuntimePaths;
 use tabularis_lib::runtime::RuntimeContext;
@@ -1294,6 +1295,178 @@ async fn database_dump_never_writes_a_large_value_as_null() {
     execute(
         &mut connection,
         &format!("DROP DATABASE IF EXISTS {}", quoted(&source)),
+    )
+    .await;
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// Holds every connection the pool can hand out and writes one row through
+/// each. Returns what is wrong, if anything, and then drops the pool so that
+/// the next check starts clean.
+async fn pool_leftovers(
+    params: &ConnectionParams,
+    observer: &mut MySqlConnection,
+    database: &str,
+) -> Vec<String> {
+    execute(observer, &format!("DELETE FROM {}.edits", quoted(database))).await;
+    let pool = get_mysql_pool(params).await.expect("pool");
+    let mut held = Vec::new();
+    for _ in 0..pool.options().get_max_connections() {
+        held.push(pool.acquire().await.expect("acquire"));
+    }
+    let mut leftovers = Vec::new();
+    for (id, connection) in held.iter_mut().enumerate() {
+        let flags: (i64, i64, i64, i64) = sqlx::query_as(
+            "SELECT CAST(@@autocommit AS SIGNED), CAST(@@foreign_key_checks AS SIGNED), \
+             CAST(@@unique_checks AS SIGNED), CAST(@from_file IS NULL AS SIGNED)",
+        )
+        .fetch_one(&mut **connection)
+        .await
+        .expect("read the session");
+        if flags != (1, 1, 1, 1) {
+            leftovers.push(format!(
+                "autocommit={} foreign_key_checks={} unique_checks={} file_variable_unset={}",
+                flags.0, flags.1, flags.2, flags.3
+            ));
+        }
+        sqlx::query(&format!("INSERT INTO edits VALUES ({id})"))
+            .execute(&mut **connection)
+            .await
+            .expect("insert");
+    }
+    let sql = format!(
+        "SELECT CAST(COUNT(*) AS CHAR) FROM {}.edits",
+        quoted(database)
+    );
+    let saved = text_rows(observer, &sql).await[0][0].clone().unwrap();
+    if saved != held.len().to_string() {
+        leftovers.push(format!("{saved} of {} rows saved", held.len()));
+    }
+    drop(held);
+    close_pool_with_id(params, Some("mysql")).await;
+    leftovers
+}
+
+/// "Run SQL File" changes session settings. None of them may stay on a pooled
+/// connection, whether the import fails, is cancelled or succeeds.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn database_import_leaves_no_session_state_in_the_pool() {
+    assert_eq!(required_env(""), "1", "set TABULARIS_TEST_MYSQL=1");
+    let host = required_env("_HOST");
+    let port: u16 = required_env("_PORT").parse().expect("valid MySQL port");
+    let username = required_env("_USER");
+    let password = required_env("_PASSWORD");
+    let options = MySqlConnectOptions::new()
+        .host(&host)
+        .port(port)
+        .username(&username)
+        .password(&password)
+        .ssl_mode(MySqlSslMode::Required);
+    let mut observer = MySqlConnection::connect_with(&options)
+        .await
+        .expect("cannot connect to the explicitly configured TLS test server");
+
+    tabularis_lib::drivers::registry::register_driver(mysql::MysqlDriver::new()).await;
+    let database = format!("tabularis_import_{}", uuid::Uuid::new_v4().simple());
+    execute(
+        &mut observer,
+        &format!("CREATE DATABASE {}", quoted(&database)),
+    )
+    .await;
+    let mut params = ConnectionParams {
+        driver: "mysql".into(),
+        host: Some(host),
+        port: Some(port),
+        username: Some(username),
+        password: Some(password),
+        database: DatabaseSelection::Single(database.clone()),
+        ssl_mode: Some("required".into()),
+        ..Default::default()
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path(), &params);
+    // The import keys its pool by the saved connection; so must the checks.
+    params.connection_id = Some("mysql".into());
+
+    let outcome = AssertUnwindSafe(async {
+        execute(
+            &mut observer,
+            &format!(
+                "CREATE TABLE {}.edits (id int PRIMARY KEY)",
+                quoted(&database)
+            ),
+        )
+        .await;
+        let state = DumpCancellationState::default();
+        let import = |name: &str, sql: &str| {
+            let path = temp.path().join(name);
+            std::fs::write(&path, sql).unwrap();
+            import_database(
+                &runtime,
+                &state,
+                None,
+                "mysql".to_string(),
+                ImportSource::ServerPath(path),
+                None,
+                None,
+                false,
+            )
+        };
+
+        let failed = import(
+            "failed.sql",
+            "SET @from_file = 1;\nSELECT * FROM table_that_does_not_exist;\n",
+        )
+        .await;
+        assert!(failed.is_err());
+        let after_failure = pool_leftovers(&params, &mut observer, &database).await;
+
+        let cancel = async {
+            let sql = format!(
+                "SELECT CAST(COUNT(*) AS CHAR) FROM information_schema.processlist \
+                 WHERE db = '{database}' AND info LIKE 'SELECT SLEEP%'"
+            );
+            let mut watcher = MySqlConnection::connect_with(&options)
+                .await
+                .expect("connect the watcher");
+            tokio::time::timeout(Duration::from_secs(30), async {
+                while text_rows(&mut watcher, &sql).await[0][0].as_deref() != Some("1") {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await
+            .expect("the import never reached the slow statement");
+            cancel_job(&state, None, JobKind::Import, "mysql").expect("cancel");
+        };
+        let (cancelled, ()) = tokio::join!(
+            import("cancelled.sql", "SET @from_file = 1;\nSELECT SLEEP(3);\n"),
+            cancel
+        );
+        assert_eq!(cancelled, Err("Import cancelled".to_string()));
+        let after_cancel = pool_leftovers(&params, &mut observer, &database).await;
+
+        import("ok.sql", "SET @from_file = 1;\n")
+            .await
+            .expect("import");
+        let after_success = pool_leftovers(&params, &mut observer, &database).await;
+
+        let none = Vec::<String>::new();
+        assert_eq!(
+            (after_failure, after_cancel, after_success),
+            (none.clone(), none.clone(), none),
+            "left = (after a failed, a cancelled and a successful import)"
+        );
+    })
+    .catch_unwind()
+    .await;
+
+    close_pool_with_id(&params, Some("mysql")).await;
+    execute(
+        &mut observer,
+        &format!("DROP DATABASE {}", quoted(&database)),
     )
     .await;
     if let Err(panic) = outcome {

@@ -1230,8 +1230,9 @@ async fn execute_import(
             let pool = get_mysql_pool(params).await?;
             let mut connection = pool.acquire().await.map_err(|error| error.to_string())?;
             // A dump locks each table while it fills it, and a rollback keeps
-            // that lock. An import that stops there must not leave it in the
-            // pool, so the connection is closed afterwards.
+            // that lock. The settings below, and any the file makes, stay on
+            // the session too. An error or a cancel leaves early, so the
+            // connection is closed rather than returned to the pool.
             connection.close_on_drop();
             let mut tx = connection
                 .begin()
@@ -1262,16 +1263,6 @@ async fn execute_import(
                     .map_err(|error| statement_error(executed, error, &statement))?;
                 executed += 1;
                 emit_import_interval(runtime, session_id, connection_id, executed);
-            }
-            for statement in [
-                "SET FOREIGN_KEY_CHECKS=1",
-                "SET UNIQUE_CHECKS=1",
-                "SET AUTOCOMMIT=1",
-            ] {
-                sqlx::query(statement)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(|error| error.to_string())?;
             }
             tx.commit().await.map_err(|error| error.to_string())?;
             emit_import_complete(runtime, session_id, connection_id, executed);
