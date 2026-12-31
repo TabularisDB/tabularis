@@ -1751,6 +1751,9 @@
     "send": "Invia richiesta",
     "suggestion": "SQL proposto",
     "replaceSelection": "Sostituisci selezione",
+    "copySql": "Copia SQL",
+    "copiedSql": "SQL copiato negli appunti",
+    "copySqlFailed": "Impossibile copiare SQL negli appunti.",
     "chatModel": "Modello della chat",
     "modelPicker": {
       "allModels": "Tutti i modelli",
