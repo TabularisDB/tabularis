@@ -15,6 +15,11 @@ describe('cellValueView', () => {
             expect(isViewableCellValue(false)).toBe(true);
         });
 
+        it('accepts decoded JSON that does not convert to text, or looks like a BLOB', () => {
+            expect(isViewableCellValue({toString: 1})).toBe(true);
+            expect(isViewableCellValue(['BLOB:3:image/png:AAAA'])).toBe(true);
+        });
+
         it('rejects NULL, empty text and BLOB payloads', () => {
             expect(isViewableCellValue(null)).toBe(false);
             expect(isViewableCellValue(undefined)).toBe(false);

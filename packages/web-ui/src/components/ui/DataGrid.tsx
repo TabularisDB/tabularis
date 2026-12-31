@@ -4446,6 +4446,11 @@ export const DataGrid = React.memo(function DataGrid({
             const findBar = target instanceof Element && !!target.closest('[role="search"]');
             isActiveGridRef.current = !!gridActivityRef.current?.contains(target) && !findBar;
             isActiveGridPasteRef.current = !!parentRef.current?.contains(target);
+            // A value panel button cancels the click's focus change: the grid keeps the keyboard.
+            const inValuePanel =
+                !gridActivityRef.current?.contains(target) &&
+                gridActivityRef.current?.parentElement?.contains(target);
+            if (inValuePanel && e.defaultPrevented) claimActiveGrid(ownActivity);
         };
         document.addEventListener('mousedown', handleMouseDown);
         return () => {
@@ -4525,7 +4530,10 @@ export const DataGrid = React.memo(function DataGrid({
             ? undefined
             : display.displayValue;
     };
-    const focusGrid = useCallback(() => parentRef.current?.focus({preventScroll: true}), []);
+    const focusGrid = useCallback(() => {
+        claimActiveGrid(gridActivity.current);
+        parentRef.current?.focus({preventScroll: true});
+    }, []);
     const viewedCell: ViewedCell | null =
         isValuePanelOpen && focusedCell && mergedRows[focusedCell.rowIndex]
             ? {
@@ -7767,7 +7775,10 @@ export const DataGrid = React.memo(function DataGrid({
                     }}
                     onFocusGrid={focusGrid}
                     onCopy={(text) => void copyToClipboard(text, t('dataGrid.copied'))}
-                    onClose={() => setIsValuePanelOpen(false)}
+                    onClose={() => {
+                        setIsValuePanelOpen(false);
+                        focusGrid();
+                    }}
                 />
             )}
         </div>

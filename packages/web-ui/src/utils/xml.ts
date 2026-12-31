@@ -5,7 +5,14 @@ const INDENT = '  ';
  * text between them. Quoted attribute values may contain `>`, so the tag
  * alternative consumes quoted strings as units.
  */
-const XML_TOKEN = /<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|[^<]+/g;
+const XML_TOKEN =
+    /<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<(?:[^>"']|"[^"]*"|'[^']*')*>|[^<]+/g;
+
+/** Where browsers put the `<parsererror>` they add: WebKit and Chromium, then Gecko. */
+const PARSER_ERROR_NAMESPACES = [
+    'http://www.w3.org/1999/xhtml',
+    'http://www.mozilla.org/newlayout/xml/parsererror.xml',
+];
 
 function isClosingTag(token: string): boolean {
     return token.startsWith('</');
@@ -72,5 +79,7 @@ export function isXmlContent(value: unknown): boolean {
     if (!trimmed.startsWith('<')) return false;
     // The parsed document is only checked for errors, never attached to the page.
     const parsed = new DOMParser().parseFromString(trimmed, 'application/xml');
-    return parsed.querySelector('parsererror') === null;
+    return PARSER_ERROR_NAMESPACES.every(
+        (namespace) => parsed.getElementsByTagNameNS(namespace, 'parsererror').length === 0,
+    );
 }

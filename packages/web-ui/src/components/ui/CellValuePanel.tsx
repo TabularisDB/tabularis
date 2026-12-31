@@ -3,6 +3,7 @@ import {useTranslation} from 'react-i18next';
 import {ChevronDown, ChevronUp, Copy, WrapText, X} from 'lucide-react';
 import {useMediaQuery} from '@/hooks/useMediaQuery';
 import {useRightSidebarResize} from '@/hooks/useRightSidebarResize';
+import {UI_STATE_KEYS} from '@/utils/uiStateStore';
 import {
     CELL_VALUE_FORMATS,
     detectCellValueFormat,
@@ -47,13 +48,15 @@ export function CellValuePanel({
     onClose,
 }: CellValuePanelProps) {
     const {t} = useTranslation();
-    const {width, startResize} = useRightSidebarResize();
+    const {width, startResize} = useRightSidebarResize(UI_STATE_KEYS.valuePanelWidth);
     // Like the right sidebar: a phone has no room for both, a split pane still docks it.
     const compact = useMediaQuery('(max-width: 640px)');
     const [chosenFormat, setChosenFormat] = useState<CellValueFormat | 'auto'>('auto');
     const [wrapLines, setWrapLines] = useState(true);
     // Holding an arrow key moves through many cells: large values format after the grid moved.
-    const value = useDeferredValue(cell?.value);
+    // The header waits with the value, so both always belong to the same row.
+    const shownCell = useDeferredValue(cell);
+    const value = shownCell?.value;
     const format = useMemo(
         () => (chosenFormat === 'auto' ? detectCellValueFormat(value) : chosenFormat),
         [value, chosenFormat],
@@ -89,10 +92,10 @@ export function CellValuePanel({
             )}
             <div className="flex items-center gap-1 px-3 py-2 border-b border-default bg-base">
                 <h2 className="min-w-0 flex-1 truncate font-mono text-sm text-primary">
-                    {cell?.colName}{' '}
-                    {cell && (
+                    {shownCell?.colName}{' '}
+                    {shownCell && (
                         <span className="text-xs text-muted">
-                            {t('rowEditor.subtitle', {row: cell.rowIndex + 1})}
+                            {t('rowEditor.subtitle', {row: shownCell.rowIndex + 1})}
                         </span>
                     )}
                 </h2>

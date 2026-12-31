@@ -166,6 +166,25 @@ describe('DataGrid view value', () => {
         }
     });
 
+    it('keeps the grid shortcuts after a panel button or a format choice', () => {
+        const onUndo = vi.fn();
+        const {viewValue} = renderGrid({onUndo, canUndo: true});
+        const undo = () => fireEvent.keyDown(document.activeElement!, {key: 'z', metaKey: true});
+        viewValue(0, 1);
+
+        fireEvent.mouseDown(button('cellValueView.nextRow'));
+        undo();
+        expect(onUndo).toHaveBeenCalledTimes(1);
+
+        fireEvent.mouseDown(document.body);
+        undo();
+        expect(onUndo).toHaveBeenCalledTimes(1);
+
+        chooseFormat('cellValueView.text');
+        undo();
+        expect(onUndo).toHaveBeenCalledTimes(2);
+    });
+
     it('formats a JSON array, also of empty objects', () => {
         const {viewValue} = renderGrid({data: [[1, '[{},{}]', 'a@example.com', null, null]]});
         viewValue(0, 1);
@@ -206,10 +225,12 @@ describe('DataGrid view value', () => {
     });
 
     it('closes with its button', () => {
-        const {viewValue} = renderGrid();
+        const {grid, viewValue} = renderGrid();
         viewValue(0, 1);
+        button('common.close').focus();
         fireEvent.click(button('common.close'));
         expect(screen.queryByTestId('viewer')).toBeNull();
+        expect(grid).toHaveFocus();
     });
 
     it('shows no value for masked cells, BLOBs and NULL', () => {

@@ -15,7 +15,8 @@ export interface CellValueView {
 
 /** False for NULL, empty text and BLOBs, which have nothing to read. */
 export function isViewableCellValue(value: unknown): boolean {
-    return value !== null && value !== undefined && value !== '' && !isBlobWireFormat(value);
+    if (typeof value === 'string') return value !== '' && !isBlobWireFormat(value);
+    return value !== null && value !== undefined;
 }
 
 /** The format a value opens in, from its content and not from the column type. */

@@ -40,6 +40,10 @@ describe('xml', () => {
             );
         });
 
+        it('keeps quotes in processing instructions apart from tags', () => {
+            expect(formatXml("<?pi don't?><a/>")).toBe("<?pi don't?>\n<a/>");
+        });
+
         it('never indents below zero on unbalanced input', () => {
             expect(formatXml('</a><b/>')).toBe('</a>\n<b/>');
         });
@@ -49,6 +53,11 @@ describe('xml', () => {
         it('accepts well-formed documents, with or without a declaration', () => {
             expect(isXmlContent('<a><b/></a>')).toBe(true);
             expect(isXmlContent(' \n<?xml version="1.0"?>\n<a x="1">t</a>\n')).toBe(true);
+        });
+
+        it('accepts documents with an element of their own named parsererror', () => {
+            expect(isXmlContent('<parsererror/>')).toBe(true);
+            expect(isXmlContent('<a><parsererror>x</parsererror></a>')).toBe(true);
         });
 
         it('rejects malformed markup, fragments and plain text', () => {

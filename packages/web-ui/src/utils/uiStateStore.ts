@@ -47,6 +47,10 @@ export const UI_STATE_KEYS = {
         parseLegacy: parseWidth,
         firstPaintCache: true,
     },
+    valuePanelWidth: {
+        key: 'tabularis_value_panel_width',
+        parseLegacy: parseWidth,
+    },
     lastSeenVersion: {
         key: 'tabularis_last_seen_version',
         parseLegacy: (raw: string) => (raw ? raw : undefined),

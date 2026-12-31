@@ -1,6 +1,6 @@
 import {useCallback, useRef} from 'react';
 import {useUiState} from './useUiState';
-import {UI_STATE_KEYS} from '@/utils/uiStateStore';
+import {UI_STATE_KEYS, type UiStateKeyDefinition} from '@/utils/uiStateStore';
 
 const MIN_WIDTH = 320;
 const DEFAULT_WIDTH = 384;
@@ -10,8 +10,10 @@ const PERSIST_DEBOUNCE_MS = 300;
 const computeMaxWidth = () =>
     typeof window === 'undefined' ? 800 : Math.max(MIN_WIDTH, Math.floor(window.innerWidth * 0.5));
 
-export const useRightSidebarResize = () => {
-    const [stored, setWidth] = useUiState(UI_STATE_KEYS.rowEditorSidebarWidth, DEFAULT_WIDTH, {
+export const useRightSidebarResize = (
+    widthKey: UiStateKeyDefinition<number> = UI_STATE_KEYS.rowEditorSidebarWidth,
+) => {
+    const [stored, setWidth] = useUiState(widthKey, DEFAULT_WIDTH, {
         debounceMs: PERSIST_DEBOUNCE_MS,
     });
     const width =
