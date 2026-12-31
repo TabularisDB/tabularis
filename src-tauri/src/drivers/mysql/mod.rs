@@ -960,6 +960,7 @@ pub async fn get_indexes(
                 }) as i32,
                 is_expression,
                 is_partial: false,
+                is_deferrable: false,
                 prefix_length,
             }
         })

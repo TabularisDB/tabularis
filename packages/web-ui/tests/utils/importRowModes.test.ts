@@ -41,21 +41,31 @@ describe('importKeys', () => {
         ]);
     });
 
-    it('leaves out plain, expression and partial indexes', () => {
+    it('leaves out plain, expression, partial and deferrable indexes', () => {
         const indexes = [
             index('ix_email', 'email', {is_unique: false}),
             index('uq_lower', 'lower(email)', {is_expression: true}),
             index('uq_active_email', 'email', {is_partial: true}),
+            index('uq_deferrable_email', 'email', {is_deferrable: true}),
             index('uq_email_prefix', 'email', {prefix_length: 3}),
         ];
 
         expect(importKeys([column('id', true), column('email')], indexes)).toEqual([['id']]);
     });
 
-    it('leaves out primary keys backed by a prefix index', () => {
-        const indexes = [index('PRIMARY', 'code', {is_primary: true, prefix_length: 3})];
-
-        expect(importKeys([column('code', true)], indexes)).toEqual([]);
+    it('leaves out primary keys backed by a prefix or deferrable index', () => {
+        expect(
+            importKeys(
+                [column('code', true)],
+                [index('PRIMARY', 'code', {is_primary: true, prefix_length: 3})],
+            ),
+        ).toEqual([]);
+        expect(
+            importKeys(
+                [column('id', true)],
+                [index('pk_deferrable', 'id', {is_primary: true, is_deferrable: true})],
+            ),
+        ).toEqual([]);
     });
 
     it('keeps unique keys on columns that differ only in case', () => {
