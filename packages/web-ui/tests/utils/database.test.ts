@@ -721,13 +721,14 @@ describe('resolveSavedQueryDatabase', () => {
         ).toBe('public');
     });
 
-    it('keeps an explicit nested multi-db database name and drops unknown schema names', () => {
+    it('keeps an explicit nested multi-db database name and drops schema-only names', () => {
         expect(
             resolveSavedQueryDatabase('analytics', {
                 isMultiDb: false,
                 supportsSchemas: true,
                 schemas: ['public'],
                 databases: ['app_db', 'analytics'],
+                availableDatabases: ['app_db', 'analytics'],
                 activeDatabaseName: 'app_db',
             }),
         ).toBe('analytics');
@@ -737,9 +738,45 @@ describe('resolveSavedQueryDatabase', () => {
                 supportsSchemas: true,
                 schemas: ['public', 'reporting'],
                 databases: ['app_db', 'analytics'],
+                availableDatabases: ['app_db', 'analytics'],
                 activeDatabaseName: 'app_db',
             }),
         ).toBeUndefined();
+    });
+
+    it('preserves unselected real databases that collide with a schema name', () => {
+        expect(
+            resolveSavedQueryDatabase('reporting', {
+                isMultiDb: false,
+                supportsSchemas: true,
+                schemas: ['public', 'reporting'],
+                databases: ['app_db'],
+                availableDatabases: ['app_db', 'reporting'],
+                activeDatabaseName: 'app_db',
+            }),
+        ).toBe('reporting');
+        expect(
+            resolveSavedQueryDatabase('public', {
+                isMultiDb: false,
+                supportsSchemas: true,
+                schemas: ['public', 'reporting'],
+                databases: ['app_db'],
+                availableDatabases: ['app_db', 'reporting'],
+                activeDatabaseName: 'app_db',
+            }),
+        ).toBeUndefined();
+    });
+
+    it('keeps stored target when nested selection lacks the server database catalog', () => {
+        expect(
+            resolveSavedQueryDatabase('reporting', {
+                isMultiDb: false,
+                supportsSchemas: true,
+                schemas: ['public', 'reporting'],
+                databases: ['app_db'],
+                activeDatabaseName: 'app_db',
+            }),
+        ).toBe('reporting');
     });
 
     it('keeps savedDatabase untouched for flat multi-db and schemaless drivers', () => {

@@ -249,6 +249,7 @@ export const ExplorerSidebar = ({
         refreshSchemas,
         needsSchemaSelection,
         selectedDatabases,
+        availableDatabases,
         setSelectedDatabases,
         refreshDatabaseSelection,
         databaseDataMap,
@@ -1158,6 +1159,7 @@ export const ExplorerSidebar = ({
                 ...Object.values(nestedDatabaseDataMap).flatMap((entry) => entry.schemas),
             ],
             databases: selectedDatabases,
+            availableDatabases,
             activeDatabaseName,
             activeSchema,
         });

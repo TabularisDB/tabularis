@@ -169,13 +169,24 @@ export function resolveSavedQueryDatabase(
         supportsSchemas: boolean;
         schemas: string[];
         databases: string[];
+        availableDatabases?: string[];
         activeDatabaseName?: string | null;
         activeSchema?: string | null;
     },
 ): string | undefined {
     if (!savedDatabase) return undefined;
     if (options.isMultiDb || !options.supportsSchemas) return savedDatabase;
-    if (options.databases.includes(savedDatabase) || savedDatabase === options.activeDatabaseName) {
+    if (
+        options.databases.includes(savedDatabase) ||
+        options.availableDatabases?.includes(savedDatabase) ||
+        savedDatabase === options.activeDatabaseName
+    ) {
+        return savedDatabase;
+    }
+    // When only a subset of databases is selected and the complete server
+    // catalog is unavailable, keep the stored name rather than stripping a
+    // real unselected database that happens to share a schema name.
+    if (options.databases.length > 0 && !options.availableDatabases) {
         return savedDatabase;
     }
     if (options.schemas.includes(savedDatabase) || savedDatabase === options.activeSchema) {
