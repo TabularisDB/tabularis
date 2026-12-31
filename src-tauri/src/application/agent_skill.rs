@@ -46,6 +46,13 @@ pub struct SkillTarget {
     pub existing_digest: Option<String>,
 }
 
+impl SkillTarget {
+    /// The path the user is told the file goes to.
+    fn write_path(&self) -> &str {
+        self.linked_to.as_deref().unwrap_or(&self.destination)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SkillOutcome {
@@ -242,15 +249,20 @@ fn locate(
     Ok((target, linked_to.unwrap_or(path)))
 }
 
-/// Writes the bundled skill. An existing file is only replaced when
+/// Writes the bundled skill, only to the `reviewed_path` the user was shown (a
+/// link may have moved since). An existing file is only replaced when
 /// `replace_digest` matches its current content.
 pub fn install(
     home: &SkillHome,
     request: &SkillRequest,
     bundled: &str,
+    reviewed_path: &str,
     replace_digest: Option<&str>,
 ) -> Result<SkillInstallResult, String> {
     let (target, path) = locate(home, request, bundled)?;
+    if target.write_path() != reviewed_path {
+        return Ok(result(SkillOutcome::Conflict, target));
+    }
     let replace = match target.state {
         SkillState::Current => return Ok(result(SkillOutcome::Unchanged, target)),
         SkillState::Missing => None,

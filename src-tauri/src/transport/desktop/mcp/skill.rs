@@ -30,6 +30,7 @@ pub async fn install_agent_skill(
     client_id: String,
     scope: SkillScope,
     project_dir: Option<PathBuf>,
+    reviewed_path: String,
     replace_digest: Option<String>,
 ) -> Result<SkillInstallResult, String> {
     blocking(scope, move |home| {
@@ -38,7 +39,13 @@ pub async fn install_agent_skill(
             scope,
             project_dir: project_dir.as_deref(),
         };
-        agent_skill::install(&home, &request, DATABASE_SKILL, replace_digest.as_deref())
+        agent_skill::install(
+            &home,
+            &request,
+            DATABASE_SKILL,
+            &reviewed_path,
+            replace_digest.as_deref(),
+        )
     })
     .await
 }

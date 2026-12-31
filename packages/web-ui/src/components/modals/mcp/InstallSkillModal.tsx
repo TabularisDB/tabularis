@@ -103,6 +103,7 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
                 clientId: skillClient.id,
                 scope,
                 ...(scope === 'project' ? {projectDir} : {}),
+                reviewedPath: target.linked_to ?? target.destination,
                 ...(replace && target.existing_digest
                     ? {replaceDigest: target.existing_digest}
                     : {}),
@@ -243,7 +244,7 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
                             {destination}
                         </div>
                         {target?.linked_to && (
-                            <p className="mt-1 break-all text-xs text-accent-warning">
+                            <p role="alert" className="mt-1 break-all text-xs text-accent-warning">
                                 {t('mcp.skill.linked', {path: target.linked_to})}
                             </p>
                         )}

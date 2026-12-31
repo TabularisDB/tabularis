@@ -204,6 +204,7 @@ describe('McpPage database skill', () => {
         expect(mocks.call).toHaveBeenCalledWith('install_agent_skill', {
             clientId: 'codex',
             scope: 'user',
+            reviewedPath: destination,
         });
         expect(called('install_mcp_config')).toHaveLength(0);
     });
@@ -233,6 +234,7 @@ describe('McpPage database skill', () => {
             expect(mocks.call).toHaveBeenCalledWith('install_agent_skill', {
                 clientId: 'codex',
                 scope: 'user',
+                reviewedPath: destination,
                 replaceDigest: 'abc123',
             });
         });
@@ -256,6 +258,7 @@ describe('McpPage database skill', () => {
             expect(mocks.call).toHaveBeenCalledWith('install_agent_skill', {
                 clientId: 'codex',
                 scope: 'project',
+                reviewedPath: destination,
                 projectDir: '/work/my project',
             });
         });

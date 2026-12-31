@@ -1013,7 +1013,7 @@ export interface CommandMap {
     /** Desktop-only: agent skills are written on the user's own machine. */
     inspect_agent_skill: CommandDefinition<SkillRequest, SkillTarget, 'local-admin'>;
     install_agent_skill: CommandDefinition<
-        SkillRequest & {replaceDigest?: string},
+        SkillRequest & {reviewedPath: string; replaceDigest?: string},
         SkillInstallResult,
         'local-admin'
     >;

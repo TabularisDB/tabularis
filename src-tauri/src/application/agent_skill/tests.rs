@@ -28,6 +28,16 @@ fn write(path: &Path, content: &str) {
     fs::write(path, content).unwrap();
 }
 
+fn review_and_install(
+    home: &SkillHome,
+    request: &SkillRequest,
+    bundled: &str,
+    replace_digest: Option<&str>,
+) -> Result<SkillInstallResult, String> {
+    let shown = inspect(home, request, bundled)?;
+    install(home, request, bundled, shown.write_path(), replace_digest)
+}
+
 #[test]
 fn each_client_and_scope_has_its_documented_destination() {
     let user_home = TempDir::new().unwrap();
@@ -107,7 +117,7 @@ fn installs_once_and_leaves_everything_else_alone() {
     write(&mcp_config, "[mcp_servers.tabularis]\n");
     let request = project("codex", &workspace);
 
-    let first = install(&home(&directory), &request, BUNDLED, None).unwrap();
+    let first = review_and_install(&home(&directory), &request, BUNDLED, None).unwrap();
     assert_eq!(first.outcome, SkillOutcome::Installed);
     assert_eq!(first.target.state, SkillState::Current);
     assert_eq!(
@@ -115,7 +125,7 @@ fn installs_once_and_leaves_everything_else_alone() {
         BUNDLED
     );
 
-    let second = install(&home(&directory), &request, BUNDLED, None).unwrap();
+    let second = review_and_install(&home(&directory), &request, BUNDLED, None).unwrap();
     assert_eq!(second.outcome, SkillOutcome::Unchanged);
     assert_eq!(fs::read_to_string(other_skill).unwrap(), "other");
     assert_eq!(
@@ -134,7 +144,7 @@ fn line_endings_alone_are_not_a_modification() {
         .join(".claude/skills/tabularis-database/SKILL.md");
     write(&path, &BUNDLED.replace('\n', "\r\n"));
 
-    let result = install(&home(&directory), &user("claude_code"), BUNDLED, None).unwrap();
+    let result = review_and_install(&home(&directory), &user("claude_code"), BUNDLED, None).unwrap();
     assert_eq!(result.outcome, SkillOutcome::Unchanged);
 }
 
@@ -148,13 +158,12 @@ fn a_modified_file_is_replaced_only_with_the_digest_that_was_shown() {
     let home = home(&directory);
     let request = user("cursor");
 
-    let refused = install(&home, &request, BUNDLED, None).unwrap();
+    let refused = review_and_install(&home, &request, BUNDLED, None).unwrap();
     assert_eq!(refused.outcome, SkillOutcome::Conflict);
     assert_eq!(fs::read_to_string(&path).unwrap(), "my notes");
 
     write(&path, "my newer notes");
-    let stale = install(
-        &home,
+    let stale = review_and_install(&home,
         &request,
         BUNDLED,
         refused.target.existing_digest.as_deref(),
@@ -163,8 +172,7 @@ fn a_modified_file_is_replaced_only_with_the_digest_that_was_shown() {
     assert_eq!(stale.outcome, SkillOutcome::Conflict);
     assert_eq!(fs::read_to_string(&path).unwrap(), "my newer notes");
 
-    let replaced = install(
-        &home,
+    let replaced = review_and_install(&home,
         &request,
         BUNDLED,
         stale.target.existing_digest.as_deref(),
@@ -202,7 +210,7 @@ fn rejects_unknown_clients_and_bad_project_folders() {
             project_dir: None,
         },
     ] {
-        assert!(install(&home, &request, BUNDLED, None).is_err());
+        assert!(review_and_install(&home, &request, BUNDLED, None).is_err());
     }
     assert!(!missing.exists());
 }
@@ -213,7 +221,7 @@ fn reports_a_destination_it_cannot_use() {
     let directory = TempDir::new().unwrap();
     write(&directory.path().join(".claude"), "not a folder");
 
-    assert!(install(&home(&directory), &user("claude_code"), BUNDLED, None).is_err());
+    assert!(review_and_install(&home(&directory), &user("claude_code"), BUNDLED, None).is_err());
     assert_eq!(
         fs::read_to_string(directory.path().join(".claude")).unwrap(),
         "not a folder"
@@ -231,7 +239,7 @@ fn reports_denied_access_without_writing() {
     // Permission bits do not restrict root.
     let restricted = fs::File::create(folder.join("probe")).is_err();
 
-    let result = install(&home(&directory), &user("claude_code"), BUNDLED, None);
+    let result = review_and_install(&home(&directory), &user("claude_code"), BUNDLED, None);
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
 
     if restricted {
@@ -257,7 +265,7 @@ fn shows_where_a_linked_skill_folder_really_is() {
     assert_eq!(target.linked_to.as_deref(), real.to_str());
     assert_eq!(target.state, SkillState::Different);
 
-    let result = install(&home, &request, BUNDLED, target.existing_digest.as_deref()).unwrap();
+    let result = review_and_install(&home, &request, BUNDLED, target.existing_digest.as_deref()).unwrap();
     assert_eq!(result.outcome, SkillOutcome::Replaced);
     assert_eq!(
         fs::read_to_string(shared.join("SKILL.md")).unwrap(),
@@ -297,12 +305,36 @@ fn refuses_to_read_a_device_behind_a_link() {
 
 #[cfg(unix)]
 #[test]
+fn a_link_moved_after_review_needs_another_look() {
+    let directory = TempDir::new().unwrap();
+    let (first, second) = (
+        directory.path().join("first"),
+        directory.path().join("second"),
+    );
+    fs::create_dir_all(&first).unwrap();
+    fs::create_dir_all(&second).unwrap();
+    let link = directory.path().join(".claude");
+    std::os::unix::fs::symlink(&first, &link).unwrap();
+    let home = home(&directory);
+    let request = user("claude_code");
+    let shown = inspect(&home, &request, BUNDLED).unwrap();
+
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&second, &link).unwrap();
+    let result = install(&home, &request, BUNDLED, shown.write_path(), None).unwrap();
+
+    assert_eq!(result.outcome, SkillOutcome::Conflict);
+    assert_eq!(fs::read_dir(&second).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
 fn does_not_write_through_a_broken_link() {
     let directory = TempDir::new().unwrap();
     let link = directory.path().join(".claude/skills/tabularis-database");
     fs::create_dir_all(link.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(directory.path().join("gone"), &link).unwrap();
 
-    assert!(install(&home(&directory), &user("claude_code"), BUNDLED, None).is_err());
+    assert!(review_and_install(&home(&directory), &user("claude_code"), BUNDLED, None).is_err());
     assert!(!directory.path().join("gone").exists());
 }
