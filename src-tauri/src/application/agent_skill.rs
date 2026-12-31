@@ -2,6 +2,7 @@
 //! coding agent reads it from. Only `SKILL.md` is ever written, and nothing
 //! here touches MCP configuration or connection access.
 
+use crate::application::linked_folder_git::native_git_path;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
@@ -181,6 +182,16 @@ pub fn inspect(
     request: &SkillRequest,
     bundled: &str,
 ) -> Result<SkillTarget, String> {
+    locate(home, request, bundled).map(|(target, _)| target)
+}
+
+/// Also returns the path to write, which the lossy strings in `SkillTarget`
+/// cannot stand in for.
+fn locate(
+    home: &SkillHome,
+    request: &SkillRequest,
+    bundled: &str,
+) -> Result<(SkillTarget, PathBuf), String> {
     let (base, relative) = destination(home, request)?;
     let path = base.join(&relative);
     let linked_to = resolve_links(&base, &relative)?;
@@ -201,12 +212,16 @@ pub fn inspect(
         Err(error) => return Err(format!("Failed to read {}: {error}", path.display())),
     };
 
-    Ok(SkillTarget {
+    let target = SkillTarget {
         destination: path.to_string_lossy().into_owned(),
-        linked_to: linked_to.map(|path| path.to_string_lossy().into_owned()),
+        // Drops the `\\?\` prefix that canonicalizing adds on Windows.
+        linked_to: linked_to
+            .as_deref()
+            .map(|path| native_git_path(path).to_string_lossy().into_owned()),
         state,
         existing_digest,
-    })
+    };
+    Ok((target, linked_to.unwrap_or(path)))
 }
 
 /// Writes the bundled skill. An existing file is only replaced when
@@ -217,7 +232,7 @@ pub fn install(
     bundled: &str,
     replace_digest: Option<&str>,
 ) -> Result<SkillInstallResult, String> {
-    let target = inspect(home, request, bundled)?;
+    let (target, path) = locate(home, request, bundled)?;
     let replace = match target.state {
         SkillState::Current => return Ok(result(SkillOutcome::Unchanged, target)),
         SkillState::Missing => false,
@@ -229,7 +244,6 @@ pub fn install(
         }
     };
 
-    let path = PathBuf::from(target.linked_to.as_ref().unwrap_or(&target.destination));
     if !write_skill(&path, bundled, replace)? {
         // Another program created the file after it was inspected.
         let target = inspect(home, request, bundled)?;
@@ -259,6 +273,7 @@ fn write_skill(path: &Path, content: &str, replace: bool) -> Result<bool, String
 
     let mut file = tempfile::NamedTempFile::new_in(parent).map_err(failed)?;
     file.write_all(content.as_bytes()).map_err(failed)?;
+    file.as_file().sync_all().map_err(failed)?;
     set_permissions(file.path(), replace.then_some(path)).map_err(failed)?;
 
     if replace {

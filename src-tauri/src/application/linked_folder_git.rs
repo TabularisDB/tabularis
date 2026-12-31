@@ -67,7 +67,7 @@ fn path_string(path: &Path) -> Result<String, String> {
 }
 
 // Git for Windows does not accept verbatim paths in GIT_INDEX_FILE.
-fn native_git_path(path: &Path) -> PathBuf {
+pub(crate) fn native_git_path(path: &Path) -> PathBuf {
     #[cfg(windows)]
     {
         let value = path.to_string_lossy();
