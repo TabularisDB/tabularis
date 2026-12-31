@@ -270,6 +270,18 @@ describe('McpPage database skill', () => {
         expect(confirmButton(dialog)).toBeDisabled();
     });
 
+    it('explains a sandboxed package in the user language', async () => {
+        mockHost({inspect: () => Promise.reject(new Error('SKILL_SANDBOXED_HOME'))});
+        render(<McpPage />);
+
+        const dialog = await openSkillDialog();
+        await within(dialog).findByText(
+            en.mcp.skill.sandboxed.replace('{{scope}}', en.mcp.skill.scopes.project),
+        );
+        expect(within(dialog).queryByText(/SKILL_SANDBOXED_HOME/)).not.toBeInTheDocument();
+        expect(within(dialog).getByText(/npx skills add .*--global/)).toBeInTheDocument();
+    });
+
     it('never asks a web server to write, even when its status call is refused', async () => {
         mocks.platform.negotiation.environment = 'browser';
         mockHost({status: () => Promise.reject(new Error('MCP host configuration is disabled'))});

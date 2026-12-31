@@ -77,13 +77,24 @@ fn a_relative_claude_config_dir_is_ignored() {
 }
 
 #[test]
-fn only_user_installs_from_our_snap_are_unavailable() {
-    let ours = || Some(OsString::from("tabularis"));
-    assert!(check_sandbox(ours(), SkillScope::User).is_err());
-    assert!(check_sandbox(ours(), SkillScope::Project).is_ok());
-    // A terminal running from another snap hands its name down.
-    assert!(check_sandbox(Some("code".into()), SkillScope::User).is_ok());
-    assert!(check_sandbox(None, SkillScope::User).is_ok());
+fn only_user_installs_from_our_sandboxed_packages_are_unavailable() {
+    let snap = || Some(OsString::from("tabularis"));
+    let flatpak = || Some(OsString::from("dev.tabularis.Tabularis"));
+    for (snap_name, flatpak_id) in [(snap(), None), (None, flatpak())] {
+        assert_eq!(
+            check_sandbox(snap_name.clone(), flatpak_id.clone(), SkillScope::User),
+            Err(SANDBOXED_HOME_ERROR.to_string())
+        );
+        assert!(check_sandbox(snap_name, flatpak_id, SkillScope::Project).is_ok());
+    }
+    // A terminal from another sandboxed app hands its variables down.
+    let editor = check_sandbox(
+        Some("code".into()),
+        Some("com.visualstudio.code".into()),
+        SkillScope::User,
+    );
+    assert!(editor.is_ok());
+    assert!(check_sandbox(None, None, SkillScope::User).is_ok());
 }
 
 #[test]

@@ -11,6 +11,7 @@ import {
     buildSkillCommand,
     SKILL_GUIDE_URL,
     SKILL_NAME,
+    SKILL_SANDBOX_ERROR,
     SKILL_SOURCE_URL,
     type SkillClient,
 } from '@/utils/agentSkill';
@@ -273,7 +274,15 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
                                     : t('mcp.skill.alreadyInstalled')}
                             </p>
                         )}
-                        {error && <p className="break-words text-accent-error">{error}</p>}
+                        {error && (
+                            <p className="break-words text-accent-error">
+                                {error.includes(SKILL_SANDBOX_ERROR)
+                                    ? t('mcp.skill.sandboxed', {
+                                          scope: t('mcp.skill.scopes.project'),
+                                      })
+                                    : error}
+                            </p>
+                        )}
                     </div>
 
                     {(manualOnly || error) && (

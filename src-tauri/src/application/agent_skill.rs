@@ -78,14 +78,22 @@ impl SkillHome {
     }
 }
 
-/// The Snap package gets its own home folder and cannot write dot folders in
-/// the real one, so a user-level skill would land where no agent reads it.
-pub fn check_sandbox(snap_name: Option<OsString>, scope: SkillScope) -> Result<(), String> {
-    if scope == SkillScope::User && snap_name.is_some_and(|name| name == "tabularis") {
-        return Err(
-            "The Snap package cannot install skills in your home folder. Use the command below."
-                .to_string(),
-        );
+/// Sent to the UI, which shows its own translated message for it.
+pub const SANDBOXED_HOME_ERROR: &str = "SKILL_SANDBOXED_HOME";
+
+/// The Snap and Flatpak packages cannot write dot folders in the real home
+/// folder (FlatPark's build has no home access), so a user-level skill would
+/// land where no agent reads it. Each marker is compared with our own package:
+/// a terminal from another sandboxed app hands its variables down.
+pub fn check_sandbox(
+    snap_name: Option<OsString>,
+    flatpak_id: Option<OsString>,
+    scope: SkillScope,
+) -> Result<(), String> {
+    let sandboxed = snap_name.is_some_and(|name| name == "tabularis")
+        || flatpak_id.is_some_and(|id| id == "dev.tabularis.Tabularis");
+    if scope == SkillScope::User && sandboxed {
+        return Err(SANDBOXED_HOME_ERROR.to_string());
     }
     Ok(())
 }

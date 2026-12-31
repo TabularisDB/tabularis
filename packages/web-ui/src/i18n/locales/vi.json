@@ -649,6 +649,7 @@
       "manualProject": "Để tự cài đặt, hãy chạy lệnh này trong thư mục dự án trên máy của bạn:",
       "copy": "Sao chép lệnh",
       "guide": "Hướng dẫn cài đặt",
+      "sandboxed": "Gói Snap và Flatpak không thể cài đặt skill cho tất cả dự án của bạn. Hãy chọn “{{scope}}” hoặc dùng lệnh bên dưới.",
       "accessNote": "Cài đặt skill không thay đổi quyền truy cập MCP, chế độ chỉ đọc hay quy tắc phê duyệt.",
       "status": {
         "current": "Đã cài đặt",

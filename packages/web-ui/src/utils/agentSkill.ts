@@ -4,6 +4,8 @@ export const SKILL_NAME = 'tabularis-database';
 export const SKILL_SOURCE_URL =
     'https://github.com/TabularisDB/tabularis/blob/main/skills/tabularis-database/SKILL.md';
 export const SKILL_GUIDE_URL = 'https://github.com/TabularisDB/tabularis/issues/2177';
+/** Matches `SANDBOXED_HOME_ERROR` in `agent_skill.rs`. */
+export const SKILL_SANDBOX_ERROR = 'SKILL_SANDBOXED_HOME';
 
 export interface SkillClient {
     id: string;

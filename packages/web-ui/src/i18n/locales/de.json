@@ -638,6 +638,7 @@
       "manualProject": "Um ihn selbst zu installieren, führen Sie diesen Befehl in Ihrem Projektordner auf Ihrem eigenen Rechner aus:",
       "copy": "Befehl kopieren",
       "guide": "Installationsanleitung",
+      "sandboxed": "Die Snap- und Flatpak-Pakete können Skills nicht für alle deine Projekte installieren. Wähle „{{scope}}“ oder verwende den Befehl unten.",
       "accessNote": "Die Installation des Skills ändert weder den MCP-Zugriff noch den Nur-Lese-Modus oder die Genehmigungsregeln.",
       "status": {
         "current": "Installiert",

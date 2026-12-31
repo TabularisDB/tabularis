@@ -672,6 +672,7 @@
       "manualProject": "Per installarla manualmente, esegui questo comando nella cartella del progetto sul tuo computer:",
       "copy": "Copia comando",
       "guide": "Guida all'installazione",
+      "sandboxed": "I pacchetti Snap e Flatpak non possono installare skill per tutti i tuoi progetti. Scegli “{{scope}}” oppure usa il comando qui sotto.",
       "accessNote": "L'installazione della skill non modifica l'accesso MCP, la modalità di sola lettura né le regole di approvazione.",
       "status": {
         "current": "Installata",

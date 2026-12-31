@@ -651,6 +651,7 @@
       "manualProject": "To install it yourself, run this command in your project folder on your own computer:",
       "copy": "Copy command",
       "guide": "Installation guide",
+      "sandboxed": "The Snap and Flatpak packages cannot install skills for all your projects. Choose “{{scope}}”, or use the command below.",
       "accessNote": "Installing the skill does not change MCP access, read-only mode or approval rules.",
       "status": {
         "current": "Installed",

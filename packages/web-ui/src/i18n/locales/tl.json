@@ -651,6 +651,7 @@
       "manualProject": "Para i-install ito nang mag-isa, patakbuhin ang command na ito sa folder ng proyekto sa sarili mong computer:",
       "copy": "Kopyahin ang command",
       "guide": "Gabay sa pag-install",
+      "sandboxed": "Hindi makapag-install ng skill para sa lahat ng iyong proyekto ang mga Snap at Flatpak package. Piliin ang “{{scope}}”, o gamitin ang command sa ibaba.",
       "accessNote": "Hindi binabago ng pag-install ng skill ang MCP access, read-only mode o mga patakaran sa pag-apruba.",
       "status": {
         "current": "Naka-install",

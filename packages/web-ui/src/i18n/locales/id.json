@@ -650,6 +650,7 @@
       "manualProject": "Untuk memasangnya sendiri, jalankan perintah ini di folder proyek pada komputer Anda:",
       "copy": "Salin perintah",
       "guide": "Panduan pemasangan",
+      "sandboxed": "Paket Snap dan Flatpak tidak dapat menginstal skill untuk semua proyek Anda. Pilih “{{scope}}”, atau gunakan perintah di bawah.",
       "accessNote": "Memasang skill tidak mengubah akses MCP, mode hanya-baca, atau aturan persetujuan.",
       "status": {
         "current": "Terpasang",

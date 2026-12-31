@@ -651,6 +651,7 @@
       "manualProject": "若要自行安裝，請在您自己電腦的專案資料夾中執行以下指令：",
       "copy": "複製指令",
       "guide": "安裝指南",
+      "sandboxed": "Snap 和 Flatpak 套件無法為所有專案安裝技能。請選擇「{{scope}}」，或使用下方指令。",
       "accessNote": "安裝技能不會變更 MCP 存取權限、唯讀模式或核准規則。",
       "status": {
         "current": "已安裝",

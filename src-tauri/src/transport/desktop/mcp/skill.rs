@@ -48,7 +48,11 @@ async fn blocking<T: Send + 'static>(
     work: impl FnOnce(SkillHome) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     tokio::task::spawn_blocking(move || {
-        agent_skill::check_sandbox(std::env::var_os("SNAP_NAME"), scope)?;
+        agent_skill::check_sandbox(
+            std::env::var_os("SNAP_NAME"),
+            std::env::var_os("FLATPAK_ID"),
+            scope,
+        )?;
         let base = BaseDirs::new().ok_or("Could not determine the home directory")?;
         work(SkillHome::from_env(
             base.home_dir().to_path_buf(),
