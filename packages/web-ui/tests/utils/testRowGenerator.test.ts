@@ -730,9 +730,6 @@ describe('testRowGenerator', () => {
                 ],
                 // The indexes failed to load: a WITHOUT ROWID table cannot be ruled out.
                 [[id, sku], null],
-                // The rowid is the only column: an INSERT needs a value for it.
-                [[id], []],
-                [[id, column('total', 'INTEGER', {is_generated: true})], []],
             ];
             for (const [columns, indexes] of notRowid) {
                 expect(kinds(columns, 'sqlite', indexes)[0]).toBe('integer');
@@ -781,7 +778,37 @@ describe('testRowGenerator', () => {
             const insertSku = keepRowidInserted(skipSku, 'id').map((cfg) =>
                 cfg.columnName === 'sku' ? {...cfg, kind: 'text' as const} : cfg,
             );
-            expect(kindsOf(keepRowidInserted(insertSku, 'id'))).toEqual(['skip', 'text']);
+            const skipped = keepRowidInserted(insertSku, 'id');
+            expect(kindsOf(skipped)).toEqual(['skip', 'text']);
+            // Integer range picked later by the user gives values, not only NULLs.
+            expect(skipped[0].nullRatio).toBe(0);
+        });
+
+        it('inserts only NULL rowids when nothing else is inserted, so SQLite numbers them', () => {
+            const id = column('id', 'INTEGER', {is_pk: true, is_nullable: false});
+            const total = column('total', 'INTEGER', {is_generated: true});
+            // sku skipped by the user, a generated column, and the rowid alone.
+            for (const columns of [[id, sku], [id, total], [id]]) {
+                const marked = markSqliteRowidColumn(columns, [], [], 'sqlite');
+                const configs = keepRowidInserted(
+                    marked.map((col) => ({
+                        ...suggestColumnGenerator(col),
+                        ...(col.name === 'sku' ? {kind: 'skip' as const} : {}),
+                    })),
+                    'id',
+                );
+                expect(configs[0]).toMatchObject({kind: 'integer', nullable: true, nullRatio: 100});
+                for (let seed = 1; seed <= 20; seed += 1) {
+                    const rows = generateTestRows({
+                        columns: configs,
+                        rowCount: 100,
+                        seed,
+                        uniqueKeys: findUniqueKeys(marked, []),
+                    });
+                    // A generated id could equal the max + 1 that SQLite gives a NULL, or an existing id.
+                    expect(rows.every((row) => row.id === null)).toBe(true);
+                }
+            }
         });
 
         it('inserts several rows when the rowid is NOT NULL or has a default', () => {

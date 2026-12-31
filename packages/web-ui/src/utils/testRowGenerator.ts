@@ -515,8 +515,7 @@ export function markSqliteRowidColumn(
         resolveDeclaredDialect(driver) !== 'sqlite' ||
         indexes === null ||
         !isRowidColumn(rowidColumn, indexes) ||
-        referencesParent(rowidColumn, foreignKeys) ||
-        !hasOtherInsertableColumn(columns, rowidColumn)
+        referencesParent(rowidColumn, foreignKeys)
     ) {
         return columns;
     }
@@ -524,8 +523,9 @@ export function markSqliteRowidColumn(
 }
 
 /**
- * Leaves the rowid to SQLite while another column is inserted, and gives it
- * integer values once every other column is skipped: an INSERT needs one column.
+ * Leaves the rowid to SQLite while another column is inserted. Once every other
+ * column is skipped the INSERT still needs one column, so the rowid gets only
+ * NULLs, which SQLite numbers after the existing rows (also when NOT NULL).
  */
 export function keepRowidInserted(
     configs: ColumnGeneratorConfig[],
@@ -535,18 +535,15 @@ export function keepRowidInserted(
     const othersSkipped = configs.every(
         (cfg) => cfg.columnName === rowid || cfg.kind === 'skip' || cfg.isGenerated,
     );
-    const kind: GeneratorKind = othersSkipped ? 'integer' : 'skip';
-    return configs.map((cfg) => (cfg.columnName === rowid ? {...cfg, kind} : cfg));
+    const patch: Partial<ColumnGeneratorConfig> = othersSkipped
+        ? {kind: 'integer', nullable: true, nullRatio: 100}
+        : {kind: 'skip', nullRatio: 0};
+    return configs.map((cfg) => (cfg.columnName === rowid ? {...cfg, ...patch} : cfg));
 }
 
 /** A key that is also a foreign key takes its values from the parent table. */
 function referencesParent(col: TableColumn, foreignKeys: readonly ForeignKey[]): boolean {
     return foreignKeys.some((fk) => fk.column_name.toLowerCase() === col.name.toLowerCase());
-}
-
-/** An INSERT needs at least one column, so a lone rowid keeps its generated values. */
-function hasOtherInsertableColumn(columns: readonly TableColumn[], rowid: TableColumn): boolean {
-    return columns.some((col) => col !== rowid && !col.is_generated && !col.is_auto_increment);
 }
 
 const MAX_UNIQUE_ATTEMPTS = 100;

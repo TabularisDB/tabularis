@@ -481,6 +481,10 @@ describe('GenerateTestRowsModal', () => {
         fireEvent.click(screen.getByRole('option', {name: 'testRows.kindSkip'}));
 
         expect(idKind).toHaveTextContent('testRows.kindInteger');
+        // Only NULLs, so SQLite numbers each row after the existing ones.
+        expect(screen.getByRole('spinbutton', {name: 'id testRows.nullPercentHeader'})).toHaveValue(
+            100,
+        );
         expect(screen.getByRole('button', {name: 'testRows.insertButton'})).toBeEnabled();
 
         // Inserting sku again leaves the rowid to SQLite again.
@@ -496,6 +500,38 @@ describe('GenerateTestRowsModal', () => {
         fireEvent.click(screen.getByRole('button', {name: 'sku testRows.generatorHeader'}));
         fireEvent.click(screen.getByRole('option', {name: 'testRows.kindText'}));
         expect(idKind).toHaveTextContent('testRows.kindInteger');
+    });
+
+    it('inserts only NULLs into a SQLite rowid that is the only column', async () => {
+        mocks.call.mockImplementation(async (cmd: string) => {
+            if (cmd === 'get_columns') {
+                return [
+                    {
+                        name: 'id',
+                        data_type: 'INTEGER',
+                        is_pk: true,
+                        is_nullable: false,
+                        is_auto_increment: false,
+                    },
+                ];
+            }
+            if (cmd === 'get_foreign_keys' || cmd === 'get_indexes') return [];
+            return null;
+        });
+        render(
+            <GenerateTestRowsModal
+                isOpen
+                onClose={vi.fn()}
+                connectionId="conn-1"
+                tableName="items"
+            />,
+        );
+        expect(
+            await screen.findByRole('button', {name: 'id testRows.generatorHeader'}),
+        ).toHaveTextContent('testRows.kindInteger');
+        expect(screen.getByRole('spinbutton', {name: 'id testRows.nullPercentHeader'})).toHaveValue(
+            100,
+        );
     });
 
     it('preserves raw enum text while editing without stripping trailing commas', async () => {

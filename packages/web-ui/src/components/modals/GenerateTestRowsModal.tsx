@@ -228,11 +228,15 @@ export const GenerateTestRowsModal = ({
             setSampledFkColumns(okColumns);
             const tableColumns = markSqliteRowidColumn(cols, indexes, fks, driverRef);
             // The marked rowid is the one column the call replaced.
-            setRowidColumn(tableColumns.find((col, i) => col !== cols[i])?.name ?? null);
+            const rowid = tableColumns.find((col, i) => col !== cols[i])?.name ?? null;
+            setRowidColumn(rowid);
             setUniqueKeys(findUniqueKeys(tableColumns, indexes ?? []));
             setColumnConfigs(
-                tableColumns.map((col) =>
-                    suggestColumnGenerator(col, fks, fkValuesByColumn, fkTuplesByGroup),
+                keepRowidInserted(
+                    tableColumns.map((col) =>
+                        suggestColumnGenerator(col, fks, fkValuesByColumn, fkTuplesByGroup),
+                    ),
+                    rowid,
                 ),
             );
         } catch (err) {
