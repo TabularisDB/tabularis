@@ -117,12 +117,16 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
     const conflict = target?.state === 'different';
     const canInstall =
         !busy &&
-        !error &&
         !needsProject &&
         !!target &&
         target.state !== 'current' &&
         (!conflict || replace);
     const command = buildSkillCommand(skillClient.agent, scope);
+    // Without an inspected target, show where the manual command writes.
+    const destination =
+        manualOnly || error
+            ? (target?.destination ?? skillClient.paths[scope])
+            : (target?.destination ?? (needsProject ? t('mcp.skill.chooseProject') : '…'));
     const close = () => {
         if (!busy) onClose();
     };
@@ -232,10 +236,7 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
                             {t('mcp.skill.destination')}
                         </div>
                         <div className="break-all rounded-lg border border-default bg-base p-3 font-mono text-xs text-primary">
-                            {manualOnly
-                                ? skillClient.paths[scope]
-                                : (target?.destination ??
-                                  (needsProject ? t('mcp.skill.chooseProject') : '…'))}
+                            {destination}
                         </div>
                         {target?.linked_to && (
                             <p className="mt-1 break-all text-xs text-accent-warning">

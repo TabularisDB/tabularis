@@ -267,7 +267,29 @@ describe('McpPage database skill', () => {
         const dialog = await openSkillDialog();
         await within(dialog).findByText(/Permission denied/);
         expect(within(dialog).getByText(/npx skills add .*--agent codex/)).toBeInTheDocument();
+        expect(
+            within(dialog).getByText('~/.agents/skills/tabularis-database/SKILL.md'),
+        ).toBeInTheDocument();
         expect(confirmButton(dialog)).toBeDisabled();
+    });
+
+    it('lets a failed install be tried again', async () => {
+        const install = vi
+            .fn()
+            .mockRejectedValueOnce(new Error('Disk full'))
+            .mockResolvedValue({outcome: 'installed', target: skillTarget('current')});
+        mockHost({install});
+        render(<McpPage />);
+
+        const dialog = await openSkillDialog();
+        await within(dialog).findByText(destination);
+        fireEvent.click(confirmButton(dialog));
+        await within(dialog).findByText(/Disk full/);
+        await waitFor(() => expect(confirmButton(dialog)).toBeEnabled());
+        fireEvent.click(confirmButton(dialog));
+
+        await within(dialog).findByText(en.mcp.skill.done.replace('{{client}}', 'Codex'));
+        expect(within(dialog).queryByText(/Disk full/)).not.toBeInTheDocument();
     });
 
     it('explains a sandboxed package in the user language', async () => {
