@@ -440,7 +440,7 @@ async fn dump_database_job(
     };
     let runtime_for_task = runtime.clone();
     let connection_for_task = connection_id.clone();
-    let task = tokio::spawn(async move {
+    let task = crate::application::access_control::spawn_in_tenant_scope(async move {
         write_dump(
             &runtime_for_task,
             session_id,
@@ -522,7 +522,7 @@ pub async fn import_database(
     let (file_path, file_name, claimed_upload) = resolve_import_source(runtime, source)?;
     let runtime_for_task = runtime.clone();
     let connection_for_task = connection_id.clone();
-    let task = tokio::spawn(async move {
+    let task = crate::application::access_control::spawn_in_tenant_scope(async move {
         let _claimed_upload = claimed_upload;
         execute_import(
             &runtime_for_task,
@@ -723,6 +723,7 @@ async fn write_dump(
         },
     );
 
+    let mut recreated = Vec::new();
     for (index, table) in tables.iter().enumerate() {
         if options.structure {
             writeln!(
@@ -737,6 +738,7 @@ async fn write_dump(
                     writeln!(writer, "{}", dialect.drop_table_if_exists(schema, table))
                         .map_err(|error| error.to_string())?;
                     writeln!(writer, "{}\n", ddl).map_err(|error| error.to_string())?;
+                    recreated.push(table.clone());
                 }
                 Err(error) => {
                     writeln!(
@@ -772,6 +774,17 @@ async fn write_dump(
                 current_operation: format!("Dumped table {table}"),
             },
         );
+    }
+    // A restore drops each table it recreates, and its triggers with it. They
+    // come after all the rows, so that the restored rows don't fire them.
+    let triggers = match driver {
+        _ if recreated.is_empty() => String::new(),
+        "mysql" => mysql::triggers::dump_triggers(params, &recreated).await?,
+        "sqlite" => sqlite::dump_triggers(params, &recreated).await?,
+        _ => String::new(),
+    };
+    if !triggers.is_empty() {
+        write!(writer, "-- Triggers\n{triggers}").map_err(|error| error.to_string())?;
     }
     writer.flush().map_err(|error| error.to_string())?;
     drop(writer);
@@ -1217,8 +1230,9 @@ async fn execute_import(
             let pool = get_mysql_pool(params).await?;
             let mut connection = pool.acquire().await.map_err(|error| error.to_string())?;
             // A dump locks each table while it fills it, and a rollback keeps
-            // that lock. An import that stops there must not leave it in the
-            // pool, so the connection is closed afterwards.
+            // that lock. The settings below, and any the file makes, stay on
+            // the session too. An error or a cancel leaves early, so the
+            // connection is closed rather than returned to the pool.
             connection.close_on_drop();
             let mut tx = connection
                 .begin()
@@ -1249,16 +1263,6 @@ async fn execute_import(
                     .map_err(|error| statement_error(executed, error, &statement))?;
                 executed += 1;
                 emit_import_interval(runtime, session_id, connection_id, executed);
-            }
-            for statement in [
-                "SET FOREIGN_KEY_CHECKS=1",
-                "SET UNIQUE_CHECKS=1",
-                "SET AUTOCOMMIT=1",
-            ] {
-                sqlx::query(statement)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(|error| error.to_string())?;
             }
             tx.commit().await.map_err(|error| error.to_string())?;
             emit_import_complete(runtime, session_id, connection_id, executed);
@@ -1408,6 +1412,7 @@ fn delimiter_argument(line: &str) -> Option<&str> {
 ///
 /// After a `DELIMITER` command, a statement ends at that delimiter instead and
 /// keeps all its lines, so the body of a trigger or routine arrives as written.
+/// So does a SQLite `CREATE TRIGGER`, which ends after the `END` of its body.
 struct SqlStatementStream<R: BufRead> {
     reader: R,
     rules: SqlScanRules,
@@ -1500,7 +1505,8 @@ impl<R: BufRead> SqlStatementStream<R> {
                         continue;
                     }
                 }
-                let in_body = self.delimiter.is_some() && !self.current_statement.is_empty();
+                let in_body = !self.current_statement.is_empty()
+                    && (self.delimiter.is_some() || scanner.in_trigger());
                 if !in_body && (trimmed.starts_with("--") || trimmed.is_empty()) {
                     continue;
                 }

@@ -272,6 +272,7 @@ fn index(name: &str, column: &str, seq: i32, unique: bool, expression: bool) -> 
         seq_in_index: seq,
         is_expression: expression,
         is_partial: false,
+        is_deferrable: false,
         prefix_length: None,
     }
 }
@@ -295,6 +296,10 @@ fn unique_keys_are_the_primary_key_and_column_unique_indexes() {
             ..index("active_name", "name", 1, true, false)
         },
         Index {
+            is_deferrable: true,
+            ..index("deferrable_name", "name", 1, true, false)
+        },
+        Index {
             prefix_length: Some(3),
             ..index("code_prefix", "code", 1, true, false)
         },
@@ -315,6 +320,17 @@ fn unique_keys_excludes_prefix_primary_keys() {
         is_primary: true,
         prefix_length: Some(3),
         ..index("PRIMARY", "code", 1, true, false)
+    }];
+    assert!(unique_keys(&columns, &indexes).is_empty());
+}
+
+#[test]
+fn unique_keys_excludes_deferrable_primary_keys() {
+    let columns = [column("id", true), column("name", false)];
+    let indexes = [Index {
+        is_primary: true,
+        is_deferrable: true,
+        ..index("pk_deferrable", "id", 1, true, false)
     }];
     assert!(unique_keys(&columns, &indexes).is_empty());
 }
@@ -394,6 +410,10 @@ fn one_unique_index_counts_the_expression_and_partial_ones() {
         is_partial: true,
         ..index("uq_active_email", "email", 1, true, false)
     };
+    let deferrable = || Index {
+        is_deferrable: true,
+        ..index("uq_deferrable_email", "email", 1, true, false)
+    };
     let prefix = || Index {
         prefix_length: Some(3),
         ..index("uq_email_prefix", "email", 1, true, false)
@@ -403,6 +423,7 @@ fn one_unique_index_counts_the_expression_and_partial_ones() {
     assert!(has_one_unique_index(&columns, &[primary(), plain()]));
     assert!(!has_one_unique_index(&columns, &[primary(), functional()]));
     assert!(!has_one_unique_index(&columns, &[primary(), partial()]));
+    assert!(!has_one_unique_index(&columns, &[primary(), deferrable()]));
     assert!(!has_one_unique_index(&columns, &[primary(), prefix()]));
     // A primary key known from the columns only still counts.
     assert!(!has_one_unique_index(&columns, &[functional()]));

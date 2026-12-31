@@ -195,7 +195,7 @@ pub async fn export_query(
     let connection_for_task = connection_id.clone();
     let task_path = file_path.clone();
     let enforce_browser_limit = download_owner.is_some();
-    let task = tokio::spawn(async move {
+    let task = crate::application::access_control::spawn_in_tenant_scope(async move {
         let _session_hold = session_hold;
         let mut staged = stage_file(&task_path)?;
         let writer = BufWriter::new(staged.as_file_mut());
