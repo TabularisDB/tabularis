@@ -702,6 +702,25 @@ describe('values the database reads as written', () => {
 });
 
 describe('leading zeros', () => {
+    it.each([
+        ['CSV', 'id,code\n' + '1,123\n'.repeat(50) + '2,"0007"', '0007'],
+        ['TSV', 'id\tcode\n' + '1\t1.5\n'.repeat(50) + '2\t00.5', '00.5'],
+        ['plain text', 'code\n' + '123\n'.repeat(50) + '-007', '-007'],
+        ['Markdown', '|code|\n|---|\n' + '|123|\n'.repeat(50) + '|007|', '007'],
+        ['JSON', '[' + '{"code":123},'.repeat(50) + '{"code":"007"}]', '007'],
+    ])('keeps a leading-zero code after the sample as TEXT in %s', (_, text, code) => {
+        const result = parseClipboardText(text);
+        expect(result.rows.at(-1)?.at(-1)).toBe(code);
+        expect(result.inferredColumns.at(-1)).toMatchObject({sqlType: 'TEXT', confidence: 'low'});
+    });
+
+    it('checks late codes again when the first row is made a header', () => {
+        const text = '1\t123\n'.repeat(51) + '0\t0007';
+        const parsed = parseClipboardText(text);
+        const result = reParseWithHeaderOption(text, true, parsed);
+        expect(result.inferredColumns.map((c) => c.sqlType)).toEqual(['INTEGER', 'TEXT']);
+    });
+
     it('infers TEXT for codes with leading zeros, so they are kept', () => {
         const result = parseClipboardText(
             'zip\tphone\tid\n00123\t0612345678\t1\n02134\t0698765432\t2',
