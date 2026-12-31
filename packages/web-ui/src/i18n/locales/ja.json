@@ -628,7 +628,7 @@
     "skill": {
       "label": "データベーススキル",
       "install": "スキルをインストール",
-      "title": "データベーススキルのインストール",
+      "title": "データベーススキル",
       "client": "クライアント",
       "source": "ソース",
       "bundled": "このバージョンの Tabularis に同梱",
@@ -642,7 +642,12 @@
       "chooseProject": "プロジェクトフォルダーを選択してください",
       "destination": "インストール先",
       "linked": "これはリンクです。ファイルは {{path}} に書き込まれます。ほかのツールもこの場所を使っている可能性があります。",
-      "conflict": "Tabularis に同梱された版と異なるファイルがすでに存在します。編集したものか、別のバージョンの可能性があります。",
+      "notice": {
+        "update_available": "新しいリビジョンがあります。ファイルは Tabularis がインストールしたままです。",
+        "modified": "このファイルは Tabularis のインストール後に編集されています。",
+        "unknown": "Tabularis にはこのファイルをインストールした記録がなく、内容が同梱版と異なります。編集されたか、別のツールやアプリのバージョンによるものかもしれません。別のツールでインストールした場合は、そのツールで更新してください。",
+        "newer": "このファイルは新しいバージョンの Tabularis がインストールしたものです。置き換えると古いリビジョンに戻ります。"
+      },
       "replaceConfirm": "既存のファイルを置き換える",
       "replace": "ファイルを置き換える",
       "done": "スキルをインストールしました。表示されない場合は {{client}} を再起動してください。",
@@ -656,9 +661,22 @@
       "status": {
         "current": "インストール済み",
         "missing": "未インストール",
-        "different": "変更済みまたは別バージョン",
-        "unknown": "状態を取得できません"
-      }
+        "update_available": "更新あり",
+        "newer": "新しいバージョン由来",
+        "modified": "変更あり",
+        "unknown": "バージョン不明",
+        "unavailable": "状態を取得できません"
+      },
+      "update": "スキルを更新",
+      "review": "スキルを確認",
+      "revision": "リビジョン {{revision}}",
+      "installedRevision": "インストール済みのリビジョン",
+      "availableRevision": "利用可能なリビジョン",
+      "noRevision": "不明",
+      "sharedWith": "{{clients}} と共有",
+      "sharedNote": "{{clients}} と同じファイルのため、そちらも変更されます。",
+      "changes": "インストール済みファイルと同梱ファイルの差分",
+      "compatibility": "利用可能なリビジョンは、このバージョンの Tabularis に同梱されています。スキルのリビジョンはアプリのバージョンとは別に採番されます。"
     }
   },
   "connections": {

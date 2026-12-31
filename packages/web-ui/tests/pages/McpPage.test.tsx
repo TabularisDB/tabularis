@@ -3,6 +3,7 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 import '@/i18n/config';
 import en from '@/i18n/locales/en.json';
 import {McpPage} from '@/pages/McpPage';
+import type {SkillState, SkillTarget} from '@/types/agentSkill';
 
 vi.unmock('react-i18next');
 
@@ -38,6 +39,13 @@ vi.mock('@/hooks/useEditorTheme', () => ({
 
 vi.mock('@/components/settings/AiActivityPanel', () => ({
     AiActivityPanel: () => null,
+}));
+
+// Monaco does not render in jsdom.
+vi.mock('@/components/ui/CellDiffEditor', () => ({
+    CellDiffEditor: ({original, modified}: {original: string; modified: string}) => (
+        <pre data-testid="skill-diff">{`${original}>>>${modified}`}</pre>
+    ),
 }));
 
 vi.mock('@/components/modals/mcp/McpSafetySection', () => ({
@@ -124,17 +132,23 @@ const codex = {
     manual_command: 'codex mcp add tabularis -- tabularis --mcp',
 };
 
-function skillTarget(state: 'missing' | 'current' | 'different') {
+function skillTarget(state: SkillState, overrides: Partial<SkillTarget> = {}): SkillTarget {
+    const exists = state !== 'missing';
     return {
         destination,
         linked_to: null,
         state,
-        existing_digest: state === 'missing' ? null : 'abc123',
+        installed_revision: state === 'current' ? 2 : null,
+        available_revision: 2,
+        diff: exists && state !== 'current' ? {installed: 'old', bundled: 'new'} : null,
+        shared_with: [],
+        existing_digest: exists ? 'abc123' : null,
+        ...overrides,
     };
 }
 
 function mockHost({
-    state = 'missing' as 'missing' | 'current' | 'different',
+    state = 'missing' as SkillState,
     install = () => Promise.resolve({outcome: 'installed', target: skillTarget('current')}),
     status = () => Promise.resolve([codex]) as Promise<unknown>,
     inspect = () => Promise.resolve(skillTarget(state)) as Promise<unknown>,
@@ -149,8 +163,8 @@ function mockHost({
 
 const called = (command: string) => mocks.call.mock.calls.filter(([name]) => name === command);
 
-async function openSkillDialog() {
-    fireEvent.click(await screen.findByRole('button', {name: en.mcp.skill.install}));
+async function openSkillDialog(action: string = en.mcp.skill.install) {
+    fireEvent.click(await screen.findByRole('button', {name: action}));
     return screen.getByRole('dialog', {name: en.mcp.skill.title});
 }
 
@@ -219,12 +233,15 @@ describe('McpPage database skill', () => {
     });
 
     it('needs an explicit choice before replacing a modified file', async () => {
-        mockHost({state: 'different'});
+        mockHost({
+            inspect: () => Promise.resolve(skillTarget('modified', {installed_revision: 1})),
+        });
         render(<McpPage />);
 
-        const dialog = await openSkillDialog();
-        await within(dialog).findByText(en.mcp.skill.conflict);
-        expect(within(dialog).getByRole('alert')).toHaveTextContent(en.mcp.skill.conflict);
+        const dialog = await openSkillDialog(en.mcp.skill.review);
+        await within(dialog).findByText(en.mcp.skill.notice.modified);
+        expect(within(dialog).getByRole('alert')).toHaveTextContent(en.mcp.skill.notice.modified);
+        expect(within(dialog).getByTestId('skill-diff')).toHaveTextContent('old>>>new');
         expect(confirmButton(dialog, en.mcp.skill.replace)).toBeDisabled();
 
         fireEvent.click(within(dialog).getByRole('checkbox'));
@@ -374,5 +391,68 @@ describe('McpPage database skill', () => {
         );
         expect(called('inspect_agent_skill')).toHaveLength(0);
         expect(called('install_agent_skill')).toHaveLength(0);
+    });
+
+    it('updates an untouched install after showing the changes', async () => {
+        mockHost({
+            inspect: () =>
+                Promise.resolve(skillTarget('update_available', {installed_revision: 1})),
+        });
+        render(<McpPage />);
+
+        await screen.findByText(new RegExp(en.mcp.skill.status.update_available));
+        expect(screen.getByText(/Revision 1/)).toBeInTheDocument();
+        const dialog = await openSkillDialog(en.mcp.skill.update);
+        await within(dialog).findByText(en.mcp.skill.notice.update_available);
+        expect(within(dialog).getByTestId('skill-diff')).toHaveTextContent('old>>>new');
+        expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument();
+        expect(called('install_agent_skill')).toHaveLength(0);
+        fireEvent.click(confirmButton(dialog, en.mcp.skill.update));
+
+        await waitFor(() => {
+            expect(mocks.call).toHaveBeenCalledWith('install_agent_skill', {
+                clientId: 'codex',
+                scope: 'user',
+                reviewedPath: destination,
+                replaceDigest: 'abc123',
+            });
+        });
+    });
+
+    it.each(['unknown', 'newer'] as const)(
+        'asks before replacing a file in the %s state',
+        async (state) => {
+            const revision = state === 'newer' ? 3 : null;
+            mockHost({
+                inspect: () => Promise.resolve(skillTarget(state, {installed_revision: revision})),
+            });
+            render(<McpPage />);
+
+            const dialog = await openSkillDialog(en.mcp.skill.review);
+            await within(dialog).findByText(en.mcp.skill.notice[state]);
+            expect(
+                within(dialog).getByText(String(revision ?? en.mcp.skill.noRevision)),
+            ).toBeInTheDocument();
+            expect(confirmButton(dialog, en.mcp.skill.replace)).toBeDisabled();
+        },
+    );
+
+    it('names the other clients that use the same file', async () => {
+        mockHost({
+            inspect: () => Promise.resolve(skillTarget('current', {shared_with: ['claude_code']})),
+        });
+        render(<McpPage />);
+
+        await screen.findByText('Shared with Claude Code');
+        const dialog = await openSkillDialog();
+        expect(await within(dialog).findByText(/^Same file as Claude Code/)).toBeInTheDocument();
+    });
+
+    it('does not guess a status for a file it cannot read', async () => {
+        mockHost({inspect: () => Promise.reject(new Error('Permission denied'))});
+        render(<McpPage />);
+
+        await screen.findByText(new RegExp(en.mcp.skill.status.unavailable));
+        expect(screen.queryByText(/Revision/)).not.toBeInTheDocument();
     });
 });

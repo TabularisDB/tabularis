@@ -1,4 +1,4 @@
-import type {SkillScope} from '@/types/agentSkill';
+import type {SkillScope, SkillState} from '@/types/agentSkill';
 
 export const SKILL_NAME = 'tabularis-database';
 export const SKILL_SOURCE_URL =
@@ -33,6 +33,22 @@ export const SKILL_CLIENTS: readonly SkillClient[] = [
 
 export function findSkillClient(clientId: string): SkillClient | undefined {
     return SKILL_CLIENTS.find((candidate) => candidate.id === clientId);
+}
+
+export function skillClientNames(clientIds: string[]): string {
+    return clientIds.map((id) => findSkillClient(id)?.name ?? id).join(', ');
+}
+
+/** Replacing these loses content Tabularis cannot vouch for, so the user has to say so. */
+export function needsReplaceChoice(state: SkillState): boolean {
+    return state === 'modified' || state === 'unknown' || state === 'newer';
+}
+
+/** The i18n key of what the status row offers for a state. */
+export function skillActionKey(state: SkillState | 'unavailable' | undefined): string {
+    if (state === 'update_available') return 'mcp.skill.update';
+    if (state && state !== 'unavailable' && needsReplaceChoice(state)) return 'mcp.skill.review';
+    return 'mcp.skill.install';
 }
 
 /** `--copy` keeps the skill in this agent's folder instead of linking a shared one. */

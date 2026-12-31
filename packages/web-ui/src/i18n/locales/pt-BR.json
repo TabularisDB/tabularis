@@ -606,7 +606,7 @@
     "skill": {
       "label": "Skill de banco de dados",
       "install": "Instalar skill",
-      "title": "Instalar a skill de banco de dados",
+      "title": "Skill de banco de dados",
       "client": "Cliente",
       "source": "Origem",
       "bundled": "incluída nesta versão do Tabularis",
@@ -620,7 +620,12 @@
       "chooseProject": "Escolha uma pasta de projeto",
       "destination": "Destino",
       "linked": "Isto é um link. O arquivo será gravado em {{path}}, que outras ferramentas também podem usar.",
-      "conflict": "Já existe um arquivo diferente da versão incluída no Tabularis. Talvez você o tenha editado ou ele seja de outra versão.",
+      "notice": {
+        "update_available": "Há uma revisão mais nova. O arquivo continua como o Tabularis o instalou.",
+        "modified": "Este arquivo foi editado depois que o Tabularis o instalou.",
+        "unknown": "O Tabularis não tem registro de ter instalado este arquivo, e ele difere da cópia incluída. Ele pode ter sido editado ou vir de outra ferramenta ou versão do aplicativo. Se outra ferramenta o instalou, atualize-o por ela.",
+        "newer": "Uma versão mais nova do Tabularis instalou este arquivo. Substituí-lo volta a uma revisão anterior."
+      },
       "replaceConfirm": "Substituir o arquivo existente",
       "replace": "Substituir arquivo",
       "done": "Skill instalada. Reinicie o {{client}} se ela não aparecer.",
@@ -634,9 +639,22 @@
       "status": {
         "current": "Instalada",
         "missing": "Não instalada",
-        "different": "Modificada ou outra versão",
-        "unknown": "Status indisponível"
-      }
+        "update_available": "Atualização disponível",
+        "newer": "De uma versão mais nova",
+        "modified": "Modificada",
+        "unknown": "Versão desconhecida",
+        "unavailable": "Status indisponível"
+      },
+      "update": "Atualizar skill",
+      "review": "Revisar skill",
+      "revision": "Revisão {{revision}}",
+      "installedRevision": "Revisão instalada",
+      "availableRevision": "Revisão disponível",
+      "noRevision": "Desconhecida",
+      "sharedWith": "Compartilhada com {{clients}}",
+      "sharedNote": "Mesmo arquivo usado por {{clients}}: a mudança vale lá também.",
+      "changes": "Mudanças do arquivo instalado para o incluído",
+      "compatibility": "A revisão disponível acompanha esta versão do Tabularis. As revisões da skill são numeradas separadamente das versões do aplicativo."
     }
   },
   "connections": {

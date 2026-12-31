@@ -628,7 +628,7 @@
     "skill": {
       "label": "資料庫技能",
       "install": "安裝技能",
-      "title": "安裝資料庫技能",
+      "title": "資料庫技能",
       "client": "用戶端",
       "source": "來源",
       "bundled": "隨此版本的 Tabularis 提供",
@@ -642,7 +642,12 @@
       "chooseProject": "請選擇專案資料夾",
       "destination": "目的地",
       "linked": "這是一個連結。檔案將寫入 {{path}}，其他工具也可能使用該位置。",
-      "conflict": "該位置已有一個與 Tabularis 內建版本不同的檔案。可能是您修改過，或來自其他版本。",
+      "notice": {
+        "update_available": "有較新的修訂版可用。該檔案仍是 Tabularis 安裝時的內容。",
+        "modified": "此檔案在 Tabularis 安裝後經過編輯。",
+        "unknown": "Tabularis 沒有安裝此檔案的紀錄，且它與內建副本不同。它可能經過編輯，或來自其他工具或應用程式版本。如果是其他工具安裝的，請用該工具更新。",
+        "newer": "此檔案由較新版本的 Tabularis 安裝。取代後會回到較舊的修訂版。"
+      },
       "replaceConfirm": "取代現有檔案",
       "replace": "取代檔案",
       "done": "技能已安裝。如果沒有出現，請重新啟動 {{client}}。",
@@ -656,9 +661,22 @@
       "status": {
         "current": "已安裝",
         "missing": "未安裝",
-        "different": "已修改或其他版本",
-        "unknown": "無法取得狀態"
-      }
+        "update_available": "有可用更新",
+        "newer": "來自較新的版本",
+        "modified": "已修改",
+        "unknown": "版本未知",
+        "unavailable": "無法取得狀態"
+      },
+      "update": "更新技能",
+      "review": "檢視技能",
+      "revision": "修訂版 {{revision}}",
+      "installedRevision": "已安裝的修訂版",
+      "availableRevision": "可用的修訂版",
+      "noRevision": "未知",
+      "sharedWith": "與 {{clients}} 共用",
+      "sharedNote": "與 {{clients}} 是同一個檔案，因此那裡也會一併變更。",
+      "changes": "已安裝檔案與內建檔案的差異",
+      "compatibility": "可用的修訂版隨目前版本的 Tabularis 提供。技能修訂版與應用程式版本分開編號。"
     }
   },
   "connections": {

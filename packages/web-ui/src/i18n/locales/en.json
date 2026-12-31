@@ -628,7 +628,7 @@
     "skill": {
       "label": "Database skill",
       "install": "Install skill",
-      "title": "Install database skill",
+      "title": "Database skill",
       "client": "Client",
       "source": "Source",
       "bundled": "bundled with this version of Tabularis",
@@ -642,7 +642,12 @@
       "chooseProject": "Choose a project folder",
       "destination": "Destination",
       "linked": "This is a link. The file will be written to {{path}}, which other tools may also use.",
-      "conflict": "A file is already there and differs from the version bundled with Tabularis. You may have edited it, or it may come from another version.",
+      "notice": {
+        "update_available": "A newer revision is available. The file is still as Tabularis installed it.",
+        "modified": "This file was edited after Tabularis installed it.",
+        "unknown": "Tabularis has no record of installing this file, and it differs from the bundled copy. It may have been edited or come from another tool or app version. If another tool installed it, update it with that tool.",
+        "newer": "A newer version of Tabularis installed this file. Replacing it goes back to an older revision."
+      },
       "replaceConfirm": "Replace the existing file",
       "replace": "Replace file",
       "done": "Skill installed. Restart {{client}} if it does not appear.",
@@ -656,9 +661,22 @@
       "status": {
         "current": "Installed",
         "missing": "Not installed",
-        "different": "Modified or other version",
-        "unknown": "Status unavailable"
-      }
+        "update_available": "Update available",
+        "newer": "From a newer version",
+        "modified": "Modified",
+        "unknown": "Unknown version",
+        "unavailable": "Status unavailable"
+      },
+      "update": "Update skill",
+      "review": "Review skill",
+      "revision": "Revision {{revision}}",
+      "installedRevision": "Installed revision",
+      "availableRevision": "Available revision",
+      "noRevision": "Not known",
+      "sharedWith": "Shared with {{clients}}",
+      "sharedNote": "Same file as {{clients}}, so this changes it there too.",
+      "changes": "Changes from the installed file to the bundled one",
+      "compatibility": "The available revision ships with this version of Tabularis. Skill revisions are counted separately from app versions."
     }
   },
   "connections": {

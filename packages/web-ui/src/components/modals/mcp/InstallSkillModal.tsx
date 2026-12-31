@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useId, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {AlertTriangle, BookOpen, Check, Copy, Loader2, X} from 'lucide-react';
+import {CellDiffEditor} from '@/components/ui/CellDiffEditor';
 import {Modal} from '@/components/ui/Modal';
 import {useCopyFeedback} from '@/hooks/useCopyFeedback';
 import {useDialogFocus} from '@/hooks/useDialogFocus';
@@ -9,10 +10,12 @@ import {useTabularisClient} from '@/hooks/useTabularisClient';
 import type {SkillScope, SkillTarget} from '@/types/agentSkill';
 import {
     buildSkillCommand,
+    needsReplaceChoice,
     SKILL_GUIDE_URL,
     SKILL_NAME,
     SKILL_SANDBOX_ERROR,
     SKILL_SOURCE_URL,
+    skillClientNames,
     type SkillClient,
 } from '@/utils/agentSkill';
 
@@ -107,7 +110,8 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
                 scope,
                 ...(scope === 'project' ? {projectDir} : {}),
                 reviewedPath: target.linked_to ?? target.destination,
-                ...(replace && target.existing_digest
+                // A clean update is approved by the button itself.
+                ...((replace || target.state === 'update_available') && target.existing_digest
                     ? {replaceDigest: target.existing_digest}
                     : {}),
             });
@@ -121,9 +125,15 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
         }
     };
 
-    const conflict = target?.state === 'different';
+    const update = target?.state === 'update_available';
+    const conflict = !!target && needsReplaceChoice(target.state);
     const canInstall =
         !busy && !needsProject && !!target && target.state !== 'current' && (!conflict || replace);
+    const action = update
+        ? t('mcp.skill.update')
+        : conflict
+          ? t('mcp.skill.replace')
+          : t('mcp.skill.install');
     const command = buildSkillCommand(skillClient.agent, scope);
     // Without an inspected target, show where the manual command writes.
     const destination =
@@ -183,7 +193,22 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
                                 </span>
                             )}
                         </dd>
+                        {target && target.state !== 'missing' && (
+                            <>
+                                <dt className="text-muted">{t('mcp.skill.installedRevision')}</dt>
+                                <dd className="text-primary">
+                                    {target.installed_revision ?? t('mcp.skill.noRevision')}
+                                </dd>
+                            </>
+                        )}
+                        {target && (
+                            <>
+                                <dt className="text-muted">{t('mcp.skill.availableRevision')}</dt>
+                                <dd className="text-primary">{target.available_revision}</dd>
+                            </>
+                        )}
                     </dl>
+                    {target && <p className="text-xs text-muted">{t('mcp.skill.compatibility')}</p>}
 
                     <fieldset className="space-y-1">
                         <legend className="mb-1 text-xs font-bold uppercase text-muted">
@@ -247,7 +272,36 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
                                 {t('mcp.skill.linked', {path: target.linked_to})}
                             </p>
                         )}
+                        {target && target.shared_with.length > 0 && (
+                            <p className="mt-1 text-xs text-accent-warning">
+                                {t('mcp.skill.sharedNote', {
+                                    clients: skillClientNames(target.shared_with),
+                                })}
+                            </p>
+                        )}
                     </div>
+
+                    {target?.diff && (
+                        <div>
+                            <div className="mb-1 text-xs font-bold uppercase text-muted">
+                                {t('mcp.skill.changes')}
+                            </div>
+                            <div className="h-60 overflow-hidden rounded-lg border border-default">
+                                <CellDiffEditor
+                                    original={target.diff.installed}
+                                    modified={target.diff.bundled}
+                                    language="plaintext"
+                                    readOnly
+                                />
+                            </div>
+                        </div>
+                    )}
+
+                    {update && (
+                        <p role="status" className="text-primary">
+                            {t('mcp.skill.notice.update_available')}
+                        </p>
+                    )}
 
                     {conflict && (
                         <div className="space-y-2 rounded-lg border border-accent-warning/25 bg-accent-warning/10 p-3">
@@ -256,7 +310,7 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
                                     size={16}
                                     className="mt-0.5 shrink-0 text-accent-warning"
                                 />
-                                {t('mcp.skill.conflict')}
+                                {t(`mcp.skill.notice.${target.state}`)}
                             </p>
                             <label className="flex items-center gap-2 text-primary">
                                 <input
@@ -350,7 +404,7 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
                             className={`flex items-center gap-2 rounded-lg bg-accent-primary px-4 py-2 text-sm font-medium text-inverse transition-colors hover:bg-accent-primary/90 disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS_RING}`}
                         >
                             {busy && <Loader2 size={14} className="animate-spin" />}
-                            {conflict ? t('mcp.skill.replace') : t('mcp.skill.install')}
+                            {action}
                         </button>
                     )}
                 </div>

@@ -627,7 +627,7 @@
     "skill": {
       "label": "Skill basis data",
       "install": "Pasang skill",
-      "title": "Pasang skill basis data",
+      "title": "Skill basis data",
       "client": "Klien",
       "source": "Sumber",
       "bundled": "disertakan dalam versi Tabularis ini",
@@ -641,7 +641,12 @@
       "chooseProject": "Pilih folder proyek",
       "destination": "Tujuan",
       "linked": "Ini adalah tautan. Berkas akan ditulis ke {{path}}, yang mungkin juga dipakai alat lain.",
-      "conflict": "Sudah ada berkas yang berbeda dari versi bawaan Tabularis. Mungkin Anda pernah mengubahnya, atau berasal dari versi lain.",
+      "notice": {
+        "update_available": "Revisi yang lebih baru tersedia. Berkas masih sama seperti saat dipasang Tabularis.",
+        "modified": "Berkas ini diubah setelah dipasang oleh Tabularis.",
+        "unknown": "Tabularis tidak punya catatan pernah memasang berkas ini, dan isinya berbeda dari salinan bawaan. Mungkin berkas telah diubah atau berasal dari alat atau versi aplikasi lain. Jika alat lain yang memasangnya, perbarui dengan alat tersebut.",
+        "newer": "Berkas ini dipasang oleh versi Tabularis yang lebih baru. Menggantinya akan kembali ke revisi lama."
+      },
       "replaceConfirm": "Ganti berkas yang ada",
       "replace": "Ganti berkas",
       "done": "Skill terpasang. Mulai ulang {{client}} jika belum muncul.",
@@ -655,9 +660,22 @@
       "status": {
         "current": "Terpasang",
         "missing": "Belum terpasang",
-        "different": "Diubah atau versi lain",
-        "unknown": "Status tidak tersedia"
-      }
+        "update_available": "Pembaruan tersedia",
+        "newer": "Dari versi yang lebih baru",
+        "modified": "Diubah",
+        "unknown": "Versi tidak diketahui",
+        "unavailable": "Status tidak tersedia"
+      },
+      "update": "Perbarui skill",
+      "review": "Tinjau skill",
+      "revision": "Revisi {{revision}}",
+      "installedRevision": "Revisi terpasang",
+      "availableRevision": "Revisi tersedia",
+      "noRevision": "Tidak diketahui",
+      "sharedWith": "Dipakai bersama {{clients}}",
+      "sharedNote": "Berkas yang sama dengan {{clients}}, jadi perubahan ini juga berlaku di sana.",
+      "changes": "Perubahan dari berkas terpasang ke berkas bawaan",
+      "compatibility": "Revisi yang tersedia disertakan dalam versi Tabularis ini. Revisi skill dihitung terpisah dari versi aplikasi."
     }
   },
   "connections": {

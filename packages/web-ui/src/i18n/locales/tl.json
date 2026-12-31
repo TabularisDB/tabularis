@@ -628,7 +628,7 @@
     "skill": {
       "label": "Database skill",
       "install": "I-install ang skill",
-      "title": "I-install ang database skill",
+      "title": "Database skill",
       "client": "Client",
       "source": "Pinagmulan",
       "bundled": "kasama sa bersyong ito ng Tabularis",
@@ -642,7 +642,12 @@
       "chooseProject": "Pumili ng folder ng proyekto",
       "destination": "Destinasyon",
       "linked": "Link ito. Isusulat ang file sa {{path}}, na maaaring ginagamit din ng ibang tool.",
-      "conflict": "May file na roon na iba sa bersyong kasama ng Tabularis. Maaaring in-edit mo ito, o galing ito sa ibang bersyon.",
+      "notice": {
+        "update_available": "May mas bagong rebisyon. Ang file ay gaya pa rin ng pagkaka-install ng Tabularis.",
+        "modified": "In-edit ang file na ito matapos i-install ng Tabularis.",
+        "unknown": "Walang tala ang Tabularis na ito ang nag-install ng file, at iba ito sa kasamang kopya. Maaaring in-edit ito o galing sa ibang tool o bersyon ng app. Kung ibang tool ang nag-install, i-update ito gamit ang tool na iyon.",
+        "newer": "Mas bagong bersyon ng Tabularis ang nag-install ng file na ito. Kapag pinalitan, babalik sa mas lumang rebisyon."
+      },
       "replaceConfirm": "Palitan ang umiiral na file",
       "replace": "Palitan ang file",
       "done": "Na-install ang skill. I-restart ang {{client}} kung hindi ito lumabas.",
@@ -656,9 +661,22 @@
       "status": {
         "current": "Naka-install",
         "missing": "Hindi naka-install",
-        "different": "Binago o ibang bersyon",
-        "unknown": "Hindi makuha ang status"
-      }
+        "update_available": "May update",
+        "newer": "Mula sa mas bagong bersyon",
+        "modified": "Binago",
+        "unknown": "Hindi alam ang bersyon",
+        "unavailable": "Hindi makuha ang status"
+      },
+      "update": "I-update ang skill",
+      "review": "Suriin ang skill",
+      "revision": "Rebisyon {{revision}}",
+      "installedRevision": "Naka-install na rebisyon",
+      "availableRevision": "Available na rebisyon",
+      "noRevision": "Hindi alam",
+      "sharedWith": "Kasalo ng {{clients}}",
+      "sharedNote": "Kaparehong file ng {{clients}}, kaya magbabago rin ito roon.",
+      "changes": "Mga pagbabago mula sa naka-install na file patungo sa kasama ng app",
+      "compatibility": "Kasama sa bersyong ito ng Tabularis ang available na rebisyon. Hiwalay ang bilang ng mga rebisyon ng skill sa mga bersyon ng app."
     }
   },
   "connections": {
