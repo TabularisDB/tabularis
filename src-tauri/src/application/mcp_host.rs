@@ -1,8 +1,9 @@
 use directories::BaseDirs;
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::ffi::OsString;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 mod tests;
@@ -65,16 +66,10 @@ fn get_status_blocking() -> Result<Vec<McpClientStatus>, String> {
     Ok(get_all_clients()
         .into_iter()
         .map(|client| {
-            let installed = match client.client_type {
-                "command" => client
-                    .config_path
-                    .as_ref()
-                    .is_some_and(is_command_client_installed),
-                _ => client
-                    .config_path
-                    .as_ref()
-                    .is_some_and(is_tabularis_in_mcp_servers),
-            };
+            let installed = client
+                .config_path
+                .as_deref()
+                .is_some_and(|path| is_client_installed(client.id, path));
             McpClientStatus {
                 client_id: client.id.to_string(),
                 client_name: client.name.to_string(),
@@ -127,27 +122,54 @@ fn install_config_blocking(client_id: &str) -> Result<String, String> {
         .config_path
         .as_ref()
         .ok_or("Could not determine config path for this OS")?;
-    if let Some(parent) = config_path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    if cfg!(windows) && client.id == "windsurf" && would_skip_windsurf_import(config_path) {
+        return Err(
+            "Open Devin Desktop once and choose whether to migrate from Windsurf, then try again."
+                .to_string(),
+        );
     }
-
-    let mut config: Value = if config_path.exists() {
-        let content = fs::read_to_string(config_path).map_err(|error| error.to_string())?;
-        serde_json::from_str(&content).unwrap_or_else(|_| json!({}))
-    } else {
-        json!({})
-    };
-    if config.get("mcpServers").is_none() {
-        config["mcpServers"] = json!({});
-    }
-    config["mcpServers"]["tabularis"] = json!({
-        "command": executable,
-        "args": ["--mcp"]
-    });
-
-    let content = serde_json::to_string_pretty(&config).map_err(|error| error.to_string())?;
-    fs::write(config_path, content).map_err(|error| error.to_string())?;
+    write_file_client_config(config_path, &executable)?;
     Ok(client.name.to_string())
+}
+
+fn write_file_client_config(config_path: &Path, executable: &str) -> Result<(), String> {
+    let path = config_path.display();
+    let mut config: Value = match fs::read(config_path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|error| format!("Failed to parse MCP config at {path}: {error}"))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(parent) = config_path.parent() {
+                fs::create_dir_all(parent).map_err(|error| {
+                    format!(
+                        "Failed to create MCP config directory at {}: {error}",
+                        parent.display()
+                    )
+                })?;
+            }
+            json!({})
+        }
+        Err(error) => return Err(format!("Failed to read MCP config at {path}: {error}")),
+    };
+
+    let servers = config
+        .as_object_mut()
+        .ok_or_else(|| format!("MCP config at {path} must be a JSON object"))?
+        .entry("mcpServers")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| format!("MCP config at {path} has a non-object mcpServers value"))?;
+    servers.insert(
+        "tabularis".to_string(),
+        json!({
+            "command": executable,
+            "args": ["--mcp"]
+        }),
+    );
+
+    let content = serde_json::to_string_pretty(&config)
+        .map_err(|error| format!("Failed to serialize MCP config at {path}: {error}"))?;
+    fs::write(config_path, content)
+        .map_err(|error| format!("Failed to write MCP config at {path}: {error}"))
 }
 
 fn get_all_clients() -> Vec<McpClient> {
@@ -182,8 +204,16 @@ fn get_all_clients() -> Vec<McpClient> {
             client_type: "command",
         },
         McpClient {
+            id: "grok",
+            name: "Grok Build (terminal)",
+            config_path: base
+                .as_ref()
+                .map(|base| base.home_dir().join(".grok/config.toml")),
+            client_type: "command",
+        },
+        McpClient {
             id: "cursor",
-            name: "Cursor",
+            name: "Grok Build (Cursor)",
             config_path: base
                 .as_ref()
                 .map(|base| base.home_dir().join(".cursor/mcp.json")),
@@ -191,10 +221,15 @@ fn get_all_clients() -> Vec<McpClient> {
         },
         McpClient {
             id: "windsurf",
-            name: "Windsurf",
-            config_path: base
-                .as_ref()
-                .map(|base| base.home_dir().join(".codeium/windsurf/mcp_config.json")),
+            name: "Devin Desktop (Windsurf)",
+            config_path: base.as_ref().map(|base| {
+                devin_config_path(
+                    base.home_dir(),
+                    base.config_dir(),
+                    std::env::var_os("XDG_CONFIG_HOME"),
+                    cfg!(windows),
+                )
+            }),
             client_type: "file",
         },
         McpClient {
@@ -202,34 +237,59 @@ fn get_all_clients() -> Vec<McpClient> {
             name: "Antigravity",
             config_path: base
                 .as_ref()
-                .map(|base| base.home_dir().join(".gemini/antigravity/mcp_config.json")),
+                .map(|base| base.home_dir().join(".gemini/config/mcp_config.json")),
             client_type: "file",
         },
     ]
 }
 
-fn is_tabularis_in_mcp_servers(path: &PathBuf) -> bool {
-    if !path.exists() {
-        return false;
-    }
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|content| serde_json::from_str::<Value>(&content).ok())
-        .and_then(|config| config.get("mcpServers").cloned())
-        .is_some_and(|servers| servers.get("tabularis").is_some())
+/// Devin Desktop uses the XDG config directory on macOS as well as Linux, so
+/// `BaseDirs::config_dir` (`~/Library/Application Support` there) only fits Windows.
+fn devin_config_path(
+    home_dir: &Path,
+    os_config_dir: &Path,
+    xdg_config_home: Option<OsString>,
+    windows: bool,
+) -> PathBuf {
+    let config_dir = if windows {
+        os_config_dir.to_path_buf()
+    } else {
+        // The XDG spec says to ignore an empty or relative value.
+        xdg_config_home
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| home_dir.join(".config"))
+    };
+    config_dir.join("devin").join("mcp_config.json")
 }
 
-fn is_command_client_installed(path: &PathBuf) -> bool {
-    if !path.exists() {
+/// On Windows the MCP file lives in Devin Desktop's own data folder (`%APPDATA%\Devin`,
+/// same name ignoring case). Devin offers to import the Windsurf settings on its first
+/// launch only while that folder is missing, so creating it first would lose the import.
+fn would_skip_windsurf_import(devin_config_path: &Path) -> bool {
+    devin_config_path.parent().is_some_and(|devin_dir| {
+        !devin_dir.exists() && devin_dir.with_file_name("Windsurf").is_dir()
+    })
+}
+
+fn is_client_installed(client_id: &str, path: &Path) -> bool {
+    let Ok(content) = fs::read_to_string(path) else {
         return false;
+    };
+
+    match client_id {
+        "codex" | "grok" => content.parse::<toml::Table>().is_ok_and(|config| {
+            config
+                .get("mcp_servers")
+                .and_then(|servers| servers.get("tabularis"))
+                .is_some_and(toml::Value::is_table)
+        }),
+        _ => serde_json::from_str::<Value>(&content).is_ok_and(|config| {
+            config
+                .pointer("/mcpServers/tabularis")
+                .is_some_and(Value::is_object)
+        }),
     }
-    fs::read_to_string(path)
-        .map(|content| {
-            content.contains("\"tabularis\"")
-                || content.contains("[mcp_servers.tabularis]")
-                || content.contains("[mcp_servers.\"tabularis\"]")
-        })
-        .unwrap_or(false)
 }
 
 fn build_command_client_invocation(
@@ -260,11 +320,35 @@ fn build_command_client_invocation(
                 .map(str::to_string)
                 .collect(),
         )),
+        "grok" => Some((
+            "grok".to_string(),
+            vec!["mcp", "add", "tabularis", "--", executable, "--mcp"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+        )),
         _ => None,
     }
 }
 
 fn build_manual_command(client_id: &str, executable: &str) -> Option<String> {
     let (program, args) = build_command_client_invocation(client_id, executable)?;
-    Some(format!("{} {}", program, args.join(" ")))
+    let windows = cfg!(windows);
+    std::iter::once(program)
+        .chain(args)
+        .map(|arg| quote_manual_arg(&arg, windows))
+        .collect::<Option<Vec<_>>>()
+        .map(|parts| parts.join(" "))
+}
+
+fn quote_manual_arg(arg: &str, windows: bool) -> Option<String> {
+    if windows {
+        if arg.contains(' ') {
+            Some(format!("\"{arg}\""))
+        } else {
+            Some(arg.to_string())
+        }
+    } else {
+        shlex::try_quote(arg).ok().map(|quoted| quoted.into_owned())
+    }
 }

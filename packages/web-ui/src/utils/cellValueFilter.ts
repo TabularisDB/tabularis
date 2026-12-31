@@ -5,6 +5,7 @@ import {buildLiteralLikeClause} from './filterBar';
 import {getDateInputMode} from './dateInput';
 import {isGeometricType} from './geometry';
 import {isTextColumn} from './text';
+import {flattenFilterClause} from './tableToolbar';
 
 export type CellValueFilterOperator =
     | '='
@@ -126,12 +127,17 @@ export function buildCellValueFilterClause(
 /**
  * Combine a newly added filter clause with the tab's existing one. The
  * existing clause is parenthesised so a filter that already contains OR keeps
- * its meaning when AND-ed with the new condition.
+ * its meaning when AND-ed with the new condition. The result goes back into the
+ * one-line WHERE input, so the existing clause loses its line comments there.
  */
-export function combineFilterClauses(existing: string | undefined | null, added: string): string {
-    const trimmed = existing?.trim();
-    if (!trimmed) return added;
-    return `(${trimmed}) AND ${added}`;
+export function combineFilterClauses(
+    existing: string | undefined | null,
+    added: string,
+    driver: string | PluginManifest | DriverCapabilities | null | undefined,
+): string {
+    const code = existing ? flattenFilterClause(existing, driver) : '';
+    if (!code) return added;
+    return `(${code}) AND ${added}`;
 }
 
 /**
@@ -145,10 +151,13 @@ export function combineFilterClauses(existing: string | undefined | null, added:
  * `=` / `<>` would copy the real value into the WHERE input, and offering the
  * same pair for NULL and non-NULL cells keeps the menu from hinting which one
  * the masked cell holds.
+ *
+ * `isText: false` is for a value that is not text in a column that mostly holds text, such as an
+ * ObjectId in a MongoDB field: text matches (`$regex`) never find it.
  */
 export function getCellValueFilterOperators(
     value: unknown,
-    options: {masked?: boolean; columnType?: string} = {},
+    options: {masked?: boolean; columnType?: string; isText?: boolean} = {},
 ): CellValueFilterOperator[] {
     if (options.masked || value === null || value === undefined) {
         return ['IS NULL', 'IS NOT NULL'];
@@ -157,7 +166,7 @@ export function getCellValueFilterOperators(
     if (isComparableColumnType(columnType)) {
         return ['=', '<>', '>', '>=', '<', '<='];
     }
-    if (isTextColumn(columnType) && String(value) !== '') {
+    if (options.isText !== false && isTextColumn(columnType) && String(value) !== '') {
         return ['=', '<>', 'contains', 'not contains', 'starts with', 'ends with'];
     }
     return ['=', '<>'];
@@ -170,8 +179,5 @@ export function getCellValueFilterOperators(
  */
 export function isComparableColumnType(columnType: string): boolean {
     if (!columnType || isGeometricType(columnType)) return false;
-    // Drop precision such as `datetime(3)` / `timestamp(6) with time zone`:
-    // getDateInputMode matches bare type names only.
-    const baseType = columnType.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ');
-    return isNumericColumnType(columnType) || getDateInputMode(baseType) !== null;
+    return isNumericColumnType(columnType) || getDateInputMode(columnType) !== null;
 }

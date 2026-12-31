@@ -4,6 +4,12 @@
  */
 
 import {formatSqlIdentifier, shouldQuoteIdentifiers} from './identifiers';
+import {isDialect, optionsFor} from './sqlSplitter';
+import type {DialectOptions} from './sqlSplitter';
+import {endsInsideLineComment, maskSqlComments} from './sqlSplitter/comments';
+import type {SqlCommentSpan} from './sqlSplitter/comments';
+import {collectNonCodeSpans} from './sqlSplitter/nonCodeSpans';
+import {resolveSqlSyntax} from './sqlSyntax';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import type {DefaultSortDirection} from '@/contexts/SettingsContext';
 
@@ -192,4 +198,126 @@ export function getSortButtonAction(
         return defaultSortDirection === 'asc' ? 'desc' : 'asc';
     }
     return 'clear';
+}
+
+/**
+ * Comment rules for a pasted filter. An unknown dialect reads only `--` and
+ * whitespace as a comment, the form every engine agrees on, so MySQL's
+ * `3--1` (3 minus -1) stays code.
+ */
+function pastedFilterRules(
+    driver: string | PluginManifest | DriverCapabilities | null | undefined,
+): DialectOptions {
+    const syntax = typeof driver === 'string' ? driver : resolveSqlSyntax(driver);
+    const known =
+        typeof syntax === 'string' ? isDialect(syntax) : syntax.declared || !!syntax.dialect;
+    const rules = optionsFor(syntax);
+    return known ? rules : {...rules, lineCommentRequiresSpace: true};
+}
+
+/** `text` without spaces and tabs at its end. A loop, as a regex is quadratic on long runs. */
+function trimTrailingBlanks(text: string): string {
+    let end = text.length;
+    while (end > 0 && (text[end - 1] === ' ' || text[end - 1] === '\t')) end -= 1;
+    return text.slice(0, end);
+}
+
+/**
+ * `text` without its line comments and the blanks before them. A comment that
+ * ends the text leaves one space, as no line break follows it to become one.
+ */
+function dropLineComments(text: string, comments: readonly SqlCommentSpan[]): string {
+    let code = '';
+    let start = 0;
+    for (const comment of comments) {
+        code += trimTrailingBlanks(text.slice(start, comment.start));
+        start = comment.end;
+    }
+    return start === text.length ? `${code} ` : code + text.slice(start);
+}
+
+/** The line comments of `before + text` that start in `text`, as offsets into `text`. */
+function pastedLineComments(text: string, before: string, rules: DialectOptions): SqlCommentSpan[] {
+    const caret = before.length;
+    return maskSqlComments(before + text, rules)
+        .lineCommentSpans.filter((comment) => comment.start >= caret)
+        .map((comment) => ({start: comment.start - caret, end: comment.end - caret}));
+}
+
+/**
+ * Pasted filter SQL as the one line the WHERE input can hold. The input turns
+ * line breaks into spaces, so a line comment would hide the code after it, in
+ * the paste or after the caret. `before` is the text before the caret, read
+ * with the paste as one text: the line comments that start in the paste are
+ * dropped, then each line break becomes one space, as a native paste does.
+ * Null when the paste has no line break or no line comment, so the browser
+ * pastes it as it is.
+ */
+export function flattenPastedFilter(
+    text: string,
+    driver?: string | PluginManifest | DriverCapabilities | null,
+    before = '',
+): string | null {
+    if (!/[\r\n]/.test(text)) return null;
+    const comments = pastedLineComments(text, before, pastedFilterRules(driver));
+    if (comments.length === 0) return null;
+    return joinLines(dropLineComments(text, comments));
+}
+
+/** `text` with each line break turned into one space, as the WHERE input does. */
+function joinLines(text: string): string {
+    return text.replace(/\r\n|[\r\n]/g, ' ');
+}
+
+/**
+ * `text` with each line break outside strings, quoted identifiers and
+ * comments turned into one space.
+ */
+function joinCodeLines(text: string, rules: DialectOptions): string {
+    let joined = '';
+    let start = 0;
+    for (const span of collectNonCodeSpans(text, rules)) {
+        joined += joinLines(text.slice(start, span.start)) + text.slice(span.start, span.end);
+        start = span.end;
+    }
+    return joined + joinLines(text.slice(start));
+}
+
+/**
+ * A filter clause without line comments, its code on one line, so it reads
+ * the same after a round trip through the WHERE input, which drops line
+ * breaks. A line break inside a string is data and stays.
+ */
+export function flattenFilterClause(
+    clause: string,
+    driver?: string | PluginManifest | DriverCapabilities | null,
+): string {
+    const rules = pastedFilterRules(driver);
+    const comments = pastedLineComments(clause, '', rules);
+    const code = joinCodeLines(dropLineComments(clause, comments), rules).trim();
+    return dropTrailingBareDashes(code, rules);
+}
+
+/**
+ * `code` without a bare `--` at its end. MySQL reads it as a comment only
+ * where the text ends, so SQL glued after it (`--) AND …`) is a syntax error.
+ */
+function dropTrailingBareDashes(code: string, rules: DialectOptions): string {
+    return endsInsideLineComment(code, rules) ? code.slice(0, -2).trimEnd() : code;
+}
+
+/**
+ * Types `text` over the input's selection. `insertText` keeps the browser's
+ * undo history; where it does not run, the value is set and `input` fired so
+ * React still sees the change.
+ */
+export function insertIntoInput(input: HTMLInputElement, text: string): void {
+    const start = input.selectionStart ?? input.value.length;
+    const end = input.selectionEnd ?? start;
+    // Setting the selection ends the typing run, so undo takes back only the
+    // paste and not the words typed just before it.
+    input.setSelectionRange(start, end);
+    if (document.execCommand('insertText', false, text)) return;
+    input.setRangeText(text, start, end, 'end');
+    input.dispatchEvent(new Event('input', {bubbles: true}));
 }

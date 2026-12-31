@@ -227,3 +227,54 @@ fn output_within_does_not_wait_for_a_left_behind_process_holding_its_output() {
     assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
     assert!(started.elapsed() < Duration::from_secs(2));
 }
+
+#[test]
+fn output_within_reads_more_than_a_pipe_holds() {
+    let mut command = Command::new("sh");
+    command.args([
+        "-c",
+        "head -c 1000000 /dev/zero; head -c 1000000 /dev/zero >&2",
+    ]);
+    let output = output_within(&mut command, Duration::from_secs(10)).expect("output");
+    assert_eq!(output.stdout.len(), 1_000_000);
+    assert_eq!(output.stderr.len(), 1_000_000);
+}
+
+#[test]
+fn output_within_waits_for_a_command_that_closed_its_output() {
+    let mut command = Command::new("sh");
+    command.args(["-c", "printf ok; exec >&- 2>&-; sleep 0.3; exit 3"]);
+    let output = output_within(&mut command, Duration::from_secs(10)).expect("output");
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(output.stdout, b"ok");
+}
+
+#[test]
+fn output_within_stops_a_command_that_never_stops_printing() {
+    let started = Instant::now();
+    let error =
+        output_within(&mut Command::new("yes"), Duration::from_millis(200)).expect_err("times out");
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+/// Printing to a pipe fails once nobody reads it, so the process left behind
+/// can tell whether the timed-out call still does.
+#[test]
+fn output_within_closes_the_pipes_a_left_behind_process_still_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut command = Command::new("sh");
+    command.current_dir(dir.path()).args([
+        "-c",
+        "(trap '' PIPE; sleep 1; echo late || : >stdout; echo late >&2 || : >stderr; : >done) &",
+    ]);
+    let error = output_within(&mut command, Duration::from_millis(200)).expect_err("times out");
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !dir.path().join("done").exists() {
+        assert!(Instant::now() < deadline, "the process left behind is gone");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(dir.path().join("stdout").exists());
+    assert!(dir.path().join("stderr").exists());
+}

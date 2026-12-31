@@ -2,6 +2,7 @@ import {describe, it, expect} from 'vitest';
 import {buildKeylessUpdatePlan, isComparableColumn, resolveRowIdentity} from '@/utils/rowIdentity';
 import {USE_DEFAULT_SENTINEL} from '@/utils/dataGrid';
 import type {TableColumn} from '@/types/editor';
+import type {DriverCapabilities} from '@/types/plugins';
 
 function col(
     name: string,
@@ -208,6 +209,48 @@ describe('rowIdentity', () => {
             expect(
                 resolveRowIdentity(null, columns, ['id', 'address', 'tags', 'ratio', 'area']),
             ).toEqual({columns: ['id'], isKeyless: true});
+        });
+
+        it('should keep REAL columns in the identity of a keyless SQLite table', () => {
+            // Rows that differ only in a REAL value must not share an identity,
+            // or editing one of them also changes the others.
+            const columns = [col('product', 'TEXT'), col('price', 'REAL'), col('w', 'DOUBLE')];
+            expect(resolveRowIdentity(null, columns, ['product', 'price', 'w'], 'sqlite')).toEqual({
+                columns: ['product', 'price', 'w'],
+                isKeyless: true,
+            });
+        });
+
+        it('should read the SQLite dialect from driver capabilities', () => {
+            const columns = [col('product', 'TEXT'), col('price', 'REAL')];
+            const sqlitePlugin = {sql_dialect: 'sqlite'} as DriverCapabilities;
+            const mysqlPlugin = {sql_dialect: 'mysql'} as DriverCapabilities;
+            expect(resolveRowIdentity(null, columns, ['product', 'price'], sqlitePlugin)).toEqual({
+                columns: ['product', 'price'],
+                isKeyless: true,
+            });
+            expect(resolveRowIdentity(null, columns, ['product', 'price'], mysqlPlugin)).toEqual({
+                columns: ['product'],
+                isKeyless: true,
+            });
+        });
+
+        it('should keep excluding approximate numerics for other drivers', () => {
+            const columns = [col('product', 'TEXT'), col('price', 'REAL')];
+            for (const driver of ['mysql', 'postgres', 'duckdb', null, undefined]) {
+                expect(resolveRowIdentity(null, columns, ['product', 'price'], driver)).toEqual({
+                    columns: ['product'],
+                    isKeyless: true,
+                });
+            }
+        });
+
+        it('should keep excluding blob and json columns on SQLite', () => {
+            const columns = [col('name', 'TEXT'), col('data', 'BLOB'), col('meta', 'JSON')];
+            expect(resolveRowIdentity(null, columns, ['name', 'data', 'meta'], 'sqlite')).toEqual({
+                columns: ['name'],
+                isKeyless: true,
+            });
         });
 
         it('should keep PostgreSQL array columns in a keyless identity', () => {

@@ -23,7 +23,12 @@ export function AiActivityPanel() {
     return (
         <div className="space-y-6">
             <div>
-                <h2 className="text-lg font-semibold text-primary">{t('aiActivity.title')}</h2>
+                <h2
+                    data-setting={t('aiActivity.title')}
+                    className="text-lg font-semibold text-primary"
+                >
+                    {t('aiActivity.title')}
+                </h2>
                 <p className="text-xs text-muted mt-1">{t('aiActivity.description')}</p>
             </div>
 
@@ -31,6 +36,7 @@ export function AiActivityPanel() {
                 {TABS.map(({id, icon: Icon, labelKey}) => (
                     <button
                         key={id}
+                        data-setting={t(labelKey)}
                         onClick={() => setTab(id)}
                         className={clsx(
                             'flex items-center gap-2 px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors',

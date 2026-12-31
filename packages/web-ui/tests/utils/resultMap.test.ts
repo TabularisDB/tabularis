@@ -324,6 +324,13 @@ describe('resultMap', () => {
             expect(mapZoomLevel(zoomMapView(WORLD_VIEW, 1e9))).toBeLessThanOrEqual(720);
         });
 
+        it('stays in place when it is already at the closest zoom', () => {
+            const closest = zoomMapView({x: 90, y: 45, width: 180, height: 90}, 1e9);
+            const again = zoomMapView(closest, 1.5);
+            expect(again.x).toBeCloseTo(closest.x, 9);
+            expect(again.y).toBeCloseTo(closest.y, 9);
+        });
+
         it('pans by a fraction of the window and not past the edge', () => {
             const view = {x: 90, y: 45, width: 180, height: 90};
             expect(panMapView(view, 0.5, 0)).toEqual({...view, x: 180});

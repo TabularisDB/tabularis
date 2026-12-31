@@ -116,6 +116,37 @@ describe('EditorProvider', () => {
         expect(result.current.activeTab).toBeNull();
     });
 
+    it('reports the saved tabs as loaded only for the active connection', async () => {
+        let connection = 'conn-1';
+        const loads: Record<string, (value: null) => void> = {};
+        vi.mocked(invoke).mockImplementation((command, args) =>
+            command === 'load_editor_preferences'
+                ? new Promise((resolve) => {
+                      loads[(args as {connectionId: string}).connectionId] = resolve;
+                  })
+                : Promise.resolve(null),
+        );
+        const seen: [string, boolean][] = [];
+        const {result, rerender} = renderHook(
+            () => {
+                const editor = useEditor();
+                seen.push([connection, editor.tabsLoaded]);
+                return editor;
+            },
+            {wrapper: createWrapper(() => connection)},
+        );
+        expect(result.current.tabsLoaded).toBe(false);
+        await act(async () => loads['conn-1'](null));
+        expect(result.current.tabsLoaded).toBe(true);
+
+        connection = 'conn-2';
+        rerender();
+        expect(result.current.tabsLoaded).toBe(false);
+        expect(seen.filter(([id, loaded]) => id === 'conn-2' && loaded)).toEqual([]);
+        await act(async () => loads['conn-2'](null));
+        expect(result.current.tabsLoaded).toBe(true);
+    });
+
     it('should add a new console tab', () => {
         const wrapper = createWrapper('conn-1');
         const {result} = renderHook(() => useEditor(), {wrapper});

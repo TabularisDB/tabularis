@@ -27,7 +27,7 @@ import {
 } from '@/utils/filterBar';
 import type {StructuredFilter, FilterCombinator, DistinctValue} from '@/utils/filterBar';
 import {formatSqlIdentifier} from '@/utils/identifiers';
-import {formatSortClause} from '@/utils/tableToolbar';
+import {flattenPastedFilter, formatSortClause, insertIntoInput} from '@/utils/tableToolbar';
 import {FilterRow} from './FilterRow';
 import {FilterHistoryPopover} from './FilterHistoryPopover';
 import {StyledSelect} from './StyledSelect';
@@ -65,6 +65,11 @@ interface TableToolbarProps {
     resetToken?: number;
     placeholderColumn: string;
     placeholderSort: string;
+    /**
+     * How the filter and sort fields are written: SQL conditions (`WHERE`, `ORDER BY`) or
+     * query documents (`{ field: 'value' }`, `{ field: -1 }`) for document databases.
+     */
+    queryStyle?: 'sql' | 'document';
     defaultLimit: number;
     columnMetadata?: TableColumn[];
     /** Active table for plugin slot context (`data-grid.toolbar.actions`). */
@@ -134,6 +139,7 @@ const TableToolbarInternal = ({
     initialLimit,
     placeholderColumn,
     placeholderSort,
+    queryStyle = 'sql',
     defaultLimit,
     columnMetadata,
     tableName = null,
@@ -173,6 +179,12 @@ const TableToolbarInternal = ({
     // driver registered under a different id (e.g. a standalone PostgreSQL
     // plugin) is quoted the same as the builtin "postgres" driver.
     const quotingDriver = activeCapabilities ?? activeDriver;
+    const isDocumentQuery = queryStyle === 'document';
+    // A sort document is sent as written; SQL sort text is normalised for the driver.
+    const formatSort = useCallback(
+        (sort: string) => (isDocumentQuery ? sort : formatSortClause(sort, quotingDriver)),
+        [isDocumentQuery, quotingDriver],
+    );
     const [filterInput, setFilterInput] = useState(initialFilter || '');
     const [sortInput, setSortInput] = useState(initialSort || '');
     const [limitInput, setLimitInput] = useState(
@@ -234,11 +246,8 @@ const TableToolbarInternal = ({
     );
 
     const sortForUpdate = useCallback(
-        (sort: string) =>
-            sort === (initialSort ?? '')
-                ? (initialSort ?? '')
-                : formatSortClause(sort, quotingDriver),
-        [initialSort, quotingDriver],
+        (sort: string) => (sort === (initialSort ?? '') ? (initialSort ?? '') : formatSort(sort)),
+        [initialSort, formatSort],
     );
 
     const commitSql = useCallback(
@@ -570,7 +579,7 @@ const TableToolbarInternal = ({
         onDraftEdit?.();
         setFilterInput(value);
 
-        if (!hasColumns) return;
+        if (!hasColumns || isDocumentQuery) return;
         const cursorPos = e.target.selectionStart ?? value.length;
         const prefix = getCurrentWordPrefix(value, cursorPos);
 
@@ -582,6 +591,20 @@ const TableToolbarInternal = ({
         } else {
             setAutocompleteOpen(false);
         }
+    };
+
+    // The input turns pasted line breaks into spaces, so a line comment in a
+    // multi-line paste would hide the code after it.
+    const handleWherePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+        // The clean-up below reads SQL comments, which a query document does not have.
+        if (isDocumentQuery) return;
+        const input = e.currentTarget;
+        const before = input.value.slice(0, input.selectionStart ?? input.value.length);
+        const text = e.clipboardData.getData('text/plain');
+        const pasted = flattenPastedFilter(text, quotingDriver, before);
+        if (pasted === null) return;
+        e.preventDefault();
+        insertIntoInput(input, pasted);
     };
 
     const acceptSuggestion = (col: TableColumn) => {
@@ -649,7 +672,7 @@ const TableToolbarInternal = ({
         const value = e.target.value;
         onDraftEdit?.();
         setSortInput(value);
-        if (!hasColumns) return;
+        if (!hasColumns || isDocumentQuery) return;
         const cursorPos = e.target.selectionStart ?? value.length;
         const prefix = getCurrentWordPrefix(value, cursorPos);
         if (prefix.length > 0) {
@@ -787,8 +810,8 @@ const TableToolbarInternal = ({
         <div className="@container relative z-30 min-w-0 shrink-0">
             {/* Always-visible toolbar */}
             <div className="min-h-10 bg-elevated border-y border-default flex flex-wrap items-center px-2 gap-2 py-1 @[640px]:py-0">
-                {/* Filters button */}
-                {hasColumns && (
+                {/* Filters button (builds SQL conditions, so not for query documents) */}
+                {hasColumns && !isDocumentQuery && (
                     <button
                         type="button"
                         onClick={togglePanel}
@@ -811,8 +834,8 @@ const TableToolbarInternal = ({
                     </button>
                 )}
 
-                {/* Saved filter presets */}
-                {hasColumns && filterPresets.available && (
+                {/* Saved filter presets (structured filters, so SQL conditions too) */}
+                {hasColumns && !isDocumentQuery && filterPresets.available && (
                     <FilterPresetsMenu
                         presets={filterPresets.presets}
                         canSave={canSaveFilterPreset(presetSourceFilters)}
@@ -857,7 +880,7 @@ const TableToolbarInternal = ({
                             <Filter size={14} className="text-muted shrink-0" />
                         )}
                         <span className="hidden @[440px]:inline text-xs text-accent font-mono shrink-0">
-                            WHERE
+                            {isDocumentQuery ? 'FILTER' : 'WHERE'}
                         </span>
                         <input
                             autoComplete="off"
@@ -870,6 +893,7 @@ const TableToolbarInternal = ({
                             onChange={handleWhereChange}
                             onBlur={handleWhereBlur}
                             onKeyDown={handleWhereKeyDown}
+                            onPaste={handleWherePaste}
                             aria-label={t('toolbar.filters')}
                             role="combobox"
                             aria-autocomplete="list"
@@ -885,7 +909,11 @@ const TableToolbarInternal = ({
                                     : undefined
                             }
                             className="bg-transparent border-none outline-none text-xs text-secondary w-full placeholder:text-surface-tertiary font-mono"
-                            placeholder={`${placeholderColumn} > 5 AND status = 'active'`}
+                            placeholder={
+                                isDocumentQuery
+                                    ? "{ field: 'value' }"
+                                    : `${placeholderColumn} > 5 AND status = 'active'`
+                            }
                         />
 
                         {autocompleteOpen && autocompleteItems.length > 0 && (
@@ -966,7 +994,7 @@ const TableToolbarInternal = ({
                         <ArrowUpDown size={14} className="text-muted shrink-0" />
                     )}
                     <span className="hidden @[440px]:inline text-xs text-accent font-mono shrink-0">
-                        ORDER BY
+                        {isDocumentQuery ? 'SORT' : 'ORDER BY'}
                     </span>
                     <input
                         autoComplete="off"
@@ -979,7 +1007,7 @@ const TableToolbarInternal = ({
                         onChange={handleSortChange}
                         onBlur={handleSortBlur}
                         onKeyDown={handleSortKeyDown}
-                        aria-label="ORDER BY"
+                        aria-label={isDocumentQuery ? 'SORT' : 'ORDER BY'}
                         role="combobox"
                         aria-autocomplete="list"
                         aria-expanded={sortAcOpen && sortAcItems.length > 0}
@@ -992,7 +1020,11 @@ const TableToolbarInternal = ({
                                 : undefined
                         }
                         className="bg-transparent border-none outline-none text-xs text-secondary w-full placeholder:text-surface-tertiary font-mono"
-                        placeholder={`${placeholderSort} DESC`}
+                        placeholder={
+                            isDocumentQuery
+                                ? `{ ${placeholderSort}: -1 }`
+                                : `${placeholderSort} DESC`
+                        }
                     />
 
                     {sortAcOpen && sortAcItems.length > 0 && (

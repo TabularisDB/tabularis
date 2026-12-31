@@ -25,6 +25,10 @@ interface ConnectionParams {
     save_in_keychain?: boolean;
     credential_profile_id?: string;
     use_iam_auth?: boolean;
+    iam_auto_generate_token?: boolean;
+    iam_aws_profile?: string;
+    iam_aws_region?: string;
+    iam_prompt_mfa?: boolean;
     /** Opaque plugin-specific connection fields, persisted as-is and forwarded
      * verbatim to the driver/plugin. */
     extra?: Record<string, string>;

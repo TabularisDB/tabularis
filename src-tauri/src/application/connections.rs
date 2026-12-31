@@ -160,6 +160,12 @@ pub enum ConnectionCommand {
     OpenSavedConnection {
         connection_id: String,
     },
+    /// Delivers the user's MFA/TOTP code (or `None` on cancel) to a pending
+    /// AWS RDS IAM authentication prompt.
+    RespondIamMfaPrompt {
+        id: u64,
+        code: Option<String>,
+    },
     CreateSqliteDatabase {
         path: String,
     },
@@ -255,7 +261,8 @@ pub async fn execute_for_principal(
             detect_json_in_text_columns,
             environment,
         } => {
-            let previous_driver = find_connection(&load_file(runtime)?, &id)?.params.driver;
+            let previous = find_connection(&load_file(runtime)?, &id)?;
+            let previous_driver = previous.params.driver.clone();
             let updated = update_connection(
                 runtime,
                 state,
@@ -267,6 +274,21 @@ pub async fn execute_for_principal(
                 detect_json_in_text_columns,
                 environment,
             )?;
+            if (crate::rds_iam_auth::is_auto_generate_enabled(&previous.params)
+                || crate::rds_iam_auth::is_auto_generate_enabled(&updated.params))
+                && (crate::rds_iam_auth::iam_token_inputs_changed(
+                    &previous.params,
+                    &updated.params,
+                ) || crate::rds_iam_auth::iam_pool_build_settings_changed(
+                    &previous.params,
+                    &updated.params,
+                ))
+            {
+                close_iam_pools_bounded(&previous_driver, &id).await;
+                if updated.params.driver != previous_driver {
+                    close_iam_pools_bounded(&updated.params.driver, &id).await;
+                }
+            }
             invalidate_connection_metadata(
                 runtime,
                 &id,
@@ -276,7 +298,12 @@ pub async fn execute_for_principal(
             json(updated)
         }
         ConnectionCommand::DeleteConnection { id } => {
-            delete_connection(runtime, state, &id)?;
+            let removed = delete_connection_returning_removed(runtime, state, &id)?;
+            if let Some(previous) = removed {
+                if crate::rds_iam_auth::is_auto_generate_enabled(&previous.params) {
+                    close_iam_pools_bounded(&previous.params.driver, &id).await;
+                }
+            }
             Ok(Value::Null)
         }
         ConnectionCommand::DuplicateConnection {
@@ -334,7 +361,12 @@ pub async fn execute_for_principal(
             json(move_group(runtime, state, &id, parent_id)?)
         }
         ConnectionCommand::DeleteConnectionGroup { id } => {
-            delete_group(runtime, state, &id)?;
+            let removed = delete_group_returning_removed(runtime, state, &id)?;
+            for connection in removed {
+                if crate::rds_iam_auth::is_auto_generate_enabled(&connection.params) {
+                    close_iam_pools_bounded(&connection.params.driver, &connection.id).await;
+                }
+            }
             Ok(Value::Null)
         }
         ConnectionCommand::MoveConnectionToGroup {
@@ -395,7 +427,11 @@ pub async fn execute_for_principal(
             username,
             password,
         } => {
-            update_credential_profile(runtime, state, id, name, username, password)?;
+            let affected_iam_connections =
+                update_credential_profile(runtime, state, id, name, username, password)?;
+            for (conn_id, driver) in affected_iam_connections {
+                close_iam_pools_bounded(&driver, &conn_id).await;
+            }
             Ok(Value::Null)
         }
         ConnectionCommand::DeleteCredentialProfile { id } => {
@@ -440,6 +476,10 @@ pub async fn execute_for_principal(
         }
         ConnectionCommand::OpenSavedConnection { connection_id } => {
             json(open_saved_connection(runtime, session_id, connection_id).await?)
+        }
+        ConnectionCommand::RespondIamMfaPrompt { id, code } => {
+            crate::rds_iam_auth::respond_mfa_prompt_for_session(session_id, id, code)?;
+            Ok(Value::Null)
         }
         ConnectionCommand::CreateSqliteDatabase { path } => {
             json(create_sqlite_database(runtime, state, path).await?)
@@ -526,6 +566,26 @@ pub(crate) fn resolve_saved_connection_params(
     session_id: Option<Uuid>,
     connection_id: &str,
 ) -> Result<(String, ConnectionParams), String> {
+    resolve_saved_connection_params_inner(runtime, session_id, connection_id, true)
+}
+
+/// Resolves credentials, credential profiles, IAM tokens, and tunnels for a
+/// saved connection without running live-selection admission (used by tenant
+/// pool recovery, which admits the tenant's reduced database selection first).
+pub(crate) fn resolve_saved_connection_params_for_recovery(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+) -> Result<(String, ConnectionParams), String> {
+    resolve_saved_connection_params_inner(runtime, session_id, connection_id, false)
+}
+
+fn resolve_saved_connection_params_inner(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+    apply_authorized_live_selection: bool,
+) -> Result<(String, ConnectionParams), String> {
     let file = load_file(runtime)?;
     let mut saved = find_connection(&file, connection_id)?;
     let driver_id = saved.params.driver.clone();
@@ -537,13 +597,28 @@ pub(crate) fn resolve_saved_connection_params(
     if managed {
         crate::managed::resolve_connection_secrets(runtime, &mut saved)?;
     }
+    let saved_name = saved.name.clone();
     let mut params = saved.params;
-    super::missing_database::apply_live_selection(runtime, connection_id, &mut params.database);
+    if apply_authorized_live_selection {
+        super::missing_database::apply_live_selection_authorized(
+            runtime,
+            connection_id,
+            &mut params.database,
+        )?;
+    }
     super::read_only::prepare_params(&mut params);
     if !managed {
         restore_secrets_for_connect(runtime, connection_id, &mut params)?;
         apply_credential_profile(runtime, &file, &mut params)?;
     }
+    crate::rds_iam_auth::apply_active_session_token(
+        runtime,
+        session_id,
+        connection_id,
+        &saved_name,
+        &mut params,
+        true,
+    )?;
     params.extra.extend(plugin_secrets);
     params.connection_id = Some(connection_id.to_string());
     let mut params =
@@ -927,15 +1002,28 @@ fn update_credential_profile(
     name: String,
     username: String,
     password: Option<String>,
-) -> Result<(), String> {
-    modify_connections_file(runtime, state, |file, writes| {
-        if !file
+) -> Result<Vec<(String, String)>, String> {
+    let affected_iam_connections = modify_connections_file(runtime, state, |file, writes| {
+        let Some(existing_profile) = file
             .credential_profiles
             .iter()
-            .any(|profile| profile.id == id)
-        {
+            .find(|profile| profile.id == id)
+        else {
             return Err("Credential profile not found".to_string());
-        }
+        };
+        let username_changed = existing_profile.username.trim() != username.trim();
+        let affected_iam = if username_changed {
+            file.connections
+                .iter()
+                .filter(|conn| {
+                    conn.params.credential_profile_id.as_deref() == Some(id.as_str())
+                        && crate::rds_iam_auth::is_auto_generate_enabled(&conn.params)
+                })
+                .map(|conn| (conn.id.clone(), conn.params.driver.clone()))
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
         if let Some(password) = password.as_deref() {
             persist_credential_profile_password(
                 runtime,
@@ -947,8 +1035,12 @@ fn update_credential_profile(
             )?;
         }
         crate::credential_profiles::update_profile_impl(file, &id, &name, &username)?;
-        Ok(())
-    })
+        Ok(affected_iam)
+    })?;
+    for (conn_id, _) in &affected_iam_connections {
+        crate::rds_iam_auth::global_cache().remove_all_sessions(conn_id);
+    }
+    Ok(affected_iam_connections)
 }
 
 fn non_empty(value: Option<&String>) -> Option<&str> {
@@ -1414,6 +1506,15 @@ fn save_connection(
     let id = Uuid::new_v4().to_string();
     params.normalize_saved_approval();
     params.normalize_saved_mcp_read_only_transaction();
+    if params.iam_auto_generate_token != Some(true)
+        || params.driver != "mysql"
+        || params.use_iam_auth != Some(true)
+    {
+        params.iam_auto_generate_token = None;
+        params.iam_aws_profile = None;
+        params.iam_aws_region = None;
+        params.iam_prompt_mfa = None;
+    }
     let environment = validate_environment(environment)?;
     let connection = modify_connections_file(runtime, state, |file, writes| {
         params.connection_id = None;
@@ -1581,7 +1682,7 @@ fn update_connection(
         crate::managed::ManagedKind::Connection,
     )?;
     let typed_params = managed_by.is_some().then(|| params.clone());
-    let (connection, previous_database) = modify_connections_file(
+    let (connection, previous_database, iam_inputs_changed) = modify_connections_file(
         runtime,
         state,
         |file, writes| {
@@ -1598,6 +1699,33 @@ fn update_connection(
                     return Err("The connection changed. Close the editor and reload the connection before saving.".into());
                 }
             }
+            // Omitting `iam_auto_generate_token` (`None`) preserves admin-owned
+            // IAM CLI settings under the exclusive lock for both managed and
+            // local connections so a non-admin edit cannot clobber a concurrent
+            // admin change. Sending `Some(false)` explicitly clears them.
+            match params.iam_auto_generate_token {
+                None if params.driver == "mysql" && params.use_iam_auth == Some(true) => {
+                    params.iam_auto_generate_token = existing.params.iam_auto_generate_token;
+                    if params.iam_aws_profile.is_none() {
+                        params.iam_aws_profile = existing.params.iam_aws_profile.clone();
+                    }
+                    if params.iam_aws_region.is_none() {
+                        params.iam_aws_region = existing.params.iam_aws_region.clone();
+                    }
+                    if params.iam_prompt_mfa.is_none() {
+                        params.iam_prompt_mfa = existing.params.iam_prompt_mfa;
+                    }
+                }
+                Some(false) => {
+                    params.iam_auto_generate_token = None;
+                    params.iam_aws_profile = None;
+                    params.iam_aws_region = None;
+                    params.iam_prompt_mfa = None;
+                }
+                _ => {}
+            }
+            let iam_inputs_changed =
+                crate::rds_iam_auth::iam_token_inputs_changed(&existing.params, &params);
             if existing.is_managed() {
                 return update_managed_connection(
                     file,
@@ -1609,7 +1737,7 @@ fn update_connection(
                     detect_json_in_text_columns,
                     environment.take(),
                 )
-                .map(|connection| (connection, None));
+                .map(|connection| (connection, None, iam_inputs_changed));
             }
             params.mcp_approval_mode = params
                 .mcp_approval_mode
@@ -1669,9 +1797,12 @@ fn update_connection(
             };
             let previous_database = existing.params.database;
             file.connections[index] = connection.clone();
-            Ok((connection, Some(previous_database)))
+            Ok((connection, Some(previous_database), iam_inputs_changed))
         },
     )?;
+    if iam_inputs_changed {
+        crate::rds_iam_auth::global_cache().remove_all_sessions(&connection.id);
+    }
     if connection.is_managed() {
         // The source keeps the credentials just typed; the file never had them.
         crate::managed::notify_managed_change(
@@ -1772,11 +1903,20 @@ fn update_managed_connection(
     Ok(connection)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn delete_connection(
     runtime: &RuntimeContext,
     state: &Arc<ApplicationState>,
     id: &str,
 ) -> Result<(), String> {
+    delete_connection_returning_removed(runtime, state, id).map(|_| ())
+}
+
+fn delete_connection_returning_removed(
+    runtime: &RuntimeContext,
+    state: &Arc<ApplicationState>,
+    id: &str,
+) -> Result<Option<SavedConnection>, String> {
     let removed = modify_connections_file(runtime, state, |file, _writes| {
         let removed = file
             .connections
@@ -1787,7 +1927,7 @@ fn delete_connection(
         Ok(removed)
     })?;
     clean_up_deleted_connection(runtime, state, id, removed.as_ref());
-    Ok(())
+    Ok(removed)
 }
 
 /// Removes what a deleted connection leaves outside the connections file. The
@@ -1816,6 +1956,7 @@ fn clean_up_deleted_connection(
     crate::credential_cache::invalidate_all_for_connection(&state.credential_cache, id);
     // A later disconnect cannot find the deleted connection to do this.
     crate::docker_relay::release_relays(id);
+    crate::rds_iam_auth::global_cache().remove_all_sessions(id);
     if let Err(error) = crate::connection_appearance::cascade_delete_if_image(
         runtime.paths.data_dir(),
         removed.and_then(|connection| connection.appearance.as_ref()),
@@ -2151,11 +2292,11 @@ fn move_group(
     })
 }
 
-fn delete_group(
+fn delete_group_returning_removed(
     runtime: &RuntimeContext,
     state: &Arc<ApplicationState>,
     id: &str,
-) -> Result<(), String> {
+) -> Result<Vec<SavedConnection>, String> {
     let removed = modify_connections_file(runtime, state, |file, _writes| {
         if !file.groups.iter().any(|group| group.id == id) {
             return Err(format!("Group with ID {id} not found"));
@@ -2176,7 +2317,19 @@ fn delete_group(
     for connection in &removed {
         clean_up_deleted_connection(runtime, state, &connection.id, Some(connection));
     }
-    Ok(())
+    Ok(removed)
+}
+
+/// Closes auto-IAM pools without blocking indefinitely on pinned transactions.
+/// The pools leave the pool registry immediately and finish draining in the
+/// background if any connection is still checked out.
+async fn close_iam_pools_bounded(driver: &str, connection_id: &str) {
+    crate::pool_manager::close_pools_for_connection_id_within(
+        driver,
+        connection_id,
+        crate::application::connection_lifecycle::POOL_CLOSE_TIMEOUT,
+    )
+    .await;
 }
 
 fn move_connection(
@@ -2261,6 +2414,13 @@ pub async fn register_active_connection(
     connection_id: String,
 ) {
     if let (Some(state), Some(session_id)) = (state, session_id) {
+        if let Some(tenant_id) = crate::application::access_control::current_tenant_cache_scope() {
+            state
+                .web_session_tenants
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .insert(session_id, tenant_id);
+        }
         state
             .web_active_connections
             .lock()
@@ -2299,27 +2459,74 @@ pub async fn disconnect_connection(
     session_id: Option<Uuid>,
     connection_id: &str,
 ) -> Result<(), String> {
+    crate::rds_iam_auth::global_cache().remove(session_id, connection_id);
     super::query_sessions::release_connection(runtime, session_id, connection_id).await;
     super::routine_debug::release(session_id, Some(connection_id)).await;
-    let still_owned = if let (Some(state), Some(session_id)) = (state, session_id) {
-        let mut sessions = state
-            .web_active_connections
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if let Some(connections) = sessions.get_mut(&session_id) {
-            connections.remove(connection_id);
-            if connections.is_empty() {
-                sessions.remove(&session_id);
+    let tenant_scope = crate::application::access_control::current_tenant_cache_scope();
+    let (still_owned_anywhere, still_owned_in_tenant) =
+        if let (Some(state), Some(session_id)) = (state, session_id) {
+            let mut sessions = state
+                .web_active_connections
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if let Some(connections) = sessions.get_mut(&session_id) {
+                connections.remove(connection_id);
+                if connections.is_empty() {
+                    sessions.remove(&session_id);
+                }
+            }
+            let anywhere = sessions
+                .iter()
+                .any(|(_, connections)| connections.contains(connection_id));
+            let in_tenant = if let Some(ref tenant_id) = tenant_scope {
+                let session_tenants = state
+                    .web_session_tenants
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                sessions.iter().any(|(other_sid, connections)| {
+                    connections.contains(connection_id)
+                        && session_tenants.get(other_sid).map(String::as_str)
+                            == Some(tenant_id.as_str())
+                })
+            } else {
+                anywhere
+            };
+            (anywhere, in_tenant)
+        } else {
+            (false, false)
+        };
+
+    if let Some(tenant_id) = tenant_scope {
+        // In `--access-scope tenant`, disconnect only tears down this tenant's
+        // partitioned caches and pools so another tenant using the same
+        // connection is never disrupted.
+        if !still_owned_in_tenant {
+            super::missing_database::clear_live_selection_for_tenant(
+                runtime,
+                &tenant_id,
+                connection_id,
+            );
+            if let Ok(saved) = find_connection(&load_file(runtime)?, connection_id) {
+                if let Some(driver) =
+                    crate::drivers::registry::get_driver(&saved.params.driver).await
+                {
+                    driver
+                        .invalidate_tenant_connection_metadata(&tenant_id, Some(connection_id))
+                        .await;
+                }
+                crate::pool_manager::close_pools_for_tenant_connection(
+                    &saved.params.driver,
+                    &tenant_id,
+                    connection_id,
+                )
+                .await;
             }
         }
-        sessions
-            .iter()
-            .any(|(_, connections)| connections.contains(connection_id))
-    } else {
-        false
-    };
-
-    if !still_owned {
+        if !still_owned_anywhere {
+            crate::health_check::unregister_connection(connection_id).await;
+            crate::docker_relay::release_relays(connection_id);
+        }
+    } else if !still_owned_anywhere {
         super::missing_database::clear_live_selection(runtime, connection_id);
         crate::health_check::unregister_connection(connection_id).await;
         if let Ok(saved) = find_connection(&load_file(runtime)?, connection_id) {
@@ -2376,8 +2583,13 @@ fn prepare_connection_request(
         stored_plugin_secrets,
         &request.plugin_secret_changes,
     )?;
-    // Without a token the server only answers an opaque "Access denied".
-    require_iam_token(iam_auth, request.params.password.as_deref())
+    // When auto-generation is enabled, the RDS token is minted asynchronously
+    // after `prepare_connection_request` returns; manual IAM connections must
+    // already carry a token here.
+    if !crate::rds_iam_auth::is_auto_generate_enabled(&request.params) {
+        require_iam_token(iam_auth, request.params.password.as_deref())?;
+    }
+    Ok(())
 }
 
 async fn list_databases(
@@ -2386,12 +2598,64 @@ async fn list_databases(
     mut request: TestConnectionRequest,
 ) -> Result<Vec<String>, String> {
     prepare_connection_request(runtime, &mut request)?;
+    if crate::rds_iam_auth::is_auto_generate_enabled(&request.params) {
+        let display_name = connection_display_name(runtime, &request, None);
+        // Reuse (or silently refresh) the active session token when listing
+        // databases for a saved connection whose IAM inputs have not changed,
+        // avoiding an unnecessary MFA prompt when opening/editing the modal.
+        let can_reuse_active = request.connection_id.as_deref().and_then(|conn_id| {
+            let saved = find_connection(&load_file(runtime).ok()?, conn_id).ok()?;
+            if crate::rds_iam_auth::iam_token_inputs_changed(&saved.params, &request.params) {
+                return None;
+            }
+            match crate::rds_iam_auth::global_cache().lookup(session_id, conn_id) {
+                crate::rds_iam_auth::TokenLookup::Missing => None,
+                _ => Some(conn_id.to_string()),
+            }
+        });
+        if let Some(conn_id) = can_reuse_active {
+            let runtime_for_token = runtime.clone();
+            let mut params_for_token = request.params.clone();
+            let name = display_name.clone();
+            request.params =
+                crate::application::access_control::spawn_blocking_in_tenant_scope(move || {
+                    crate::rds_iam_auth::apply_active_session_token(
+                        &runtime_for_token,
+                        session_id,
+                        &conn_id,
+                        &name,
+                        &mut params_for_token,
+                        true,
+                    )?;
+                    Ok::<_, String>(params_for_token)
+                })
+                .await
+                .map_err(|error| error.to_string())??;
+        } else {
+            let runtime_for_token = runtime.clone();
+            let params_for_token = request.params.clone();
+            let token = tokio::task::spawn_blocking(move || {
+                crate::rds_iam_auth::refresh_token_with_silent_first(
+                    &runtime_for_token,
+                    session_id,
+                    &display_name,
+                    &params_for_token,
+                    true,
+                )
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            request.params.password = Some(token);
+        }
+    }
     let mut expanded =
         crate::application::tunnels::expand_connection_params(runtime, &request.params)?;
     expanded.connection_id = request.connection_id;
     let runtime_for_tunnel = runtime.clone();
-    let resolved = tokio::task::spawn_blocking(move || {
-        crate::application::tunnels::resolve_connection_params(
+    // The lease is held until the listing is done, so a Docker relay whose
+    // saved connections all disconnected stops once it returns.
+    let (resolved, _relay_lease) = tokio::task::spawn_blocking(move || {
+        crate::application::tunnels::resolve_connection_params_with_lease(
             &runtime_for_tunnel,
             &expanded,
             session_id,
@@ -2410,8 +2674,13 @@ async fn open_saved_connection(
     session_id: Option<Uuid>,
     connection_id: String,
 ) -> Result<String, String> {
+    // Capture the cache eviction epoch BEFORE reading the saved settings so a
+    // concurrent update/delete/disconnect during this open rejects publishing
+    // a token generated from stale IAM parameters.
+    let iam_cache_epoch = crate::rds_iam_auth::global_cache().epoch(session_id, &connection_id);
     let saved = find_connection(&load_file(runtime)?, &connection_id)?;
-    test_connection(
+    let saved_name = saved.name.clone();
+    test_connection_inner(
         runtime,
         session_id,
         TestConnectionRequest {
@@ -2420,14 +2689,53 @@ async fn open_saved_connection(
             plugin_secret_changes: std::collections::HashMap::new(),
             progress_id: None,
         },
+        Some(&saved_name),
+        Some(iam_cache_epoch),
     )
     .await
+}
+
+fn connection_display_name(
+    runtime: &RuntimeContext,
+    request: &TestConnectionRequest,
+    explicit_name: Option<&str>,
+) -> String {
+    if let Some(name) = explicit_name.map(str::trim).filter(|n| !n.is_empty()) {
+        return name.to_string();
+    }
+    if let Some(id) = request.connection_id.as_deref() {
+        if let Ok(file) = load_file(runtime) {
+            if let Ok(saved) = find_connection(&file, id) {
+                if !saved.name.trim().is_empty() {
+                    return saved.name;
+                }
+            }
+        }
+    }
+    request
+        .params
+        .host
+        .as_deref()
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+        .unwrap_or("AWS RDS")
+        .to_string()
 }
 
 async fn test_connection(
     runtime: &RuntimeContext,
     session_id: Option<Uuid>,
+    request: TestConnectionRequest,
+) -> Result<String, String> {
+    test_connection_inner(runtime, session_id, request, None, None).await
+}
+
+async fn test_connection_inner(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
     mut request: TestConnectionRequest,
+    explicit_name: Option<&str>,
+    iam_cache_epoch: Option<u64>,
 ) -> Result<String, String> {
     let progress_id = request.progress_id.clone();
     prepare_connection_request(runtime, &mut request).map_err(|error| {
@@ -2439,6 +2747,46 @@ async fn test_connection(
             error,
         )
     })?;
+
+    let generated_iam_token = if crate::rds_iam_auth::is_auto_generate_enabled(&request.params) {
+        let display_name = connection_display_name(runtime, &request, explicit_name);
+        emit_test_progress(
+            runtime,
+            session_id,
+            progress_id.as_deref(),
+            "iamToken",
+            "start",
+            request.params.iam_aws_profile.clone(),
+        );
+        let token = crate::rds_iam_auth::resolve_fresh_token(
+            runtime,
+            session_id,
+            &display_name,
+            &request.params,
+        )
+        .await
+        .map_err(|error| {
+            emit_test_failure(
+                runtime,
+                session_id,
+                progress_id.as_deref(),
+                "iamToken",
+                error,
+            )
+        })?;
+        request.params.password = Some(token.clone());
+        emit_test_progress(
+            runtime,
+            session_id,
+            progress_id.as_deref(),
+            "iamToken",
+            "ok",
+            None,
+        );
+        Some(token)
+    } else {
+        None
+    };
 
     let expanded = crate::application::tunnels::expand_connection_params(runtime, &request.params)
         .map_err(|error| {
@@ -2487,8 +2835,10 @@ async fn test_connection(
     if let Some(connection_id) = request.connection_id.as_deref() {
         expanded_for_tunnel.connection_id = Some(connection_id.to_string());
     }
-    let mut resolved = tokio::task::spawn_blocking(move || {
-        crate::application::tunnels::resolve_connection_params(
+    // The lease is held to the end, so disconnecting a saved connection that
+    // shares the Docker relay does not stop it under the test.
+    let (mut resolved, _relay_lease) = tokio::task::spawn_blocking(move || {
+        crate::application::tunnels::resolve_connection_params_with_lease(
             &runtime_for_tunnel,
             &expanded_for_tunnel,
             session_id,
@@ -2573,19 +2923,19 @@ async fn test_connection(
     {
         resolved.password = Some(String::new());
     }
-    // A reused tunnel may hold the failure of an earlier attempt; only one
-    // recorded during this probe explains its error.
-    if let Some(port) = resolved.port.filter(|_| tunnel_step.is_some()) {
-        crate::ssh_tunnel::take_forward_error(port);
-    }
+    // A reused tunnel may hold the failure of an earlier attempt; snapshot the
+    // current sequence so only a failure recorded during this probe explains it
+    // without erasing a pending error for a concurrent dial.
+    let forward_error_cursor = resolved
+        .port
+        .filter(|_| tunnel_step.is_some() && resolved.socks5_proxy_port.is_none())
+        .map(|port| (port, crate::ssh_tunnel::current_forward_error_seq(port)));
     driver.test_connection(&resolved).await.map_err(|error| {
         // Through an SSH tunnel the client only sees its socket close; the
         // tunnel knows why. A SOCKS5 tunnel reports it to the client itself.
-        let error = match resolved
-            .port
-            .filter(|_| tunnel_step.is_some() && resolved.socks5_proxy_port.is_none())
-            .and_then(crate::ssh_tunnel::take_forward_error)
-        {
+        let error = match forward_error_cursor.and_then(|(port, after_seq)| {
+            crate::ssh_tunnel::read_forward_error_since(port, after_seq)
+        }) {
             Some(reason) => format!("{reason}\n{error}"),
             None => error,
         };
@@ -2597,9 +2947,53 @@ async fn test_connection(
             error,
         )
     })?;
-    driver
-        .invalidate_connection_metadata(resolved.connection_id.as_deref())
-        .await;
+    if let (Some(conn_id), Some(token), Some(epoch)) = (
+        resolved.connection_id.as_deref(),
+        generated_iam_token,
+        iam_cache_epoch,
+    ) {
+        match crate::rds_iam_auth::global_cache().set_if_epoch(
+            session_id,
+            conn_id,
+            epoch,
+            token.clone(),
+        ) {
+            crate::rds_iam_auth::PublishOutcome::Published { displaced_token } => {
+                if let Some(old_token) = displaced_token.filter(|old| old != &token) {
+                    let conn_id = conn_id.to_string();
+                    let tenant_hash =
+                        crate::application::access_control::current_tenant_cache_scope().map(
+                            |tenant_id| {
+                                crate::application::access_control::tenant_scope_hash(&tenant_id)
+                            },
+                        );
+                    crate::async_rt::spawn(async move {
+                        crate::pool_manager::close_mysql_pools_for_iam_token(
+                            &conn_id,
+                            &old_token,
+                            tenant_hash.as_deref(),
+                        )
+                        .await;
+                    });
+                }
+            }
+            crate::rds_iam_auth::PublishOutcome::Rejected => {
+                return Err(
+                    "Connection changed or disconnected while authenticating. Reconnect to try again."
+                        .to_string(),
+                );
+            }
+        }
+    }
+    if let Some(tenant_id) = crate::application::access_control::current_tenant_cache_scope() {
+        driver
+            .invalidate_tenant_connection_metadata(&tenant_id, resolved.connection_id.as_deref())
+            .await;
+    } else {
+        driver
+            .invalidate_connection_metadata(resolved.connection_id.as_deref())
+            .await;
+    }
     emit_test_progress(
         runtime,
         session_id,
@@ -2790,7 +3184,7 @@ pub(crate) mod connections_file_read_hooks {
 #[path = "connections_tests.rs"]
 mod tests;
 
-fn database_selection_from_names(
+pub(super) fn database_selection_from_names(
     mut databases: Vec<String>,
     is_schema_based: bool,
 ) -> DatabaseSelection {
@@ -2801,7 +3195,7 @@ fn database_selection_from_names(
     }
 }
 
-async fn schema_based_driver(
+pub(super) async fn schema_based_driver(
     runtime: &RuntimeContext,
     connection_id: &str,
 ) -> Result<bool, String> {

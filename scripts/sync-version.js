@@ -8,6 +8,8 @@ const paths = {
     tauri: resolve('src-tauri/tauri.conf.json'),
     cargo: resolve('src-tauri/Cargo.toml'),
     appVersion: resolve('packages/web-ui/src/version.ts'),
+    claudePluginManifest: resolve('agent-plugins/claude-code/.claude-plugin/plugin.json'),
+    codexPluginManifest: resolve('agent-plugins/codex/.codex-plugin/plugin.json'),
 };
 
 // README.md at the root plus its translations in docs/translations (README.it.md, README.zh-CN.md, ...)
@@ -49,6 +51,17 @@ console.log('✅ Updated Cargo.toml');
 const versionContent = `export const APP_VERSION = '${newVersion}';\n`;
 writeFileSync(paths.appVersion, versionContent);
 console.log('✅ Updated packages/web-ui/src/version.ts');
+
+// 4b. Keep host agent plugin manifests aligned with the application version.
+for (const [label, manifestPath] of [
+    ['agent-plugins/claude-code/.claude-plugin/plugin.json', paths.claudePluginManifest],
+    ['agent-plugins/codex/.codex-plugin/plugin.json', paths.codexPluginManifest],
+]) {
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8'));
+    manifest.version = newVersion;
+    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    console.log(`✅ Updated ${label}`);
+}
 
 // 5. Update download links in every README (all languages)
 for (const readmePath of readmeFiles) {

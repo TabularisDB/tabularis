@@ -632,6 +632,7 @@ fn options(
         allow_high_risk,
         connection_policy: policy,
         access_scope: crate::application::AccessScope::Instance,
+        trust_proxy_groups: false,
         server_file_browser_roots: Vec::new(),
         application: Arc::new(RuntimeApplicationApi::new(
             RuntimeContext::new(

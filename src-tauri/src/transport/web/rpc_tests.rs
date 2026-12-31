@@ -847,6 +847,7 @@ fn registers_ai_commands_with_explicit_authorization() {
         "list_pending_approvals",
         "decide_pending_approval",
         "preview_pending_approval",
+        "undo_ai_write",
     ] {
         let command = RpcCommand::parse(name).unwrap_or_else(|| panic!("missing {name}"));
         assert_eq!(
@@ -1864,6 +1865,10 @@ async fn routes_ai_commands_through_the_shared_application_api() {
         (
             "preview_pending_approval",
             serde_json::json!({"approvalId": "approval-1", "editedQuery": "DELETE FROM t"}),
+        ),
+        (
+            "undo_ai_write",
+            serde_json::json!({"eventId": "0f8fad5b-d9cb-469f-a165-70867728950e"}),
         ),
     ];
 
@@ -3772,6 +3777,74 @@ async fn connection_policy_preserves_same_target_metadata_and_credentials_edits(
             Some(Uuid::new_v4()), AuthorizationLevel::Database).await;
         assert_eq!(response.status(), StatusCode::OK);
     }
+}
+
+#[tokio::test]
+async fn connection_policy_preserves_omitted_saved_iam_settings_for_non_admins() {
+    let saved = ConnectionParams {
+        driver: "mysql".into(),
+        host: Some("rds.example.com".into()),
+        port: Some(3306),
+        username: Some("iam_user".into()),
+        database: DatabaseSelection::Single("app".into()),
+        ssl_mode: Some("required".into()),
+        use_iam_auth: Some(true),
+        iam_auto_generate_token: Some(true),
+        iam_aws_profile: Some("rds".into()),
+        iam_aws_region: Some("eu-central-1".into()),
+        iam_prompt_mfa: Some(true),
+        ..Default::default()
+    };
+    let mut application = FixtureApplication::new(Duration::ZERO);
+    application.saved_params.insert("saved-iam".into(), saved);
+    let dispatcher = RpcDispatcher::new(Arc::new(application));
+
+    // Non-admin metadata edit omits admin-only iam_* fields: allowed and preserved.
+    let response = dispatch_json(
+        &dispatcher,
+        "update_connection",
+        serde_json::json!({
+            "id": "saved-iam",
+            "name": "Renamed RDS",
+            "params": {
+                "driver": "mysql",
+                "host": "rds.example.com",
+                "port": 3306,
+                "username": "iam_user",
+                "database": "app",
+                "ssl_mode": "required",
+                "use_iam_auth": true
+            }
+        }),
+        Some(Uuid::new_v4()),
+        AuthorizationLevel::Database,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // Non-admin attempting to alter an iam_* field is rejected.
+    let rejected = dispatch_json(
+        &dispatcher,
+        "update_connection",
+        serde_json::json!({
+            "id": "saved-iam",
+            "name": "Renamed RDS",
+            "params": {
+                "driver": "mysql",
+                "host": "rds.example.com",
+                "port": 3306,
+                "username": "iam_user",
+                "database": "app",
+                "ssl_mode": "required",
+                "use_iam_auth": true,
+                "iam_aws_profile": "other"
+            }
+        }),
+        Some(Uuid::new_v4()),
+        AuthorizationLevel::Database,
+    )
+    .await;
+    assert_eq!(rejected.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

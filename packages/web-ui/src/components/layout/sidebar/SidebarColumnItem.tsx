@@ -8,6 +8,7 @@ import clsx from 'clsx';
 import {ContextMenu} from '@/components/ui/ContextMenu';
 import type {TableColumn} from '@/types/schema';
 import type {DriverCapabilities} from '@/types/plugins';
+import type {DecorationResult} from '@/types/pluginDecorations';
 import {formatColumnType} from '@/utils/columnType';
 import {quoteIdentifier, quoteTableRef} from '@/utils/identifiers';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
@@ -29,6 +30,7 @@ interface SidebarColumnItemProps {
     schema?: string;
     database?: string;
     canManage?: boolean;
+    decoration?: DecorationResult | null;
 }
 
 export const SidebarColumnItem = ({
@@ -43,6 +45,7 @@ export const SidebarColumnItem = ({
     schema,
     database,
     canManage,
+    decoration,
 }: SidebarColumnItemProps) => {
     const client = useTabularisClient();
     const {t} = useTranslation();
@@ -100,7 +103,7 @@ export const SidebarColumnItem = ({
     return (
         <>
             <div
-                title={column.comment || undefined}
+                title={decoration?.tooltip || column.comment || undefined}
                 className="flex items-center gap-2 px-3 py-1 text-xs text-secondary hover:bg-surface-secondary hover:text-primary cursor-pointer group font-mono"
                 onContextMenu={!isView ? handleContextMenu : undefined}
                 onDoubleClick={canManageColumn ? () => onEdit(column) : undefined}
@@ -110,14 +113,33 @@ export const SidebarColumnItem = ({
                 ) : (
                     <Columns size={12} className="text-muted shrink-0" />
                 )}
-                <span
-                    className={clsx(
-                        'truncate flex-1 min-w-0',
-                        column.is_pk && 'font-bold text-semantic-pk/80',
+                <span className="flex items-center gap-1.5 min-w-0 flex-1">
+                    <span
+                        className={clsx(
+                            'truncate',
+                            decoration?.secondaryText ? 'shrink-0 max-w-[65%]' : 'flex-1 min-w-0',
+                            column.is_pk && 'font-bold text-semantic-pk/80',
+                        )}
+                    >
+                        {column.name}
+                    </span>
+                    {decoration?.secondaryText && (
+                        <span
+                            data-testid="column-decoration-secondary"
+                            className="truncate text-[11px] font-sans text-muted min-w-0 flex-1"
+                        >
+                            {decoration.secondaryText}
+                        </span>
                     )}
-                >
-                    {column.name}
                 </span>
+                {decoration?.badge && (
+                    <span
+                        data-testid="column-decoration-badge"
+                        className="shrink-0 font-sans text-[10px] leading-none px-1.5 py-0.5 rounded bg-surface-secondary text-muted border border-default"
+                    >
+                        {decoration.badge}
+                    </span>
+                )}
                 <span
                     title={columnType}
                     className="text-muted text-[10px] ml-auto max-w-[55%] truncate"

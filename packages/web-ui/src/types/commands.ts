@@ -37,6 +37,10 @@ export interface EditorCommands {
     nextBookmark?: EditorCommand;
     previousBookmark?: EditorCommand;
     clearBookmarks?: EditorCommand;
+    expandWildcards?: EditorCommand;
+    insertSemicolons?: EditorCommand;
+    qualifyObjectNames?: EditorCommand;
+    renameAlias?: EditorCommand;
 }
 
 interface CountedResultCommand extends ResultCommand {

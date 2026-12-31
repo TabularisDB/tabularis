@@ -30,7 +30,7 @@ import type {Theme} from '@/types/theme';
 import {themeRegistry} from '@/themes/themeRegistry';
 import {SettingButtonGroup, SettingRow, SettingSection} from './SettingControls';
 import {ThemePicker} from './ThemePicker';
-import {ThemeActionsMenu, type ThemeMenuItem} from './ThemeActionsMenu';
+import {ActionsMenu, type ActionsMenuItem} from '@/components/ui/ActionsMenu';
 import {ThemeDialog} from '@/components/ui/ThemeDialog';
 import {ThemeDialogButton} from '@/components/ui/ThemeDialogButton';
 import {InlineBanner} from '@/components/ui/InlineBanner';
@@ -118,7 +118,7 @@ export function ThemeManager() {
         const theme = entries.get(choice.id);
         if (!theme) return null;
         const {entry} = theme;
-        const items: ThemeMenuItem[] = [
+        const items: ActionsMenuItem[] = [
             {
                 label: t('themePackages.preview'),
                 icon: Eye,
@@ -183,7 +183,7 @@ export function ThemeManager() {
             );
         }
         return (
-            <ThemeActionsMenu
+            <ActionsMenu
                 label={`${t('themePackages.manage')} — ${entry.name}`}
                 items={items}
                 disabled={themes.isLoading}
@@ -251,7 +251,7 @@ export function ThemeManager() {
                     </SettingRow>
                 </fieldset>
                 <div className="flex flex-wrap items-center gap-2 border-t border-default py-3">
-                    <ThemeActionsMenu
+                    <ActionsMenu
                         label={t('themePackages.import')}
                         disabled={themes.isLoading}
                         items={[
@@ -275,7 +275,7 @@ export function ThemeManager() {
                         <Download size={13} />
                         {t('themePackages.import')}
                         <ChevronDown size={12} />
-                    </ThemeActionsMenu>
+                    </ActionsMenu>
                     <button
                         type="button"
                         onClick={browseThemes}
@@ -299,7 +299,7 @@ export function ThemeManager() {
                         >
                             <RefreshCw size={15} />
                         </button>
-                        <ThemeActionsMenu
+                        <ActionsMenu
                             label={t('themePackages.manage')}
                             items={[
                                 {

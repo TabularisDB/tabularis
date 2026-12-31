@@ -15,6 +15,7 @@ use crate::application::read_only::WRITE_BLOCKED;
 use crate::drivers::driver_trait::SqlDialect;
 use crate::models::DatabaseSelection;
 use crate::plugins::driver::{test_driver_with_manifest, test_manifest};
+use crate::{ai_approval, heartbeat};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -534,13 +535,7 @@ async fn approval_preview_audit(plugin: &Plugin) {
         reviewed.await.unwrap();
         assert_eq!(run.audit.status, status, "{decision}");
 
-        emit_audit(
-            "audit-test",
-            &None,
-            &run.audit,
-            std::time::Instant::now(),
-            100,
-        );
+        ActivityLog::new(&config, "audit-test").write(&run.audit);
         let event = ai_activity::read_events(&ai_activity::EventFilter::default())
             .unwrap()
             .pop()
@@ -687,6 +682,11 @@ async fn legacy_sql_plugins(plugin: &Plugin) {
     .await;
     assert!(writable.result.is_ok());
     assert_eq!(writable.methods(), ["execute_query"]);
+    // Runs as it always did; the log says why it cannot be undone.
+    assert_eq!(
+        writable.audit.undo.unwrap().unwrap_err(),
+        crate::ai_undo::NoUndo::UnsupportedDriver
+    );
 }
 
 /// Re-runs this test in a child process whose storage is a fixture holding
