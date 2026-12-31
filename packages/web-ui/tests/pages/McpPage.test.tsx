@@ -223,6 +223,7 @@ describe('McpPage database skill', () => {
 
         const dialog = await openSkillDialog();
         await within(dialog).findByText(en.mcp.skill.conflict);
+        expect(within(dialog).getByRole('alert')).toHaveTextContent(en.mcp.skill.conflict);
         expect(confirmButton(dialog, en.mcp.skill.replace)).toBeDisabled();
 
         fireEvent.click(within(dialog).getByRole('checkbox'));

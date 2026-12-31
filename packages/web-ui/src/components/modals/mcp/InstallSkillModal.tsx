@@ -23,6 +23,9 @@ interface InstallSkillModalProps {
 
 const SCOPES: SkillScope[] = ['user', 'project'];
 
+const FOCUS_RING =
+    'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
+
 /** Mounted only while open, so every opening starts from a clean state. */
 export function InstallSkillModal({client: skillClient, onClose}: InstallSkillModalProps) {
     const {t} = useTranslation();
@@ -155,7 +158,7 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
                         onClick={close}
                         disabled={busy}
                         aria-label={t('common.close')}
-                        className="text-secondary transition-colors hover:text-primary disabled:opacity-50"
+                        className={`text-secondary transition-colors hover:text-primary disabled:opacity-50 ${FOCUS_RING}`}
                     >
                         <X size={20} />
                     </button>
@@ -170,7 +173,7 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
                             <button
                                 type="button"
                                 onClick={() => platform.openExternalUrl(SKILL_SOURCE_URL)}
-                                className="font-mono text-xs text-accent underline"
+                                className={`font-mono text-xs text-accent underline ${FOCUS_RING}`}
                             >
                                 {SKILL_NAME}/SKILL.md
                             </button>
@@ -190,6 +193,7 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
                             <label key={option} className="flex items-center gap-2 text-primary">
                                 <input
                                     type="radio"
+                                    className={FOCUS_RING}
                                     name="skill-scope"
                                     checked={scope === option}
                                     disabled={busy}
@@ -223,7 +227,7 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
                                     type="button"
                                     onClick={chooseProject}
                                     disabled={busy}
-                                    className="rounded-lg border border-strong px-3 py-2 text-sm text-primary hover:bg-surface-secondary disabled:opacity-50"
+                                    className={`rounded-lg border border-strong px-3 py-2 text-sm text-primary hover:bg-surface-secondary disabled:opacity-50 ${FOCUS_RING}`}
                                 >
                                     {t('mcp.skill.browse')}
                                 </button>
@@ -247,7 +251,7 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
 
                     {conflict && (
                         <div className="space-y-2 rounded-lg border border-accent-warning/25 bg-accent-warning/10 p-3">
-                            <p className="flex gap-2 text-primary">
+                            <p role="alert" className="flex gap-2 text-primary">
                                 <AlertTriangle
                                     size={16}
                                     className="mt-0.5 shrink-0 text-accent-warning"
@@ -257,6 +261,7 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
                             <label className="flex items-center gap-2 text-primary">
                                 <input
                                     type="checkbox"
+                                    className={FOCUS_RING}
                                     checked={replace}
                                     disabled={busy}
                                     onChange={(event) => setReplace(event.target.checked)}
@@ -303,7 +308,7 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
                                     type="button"
                                     onClick={() => copy(command)}
                                     aria-label={t('mcp.skill.copy')}
-                                    className="rounded bg-surface-secondary p-1.5 hover:text-primary"
+                                    className={`rounded bg-surface-secondary p-1.5 hover:text-primary ${FOCUS_RING}`}
                                 >
                                     {copied ? (
                                         <Check size={13} className="text-accent-success" />
@@ -315,7 +320,7 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
                             <button
                                 type="button"
                                 onClick={() => platform.openExternalUrl(SKILL_GUIDE_URL)}
-                                className="text-accent underline"
+                                className={`text-accent underline ${FOCUS_RING}`}
                             >
                                 {t('mcp.skill.guide')}
                             </button>
@@ -331,7 +336,7 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
                         type="button"
                         onClick={close}
                         disabled={busy}
-                        className="px-4 py-2 text-sm text-secondary transition-colors hover:text-primary disabled:opacity-50"
+                        className={`px-4 py-2 text-sm text-secondary transition-colors hover:text-primary disabled:opacity-50 ${FOCUS_RING}`}
                     >
                         {manualOnly || target?.state === 'current'
                             ? t('common.close')
@@ -342,7 +347,7 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
                             type="button"
                             onClick={install}
                             disabled={!canInstall}
-                            className="flex items-center gap-2 rounded-lg bg-accent-primary px-4 py-2 text-sm font-medium text-inverse transition-colors hover:bg-accent-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+                            className={`flex items-center gap-2 rounded-lg bg-accent-primary px-4 py-2 text-sm font-medium text-inverse transition-colors hover:bg-accent-primary/90 disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS_RING}`}
                         >
                             {busy && <Loader2 size={14} className="animate-spin" />}
                             {conflict ? t('mcp.skill.replace') : t('mcp.skill.install')}
