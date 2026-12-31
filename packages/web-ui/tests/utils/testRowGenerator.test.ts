@@ -784,6 +784,20 @@ describe('testRowGenerator', () => {
             expect(skipped[0].nullRatio).toBe(0);
         });
 
+        it('keeps a rowid whose column name is empty', () => {
+            const marked = markSqliteRowidColumn(
+                [column('', 'INTEGER', {is_pk: true})],
+                [],
+                [],
+                'sqlite',
+            );
+            const configs = keepRowidInserted(
+                marked.map((col) => suggestColumnGenerator(col)),
+                '',
+            );
+            expect(configs[0]).toMatchObject({kind: 'integer', nullRatio: 100});
+        });
+
         it('inserts only NULL rowids when nothing else is inserted, so SQLite numbers them', () => {
             const id = column('id', 'INTEGER', {is_pk: true, is_nullable: false});
             const total = column('total', 'INTEGER', {is_generated: true});

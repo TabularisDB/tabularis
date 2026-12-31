@@ -531,7 +531,7 @@ export function keepRowidInserted(
     configs: ColumnGeneratorConfig[],
     rowid: string | null,
 ): ColumnGeneratorConfig[] {
-    if (!rowid) return configs;
+    if (rowid === null) return configs;
     const othersSkipped = configs.every(
         (cfg) => cfg.columnName === rowid || cfg.kind === 'skip' || cfg.isGenerated,
     );
