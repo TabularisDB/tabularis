@@ -97,7 +97,7 @@ export const ConnectionListItem = ({
                 <div
                     data-testid={`connection-drop-${dropPosition}`}
                     className={clsx(
-                        'absolute z-20 left-2 right-2 h-1 rounded-full bg-accent-primary pointer-events-none',
+                        'absolute z-20 start-2 end-2 h-1 rounded-full bg-accent-primary pointer-events-none',
                         dropPosition === 'before' ? 'top-0' : 'bottom-0',
                     )}
                 />
@@ -117,7 +117,9 @@ export const ConnectionListItem = ({
             </div>
             <div className="flex-1 min-w-0">
                 <p className="font-bold text-sm text-primary truncate leading-snug">{conn.name}</p>
-                <p className="text-[11px] text-muted truncate leading-snug mt-0.5">{subtitle}</p>
+                <p className="text-[11px] text-muted truncate leading-snug mt-0.5">
+                    <bdi>{subtitle}</bdi>
+                </p>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
                 <StatusBadge
@@ -132,7 +134,7 @@ export const ConnectionListItem = ({
                     tags={tags}
                 />
             </div>
-            <div className="flex items-center gap-0.5 shrink-0 pl-1 border-l border-default/50">
+            <div className="flex items-center gap-0.5 shrink-0 ps-1 border-s border-default/50">
                 <ActionButtons
                     conn={conn}
                     isOpen={isOpen}

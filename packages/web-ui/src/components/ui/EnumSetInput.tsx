@@ -225,7 +225,7 @@ export const EnumSetInput = ({
                     type="button"
                     onClick={() => (multiple ? onChange(null) : pickSingle(null))}
                     className={clsx(
-                        'w-full flex items-center gap-2 px-3 py-2 text-left text-sm rounded transition-colors',
+                        'w-full flex items-center gap-2 px-3 py-2 text-start text-sm rounded transition-colors',
                         isNull
                             ? 'bg-accent-primary/10 text-accent font-medium'
                             : 'text-muted hover:bg-surface-secondary',
@@ -243,7 +243,7 @@ export const EnumSetInput = ({
                         type="button"
                         onClick={() => (multiple ? toggleMember(member) : pickSingle(member))}
                         className={clsx(
-                            'w-full flex items-center gap-2 px-3 py-2 text-left text-sm rounded transition-colors font-mono',
+                            'w-full flex items-center gap-2 px-3 py-2 text-start text-sm rounded transition-colors font-mono',
                             checked && !multiple
                                 ? 'bg-accent-primary/10 text-accent font-medium'
                                 : 'text-primary hover:bg-surface-secondary',
@@ -295,7 +295,7 @@ export const EnumSetInput = ({
                     }
                 }}
                 className={clsx(
-                    'w-full flex items-center justify-between gap-2 text-left font-mono text-sm cursor-pointer transition-colors bg-base text-primary',
+                    'w-full flex items-center justify-between gap-2 text-start font-mono text-sm cursor-pointer transition-colors bg-base text-primary',
                     variant === 'grid' ? 'h-full px-2 border-2' : 'px-3 py-2 border rounded',
                     open ? 'border-accent-primary' : 'border-strong hover:border-accent-primary',
                     variant === 'grid' ? '' : open ? 'ring-1 ring-accent-primary' : '',

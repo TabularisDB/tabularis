@@ -80,7 +80,7 @@ export function InfoTab() {
         <div>
             {/* Hero */}
             <div className="bg-gradient-to-br from-accent-primary/10 to-elevated border border-accent-primary/20 rounded-2xl p-8 text-center relative overflow-hidden mb-8">
-                <div className="absolute top-0 right-0 p-4 opacity-10">
+                <div className="absolute top-0 end-0 p-4 opacity-10">
                     <Code2 size={120} />
                 </div>
 
@@ -99,9 +99,10 @@ export function InfoTab() {
 
                 <h1 className="text-3xl font-bold text-primary mb-2">tabularis</h1>
                 <p className="text-secondary max-w-lg mx-auto mb-6">
-                    A lightweight, developer-focused database manager built with Tauri, Rust, and
-                    React. Born from a &quot;vibe coding&quot; experiment to create a modern, native
-                    tool in record time.
+                    {t('settings.aboutDescription', {
+                        defaultValue:
+                            'A lightweight, developer-focused database manager built with Tauri, Rust, and React. Born from a "vibe coding" experiment to create a modern, native tool in record time.',
+                    })}
                 </p>
 
                 <div className="flex justify-center gap-4 flex-wrap">
@@ -120,7 +121,9 @@ export function InfoTab() {
                         <span className="text-xs font-bold uppercase tracking-wider">
                             {t('settings.version')}
                         </span>
-                        <span className="font-mono font-bold">{APP_VERSION} (Beta)</span>
+                        <span className="font-mono font-bold">
+                            <bdi>{APP_VERSION}</bdi> ({t('common.beta')})
+                        </span>
                     </div>
                     <button
                         onClick={() => setIsWhatsNewOpen(true)}
@@ -363,11 +366,11 @@ export function InfoTab() {
                                     )}
                                     <span
                                         className={clsx(
-                                            'flex-1 text-left',
+                                            'flex-1 text-start',
                                             item.done ? 'text-primary' : 'text-muted',
                                         )}
                                     >
-                                        {item.label}
+                                        <bdi>{item.label}</bdi>
                                     </span>
                                     {item.url && (
                                         <ExternalLink

@@ -60,10 +60,10 @@ describe('AiQueryModal', () => {
             />,
         );
 
-        fireEvent.change(screen.getByPlaceholderText(/Find all users/i), {
+        fireEvent.change(screen.getByPlaceholderText('ai.promptPlaceholder'), {
             target: {value: 'Count users'},
         });
-        fireEvent.click(screen.getByRole('button', {name: /Generate SQL/i}));
+        fireEvent.click(screen.getByRole('button', {name: 'ai.generateSql'}));
 
         expect(
             invokeMock.mock.calls.filter(([command]) => command === 'generate_ai_query'),
@@ -101,11 +101,11 @@ describe('AiQueryModal', () => {
             />,
         );
 
-        const textarea = screen.getByPlaceholderText(/Find all users/i) as HTMLTextAreaElement;
+        const textarea = screen.getByPlaceholderText('ai.promptPlaceholder') as HTMLTextAreaElement;
         expect(textarea.value).toBe('Fix this query. It failed with: boom\n\nSELEC 1');
 
-        await waitFor(() => expect(screen.queryByText(/Reading database schema/i)).toBeNull());
-        fireEvent.click(screen.getByRole('button', {name: /Generate SQL/i}));
+        await waitFor(() => expect(screen.queryByText('ai.readingSchema')).toBeNull());
+        fireEvent.click(screen.getByRole('button', {name: 'ai.generateSql'}));
 
         await waitFor(() => {
             expect(invokeMock).toHaveBeenCalledWith('generate_ai_query', {
@@ -122,7 +122,8 @@ describe('AiQueryModal', () => {
 
     it('clears a cancelled fix prompt when reopened for ordinary Generate, keeping ordinary drafts', () => {
         const props = {onClose: vi.fn(), onInsert: vi.fn()};
-        const field = () => screen.getByPlaceholderText(/Find all users/i) as HTMLTextAreaElement;
+        const field = () =>
+            screen.getByPlaceholderText('ai.promptPlaceholder') as HTMLTextAreaElement;
         invokeMock.mockResolvedValue('');
         const {rerender} = render(
             <AiQueryModal isOpen initialPrompt="Fix this query" {...props} />,

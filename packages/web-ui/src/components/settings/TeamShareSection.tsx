@@ -98,7 +98,7 @@ export function TeamShareSection() {
                         className="font-mono text-sm text-primary break-all"
                         data-testid="team-share-path"
                     >
-                        {status?.path ?? t('settings.teamShare.notConfigured')}
+                        <bdi>{status?.path ?? t('settings.teamShare.notConfigured')}</bdi>
                     </div>
                     {status?.updatedBy && status.updatedAt && (
                         <div className="text-xs text-muted mt-1">

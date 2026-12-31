@@ -111,7 +111,7 @@ export function JumpToColumnModal({isOpen, columns, onSelect, onClose}: JumpToCo
                                 aria-selected={index === activeIndex}
                                 onMouseEnter={() => setSelectedIndex(index)}
                                 onClick={() => onSelect(column.index)}
-                                className={`w-full flex items-center justify-between gap-3 px-3 py-2 rounded text-left text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
+                                className={`w-full flex items-center justify-between gap-3 px-3 py-2 rounded text-start text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
                                     index === activeIndex
                                         ? 'bg-accent-primary/15 text-primary'
                                         : 'text-secondary hover:bg-surface-secondary'

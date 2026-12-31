@@ -119,7 +119,7 @@ export const PaletteResults = ({
                                             : 'text-secondary'
                                     }`}
                                 >
-                                    <div className="flex min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-left">
+                                    <div className="flex min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-start">
                                         <PaletteItemIcon icon={item.icon} />
                                         <span className="min-w-0 flex-1">
                                             <span className="block truncate text-sm font-medium">
@@ -135,13 +135,13 @@ export const PaletteResults = ({
 
                                     {item.shortcut && (
                                         <kbd
-                                            className={`${KEY_CAP} mr-4 shrink-0 whitespace-nowrap border border-strong`}
+                                            className={`${KEY_CAP} me-4 rtl:me-0 rtl:ms-4 shrink-0 whitespace-nowrap border border-strong`}
                                         >
                                             {item.shortcut}
                                         </kbd>
                                     )}
                                     {item.badge && (
-                                        <span className="mr-4 shrink-0 rounded border border-default/50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-muted">
+                                        <span className="me-4 shrink-0 rounded border border-default/50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-muted">
                                             {item.badge}
                                         </span>
                                     )}

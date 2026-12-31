@@ -104,7 +104,7 @@ export function SqlStatementOutline({
         <section
             ref={panelRef}
             aria-label={title}
-            className="absolute top-16 right-3 bottom-8 z-20 flex w-72 max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-lg border border-default bg-elevated shadow-xl"
+            className="absolute top-16 end-3 bottom-8 z-20 flex w-72 max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-lg border border-default bg-elevated shadow-xl"
         >
             <div className="flex items-center gap-1.5 border-b border-default px-3 py-1.5">
                 <List size={12} className="text-muted" aria-hidden="true" />
@@ -122,7 +122,7 @@ export function SqlStatementOutline({
                 </button>
             </div>
             <div className="relative flex items-center px-3 py-2">
-                <Search size={11} className="pointer-events-none absolute left-5 text-muted" />
+                <Search size={11} className="pointer-events-none absolute start-5 text-muted" />
                 <input
                     autoFocus
                     autoCorrect="off"
@@ -139,14 +139,14 @@ export function SqlStatementOutline({
                     value={query}
                     onChange={(event) => changeQuery(event.target.value)}
                     onKeyDown={handleKeyDown}
-                    className={`w-full rounded border border-default bg-surface-secondary py-1 pr-6 pl-6 text-xs text-secondary placeholder:text-muted focus:border-focus/50 focus:outline-none pointer-coarse:min-h-touch ${FOCUS_RING}`}
+                    className={`w-full rounded border border-default bg-surface-secondary py-1 pe-6 ps-6 text-xs text-secondary placeholder:text-muted focus:border-focus/50 focus:outline-none pointer-coarse:min-h-touch ${FOCUS_RING}`}
                 />
                 {query && (
                     <button
                         type="button"
                         onClick={() => changeQuery('')}
                         aria-label={t('editor.statementOutline.clearFilter')}
-                        className={`absolute right-4 rounded p-0.5 text-muted transition-colors hover:text-primary ${FOCUS_RING}`}
+                        className={`absolute end-4 rounded p-0.5 text-muted transition-colors hover:text-primary ${FOCUS_RING}`}
                     >
                         <X size={11} />
                     </button>
@@ -187,13 +187,13 @@ export function SqlStatementOutline({
                                     onMouseMove={() => setActiveIndex(row.index)}
                                     onClick={() => onSelect(entry)}
                                     style={{transform: `translateY(${row.start}px)`}}
-                                    className={`absolute top-0 left-0 flex min-h-7 w-full cursor-pointer items-center gap-2 border-l-2 px-2 py-1 pointer-coarse:min-h-touch ${
+                                    className={`absolute top-0 start-0 flex min-h-7 w-full cursor-pointer items-center gap-2 border-s-2 px-2 py-1 pointer-coarse:min-h-touch ${
                                         isCurrent ? 'border-accent-primary' : 'border-transparent'
                                     } ${isActive ? 'bg-surface-secondary text-primary' : 'text-secondary'}`}
                                 >
                                     <span
                                         aria-hidden="true"
-                                        className={`w-10 shrink-0 text-right font-mono text-[10px] tabular-nums ${
+                                        className={`w-10 shrink-0 text-end font-mono text-[10px] tabular-nums ${
                                             isCurrent ? 'text-accent' : 'text-muted'
                                         }`}
                                     >
@@ -201,6 +201,7 @@ export function SqlStatementOutline({
                                     </span>
                                     <span
                                         aria-hidden="true"
+                                        dir="ltr"
                                         className="min-w-0 flex-1 truncate font-mono text-xs"
                                     >
                                         {entry.preview}

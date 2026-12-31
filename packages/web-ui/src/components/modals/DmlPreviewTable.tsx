@@ -13,7 +13,7 @@ export function DmlPreviewTable({preview}: DmlPreviewTableProps) {
     }
     return (
         <div className="space-y-1">
-            <div className="overflow-auto border border-default rounded max-h-[40vh]">
+            <div dir="ltr" className="overflow-auto border border-default rounded max-h-[40vh]">
                 <table className="min-w-full text-xs font-mono border-collapse">
                     <thead className="bg-surface-secondary sticky top-0">
                         <tr>
@@ -39,7 +39,7 @@ export function DmlPreviewTable({preview}: DmlPreviewTableProps) {
                                         key={`${rowIndex}-${column}-${colIndex}`}
                                         className={cellClass(preview, colIndex, row[colIndex])}
                                     >
-                                        {formatCell(row[colIndex])}
+                                        <bdi>{formatCell(row[colIndex])}</bdi>
                                     </td>
                                 ))}
                             </tr>
@@ -71,7 +71,7 @@ function isAssignedPair(preview: DmlPreview, index: number): 'current' | 'propos
 function headerClass(preview: DmlPreview, index: number): string {
     const kind = isAssignedPair(preview, index);
     const base =
-        'text-left font-medium text-secondary px-3 py-2 whitespace-nowrap border-r border-default last:border-r-0';
+        'text-start font-medium text-secondary px-3 py-2 whitespace-nowrap border-e border-default last:border-e-0';
     if (kind === 'current') return `${base} bg-surface-tertiary`;
     if (kind === 'proposed') return `${base} bg-accent-primary/10 text-primary`;
     return base;
@@ -81,7 +81,7 @@ function cellClass(preview: DmlPreview, index: number, value: unknown): string {
     const kind = isAssignedPair(preview, index);
     const nullish = value === null || value === undefined;
     const base =
-        'px-3 py-1.5 whitespace-nowrap border-r border-default last:border-r-0 text-primary';
+        'px-3 py-1.5 whitespace-nowrap border-e border-default last:border-e-0 text-primary';
     const muted = nullish ? ' text-muted italic' : '';
     if (kind === 'proposed') return `${base}${muted} bg-accent-primary/5`;
     return `${base}${muted}`;

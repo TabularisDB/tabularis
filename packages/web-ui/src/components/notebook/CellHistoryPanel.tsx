@@ -36,9 +36,7 @@ function HistoryEntry({
         <div className="flex items-start gap-2 px-2 py-1.5 hover:bg-surface-secondary rounded transition-colors group">
             <div className="flex-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[10px] text-muted">
-                        {formatTimestamp(entry.timestamp)}
-                    </span>
+                    <bdi className="text-[10px] text-muted">{formatTimestamp(entry.timestamp)}</bdi>
                     {entry.executionTime != null && (
                         <span className="text-[10px] text-muted">
                             {Math.round(entry.executionTime)}ms

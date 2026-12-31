@@ -462,7 +462,7 @@ describe('VisualQueryBuilder touch controls', () => {
             } else {
                 mocks.viewport = 'wide';
                 rerender(builder());
-                fireEvent.click(screen.getAllByTitle('Delete Table')[0]);
+                fireEvent.click(screen.getAllByTitle('sidebar.deleteTable')[0]);
                 expect(button('tableRowTransfer.sourceColumn')).toHaveTextContent('t2.user.id');
                 expect(button('tableRowTransfer.targetColumn')).toHaveTextContent('t1.id');
                 click('queryBuilder.addJoin');
@@ -523,8 +523,11 @@ describe('VisualQueryBuilder touch controls', () => {
             node.focus();
             await user.keyboard('{Enter}');
             expect(node).toHaveClass('selected');
-            if (menu === 'Aggregation') fireEvent.click(screen.getByTitle('Column options'));
-            await user.click(button(menu === 'Aggregation' ? menu : 'queryBuilder.addTable'));
+            if (menu === 'Aggregation')
+                fireEvent.click(screen.getByTitle('queryBuilder.columnOptions'));
+            await user.click(
+                button(`queryBuilder.${menu === 'Aggregation' ? 'aggregation' : 'addTable'}`),
+            );
             const control = screen.getByRole(menu === 'Search' ? 'combobox' : 'listbox');
             expect(control).toHaveFocus();
             await user.keyboard('{Backspace}');

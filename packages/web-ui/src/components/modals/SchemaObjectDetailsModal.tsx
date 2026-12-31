@@ -160,7 +160,10 @@ export const SchemaObjectDetailsModal = ({
                                     <dt className="text-xs uppercase font-bold text-muted">
                                         {label}
                                     </dt>
-                                    <dd className="text-sm text-primary font-mono whitespace-pre-wrap break-all">
+                                    <dd
+                                        dir="ltr"
+                                        className="text-sm text-primary font-mono whitespace-pre-wrap break-all rtl:text-right"
+                                    >
                                         {value}
                                     </dd>
                                 </div>

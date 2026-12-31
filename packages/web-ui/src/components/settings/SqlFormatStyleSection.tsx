@@ -270,7 +270,10 @@ export function SqlFormatStyleSection() {
                     options={[
                         {value: 'upper', label: 'UPPER'},
                         {value: 'lower', label: 'lower'},
-                        {value: 'preserve', label: 'Preserve'},
+                        {
+                            value: 'preserve',
+                            label: t('settings.formatter_casePreserve', {defaultValue: 'Preserve'}),
+                        },
                     ]}
                     mono
                 />
@@ -286,7 +289,10 @@ export function SqlFormatStyleSection() {
                     options={[
                         {value: 'upper', label: 'UPPER'},
                         {value: 'lower', label: 'lower'},
-                        {value: 'preserve', label: 'Preserve'},
+                        {
+                            value: 'preserve',
+                            label: t('settings.formatter_casePreserve', {defaultValue: 'Preserve'}),
+                        },
                     ]}
                     mono
                 />
@@ -300,9 +306,24 @@ export function SqlFormatStyleSection() {
                     value={settings.formatterIndentStyle ?? 'standard'}
                     onChange={(v) => updateSetting('formatterIndentStyle', v)}
                     options={[
-                        {value: 'standard', label: 'Standard'},
-                        {value: 'tabularLeft', label: 'Tabular Left'},
-                        {value: 'tabularRight', label: 'Tabular Right'},
+                        {
+                            value: 'standard',
+                            label: t('settings.formatter_indentStandard', {
+                                defaultValue: 'Standard',
+                            }),
+                        },
+                        {
+                            value: 'tabularLeft',
+                            label: t('settings.formatter_indentTabularLeft', {
+                                defaultValue: 'Tabular Left',
+                            }),
+                        },
+                        {
+                            value: 'tabularRight',
+                            label: t('settings.formatter_indentTabularRight', {
+                                defaultValue: 'Tabular Right',
+                            }),
+                        },
                     ]}
                 />
             </SettingRow>

@@ -1,6 +1,7 @@
 import {useCallback, useRef} from 'react';
 import {useUiState} from './useUiState';
 import {UI_STATE_KEYS} from '@/utils/uiStateStore';
+import {distanceFromStart} from '@/utils/direction';
 
 const MIN_WIDTH = 320;
 const DEFAULT_WIDTH = 384;
@@ -30,7 +31,7 @@ export const useRowEditorResize = () => {
             const handleMove = (ev: MouseEvent) => {
                 if (!isDragging.current) return;
                 const maxWidth = computeMaxWidth();
-                const next = window.innerWidth - ev.clientX;
+                const next = window.innerWidth - distanceFromStart(ev.clientX);
                 if (next < MIN_WIDTH) {
                     setWidth(MIN_WIDTH);
                 } else if (next > maxWidth) {

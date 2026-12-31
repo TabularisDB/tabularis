@@ -60,13 +60,13 @@ export function K8sAdvancedSettings({pathOverrides}: K8sAdvancedSettingsProps) {
                                 autoCapitalize="off"
                                 autoComplete="off"
                                 spellCheck={false}
-                                className={`w-full px-3 py-2 pr-9 bg-base border rounded-md text-sm text-primary placeholder:text-muted placeholder:italic focus:border-focus focus:outline-none transition-colors ${
+                                className={`w-full px-3 py-2 pe-9 bg-base border rounded-md text-sm text-primary placeholder:text-muted placeholder:italic focus:border-focus focus:outline-none transition-colors ${
                                     pathOverrides.kubectlValidation.status === 'error'
                                         ? 'border-accent-error'
                                         : 'border-strong'
                                 }`}
                             />
-                            <span className="absolute inset-y-0 right-3 flex items-center">
+                            <span className="absolute inset-y-0 end-3 flex items-center">
                                 {pathOverrides.kubectlValidation.status === 'validating' ? (
                                     <Loader2
                                         size={14}
@@ -118,13 +118,13 @@ export function K8sAdvancedSettings({pathOverrides}: K8sAdvancedSettingsProps) {
                                 autoCapitalize="off"
                                 autoComplete="off"
                                 spellCheck={false}
-                                className={`w-full px-3 py-2 pr-9 bg-base border rounded-md text-sm text-primary placeholder:text-muted placeholder:italic focus:border-focus focus:outline-none transition-colors ${
+                                className={`w-full px-3 py-2 pe-9 bg-base border rounded-md text-sm text-primary placeholder:text-muted placeholder:italic focus:border-focus focus:outline-none transition-colors ${
                                     pathOverrides.kubeconfigValidation.status === 'error'
                                         ? 'border-accent-error'
                                         : 'border-strong'
                                 }`}
                             />
-                            <span className="absolute inset-y-0 right-3 flex items-center">
+                            <span className="absolute inset-y-0 end-3 flex items-center">
                                 {pathOverrides.kubeconfigValidation.status === 'validating' ? (
                                     <Loader2
                                         size={14}

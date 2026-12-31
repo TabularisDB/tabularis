@@ -4458,6 +4458,7 @@
     "showLog": "Afficher le journal"
   },
   "themePackages": {
+    "refreshFailed": "Impossible d'actualiser les thèmes",
     "import": "Importer un thème",
     "registryMismatch": "Ce paquet provient d’un autre registre. Changez explicitement le registre configuré avant de le mettre à jour.",
     "importedTheme": "Thème importé",

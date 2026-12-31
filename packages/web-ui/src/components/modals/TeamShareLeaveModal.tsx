@@ -57,7 +57,7 @@ export const TeamShareLeaveModal = ({
 
     const optionClass = (selected: boolean) =>
         clsx(
-            'w-full text-left p-3 rounded-lg border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+            'w-full text-start p-3 rounded-lg border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
             selected
                 ? 'border-accent-primary/60 bg-accent-primary/10'
                 : 'border-strong bg-base hover:border-accent-primary/40',

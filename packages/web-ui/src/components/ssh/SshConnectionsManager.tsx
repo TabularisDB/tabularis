@@ -57,7 +57,7 @@ function SshInput({
                     type={isPassword ? (showPassword ? 'text' : 'password') : type}
                     value={value ?? ''}
                     onChange={(e) => onChange(e.target.value)}
-                    className={clsx(InputClass, isPassword && 'pr-10')}
+                    className={clsx(InputClass, isPassword && 'pe-10')}
                     placeholder={placeholder}
                     autoFocus={autoFocus}
                 />
@@ -65,7 +65,7 @@ function SshInput({
                     <button
                         type="button"
                         onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-primary transition-colors focus:outline-none"
+                        className="absolute end-2 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-primary transition-colors focus:outline-none"
                         tabIndex={-1}
                         aria-label={
                             showPassword ? t('common.hidePassword') : t('common.showPassword')
@@ -217,7 +217,13 @@ export function SshConnectionsManager({confirmOverlayClassName}: SshConnectionsM
             });
             if (!validation.isValid) {
                 setTestStatus('error');
-                setTestMessage(validation.error || t('sshConnections.fillRequired'));
+                setTestMessage(
+                    validation.code
+                        ? t(`sshConnections.errors.${validation.code}`, {
+                              defaultValue: validation.error,
+                          })
+                        : t('sshConnections.fillRequired'),
+                );
                 return;
             }
 
@@ -437,7 +443,8 @@ export function SshConnectionsManager({confirmOverlayClassName}: SshConnectionsM
                                             )}
                                             {conn.key_file && (
                                                 <div className="text-xs text-muted mt-1 truncate">
-                                                    {t('sshConnections.keyFile')}: {conn.key_file}
+                                                    {t('sshConnections.keyFile')}:{' '}
+                                                    <bdi>{conn.key_file}</bdi>
                                                 </div>
                                             )}
                                         </div>

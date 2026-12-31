@@ -411,7 +411,7 @@ export function NotebookCellHeader({
                                                     onSchemaChange(db);
                                                     setIsDbOpen(false);
                                                 }}
-                                                className={`text-left px-2.5 py-1 text-[11px] hover:bg-surface transition-colors flex items-center gap-1.5 ${
+                                                className={`text-start px-2.5 py-1 text-[11px] hover:bg-surface transition-colors flex items-center gap-1.5 ${
                                                     activeSchema === db
                                                         ? 'text-primary font-medium'
                                                         : 'text-secondary'
@@ -546,7 +546,7 @@ export function NotebookCellHeader({
                     >
                         <History size={14} />
                         {historyCount != null && historyCount > 0 && (
-                            <span className="absolute -top-0.5 -right-0.5 text-[8px] bg-accent-primary text-inverse rounded-full w-3 h-3 flex items-center justify-center leading-none">
+                            <span className="absolute -top-0.5 -end-0.5 text-[8px] bg-accent-primary text-inverse rounded-full w-3 h-3 flex items-center justify-center leading-none">
                                 {historyCount > 9 ? '+' : historyCount}
                             </span>
                         )}

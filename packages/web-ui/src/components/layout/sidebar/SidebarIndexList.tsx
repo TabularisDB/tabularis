@@ -24,7 +24,7 @@ export const SidebarIndexList = ({
         <div className="flex flex-col">
             <button
                 type="button"
-                className="flex items-center gap-2 px-2 py-1 text-xs text-muted hover:text-secondary w-full text-left select-none"
+                className="flex items-center gap-2 px-2 py-1 text-xs text-muted hover:text-secondary w-full text-start select-none"
                 aria-expanded={isOpen}
                 onClick={(e) => {
                     e.stopPropagation();
@@ -34,10 +34,10 @@ export const SidebarIndexList = ({
             >
                 <Folder size={12} className="text-accent-success/70" />
                 <span>{t('sidebar.indexes')}</span>
-                <span className="ml-auto text-[10px] opacity-50">{indexes.length}</span>
+                <span className="ms-auto text-[10px] opacity-50">{indexes.length}</span>
             </button>
             {isOpen && (
-                <div className="ml-4 border-l border-default/50">
+                <div className="ms-4 border-s border-default/50">
                     {indexes.map((idx) => (
                         <div
                             key={idx.name}

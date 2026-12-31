@@ -79,6 +79,7 @@ describe('dateInput utils', () => {
         it('should start with January and end with December', () => {
             const names = getMonthNames();
             expect(names[0]).toBe('January');
+            expect(getMonthNames('ar')[0]).toBe('يناير');
             expect(names[11]).toBe('December');
         });
 

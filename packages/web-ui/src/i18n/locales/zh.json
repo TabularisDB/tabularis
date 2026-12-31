@@ -4273,6 +4273,7 @@
     "showLog": "显示日志"
   },
   "themePackages": {
+    "refreshFailed": "无法刷新主题",
     "import": "导入主题",
     "registryMismatch": "此软件包来自其他注册表。更新前，请明确更改已配置的注册表。",
     "importedTheme": "导入的主题",

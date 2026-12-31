@@ -74,13 +74,13 @@ describe('QueryModal', () => {
         render(<QueryModal isOpen={true} onClose={mockOnClose} onSave={mockOnSave} />);
 
         const closeButton = screen.getAllByRole('button')[0];
-        const cancelButton = screen.getByRole('button', {name: 'Cancel'});
+        const cancelButton = screen.getByRole('button', {name: 'common.cancel'});
 
         for (const button of [closeButton, cancelButton]) {
             expect(button).toHaveClass('text-secondary', 'hover:text-primary');
             expect(button).not.toHaveClass('hover:text-white');
         }
-        expect(screen.getByRole('button', {name: 'Save'})).toHaveClass(
+        expect(screen.getByRole('button', {name: 'common.save'})).toHaveClass(
             'bg-accent-primary',
             'hover:bg-accent-primary/90',
             'text-inverse',
@@ -118,7 +118,7 @@ describe('QueryModal', () => {
     it('updates name input when typing', () => {
         render(<QueryModal isOpen={true} onClose={mockOnClose} onSave={mockOnSave} />);
 
-        const nameInput = screen.getByPlaceholderText('My Query');
+        const nameInput = screen.getByPlaceholderText('queryModal.namePlaceholder');
         fireEvent.change(nameInput, {target: {value: 'New Query Name'}});
 
         expect(nameInput).toHaveValue('New Query Name');
@@ -138,7 +138,7 @@ describe('QueryModal', () => {
         fireEvent.submit(form);
 
         await waitFor(() => {
-            expect(screen.getByText('Name is required')).toBeInTheDocument();
+            expect(screen.getByText('queryModal.nameRequired')).toBeInTheDocument();
         });
 
         expect(mockOnSave).not.toHaveBeenCalled();
@@ -158,7 +158,7 @@ describe('QueryModal', () => {
         fireEvent.submit(form);
 
         await waitFor(() => {
-            expect(screen.getByText('SQL content is required')).toBeInTheDocument();
+            expect(screen.getByText('queryModal.sqlRequired')).toBeInTheDocument();
         });
 
         expect(mockOnSave).not.toHaveBeenCalled();
@@ -288,9 +288,9 @@ describe('QueryModal', () => {
     it('has correct form structure', () => {
         render(<QueryModal isOpen={true} onClose={mockOnClose} onSave={mockOnSave} />);
 
-        expect(screen.getByText('Name')).toBeInTheDocument();
+        expect(screen.getByText('createTable.colName')).toBeInTheDocument();
         expect(screen.getByText('SQL')).toBeInTheDocument();
-        expect(screen.getByPlaceholderText('My Query')).toBeInTheDocument();
+        expect(screen.getByPlaceholderText('queryModal.namePlaceholder')).toBeInTheDocument();
     });
 
     it('handles SQL editor change', () => {

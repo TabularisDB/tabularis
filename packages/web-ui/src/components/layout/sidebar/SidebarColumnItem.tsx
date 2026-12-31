@@ -142,7 +142,7 @@ export const SidebarColumnItem = ({
                 )}
                 <span
                     title={columnType}
-                    className="text-muted text-[10px] ml-auto max-w-[55%] truncate"
+                    className="text-muted text-[10px] ms-auto max-w-[55%] truncate [unicode-bidi:plaintext]"
                 >
                     {columnType}
                 </span>

@@ -424,7 +424,7 @@ export const TableTransferModal = ({
                                     <InlineBanner tone="red" icon={<XCircle size={14} />}>
                                         <div className="flex flex-col gap-1">
                                             <strong>{t('tableRowTransfer.blocked')}</strong>
-                                            <ul className="list-disc pl-4">
+                                            <ul className="list-disc ps-4">
                                                 {issues.map((issue) => (
                                                     <li key={`${issue.code}:${issue.column ?? ''}`}>
                                                         {t(issueMessageKey(issue.code))}
@@ -442,7 +442,7 @@ export const TableTransferModal = ({
                                 </div>
                             )}
                             <div className="border border-default rounded-lg overflow-auto max-h-[320px]">
-                                <table className="w-full text-left text-xs">
+                                <table className="w-full text-start text-xs">
                                     <caption className="sr-only">
                                         {t('tableRowTransfer.mapping')}
                                     </caption>
@@ -658,6 +658,7 @@ export const TableTransferModal = ({
                     {error && (
                         <div
                             role="alert"
+                            dir="auto"
                             className="text-xs text-accent-error font-mono whitespace-pre-wrap break-words"
                         >
                             {error}

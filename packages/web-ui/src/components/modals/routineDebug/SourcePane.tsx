@@ -100,7 +100,7 @@ export function SourcePane({source, syntax, snapshot, disabled, onChange}: Props
                 <FileCode2 size={16} className="text-accent" aria-hidden />
                 {t('routineDebug.source')}
                 {current && (
-                    <span className="ml-auto flex items-center gap-1 font-mono text-xs text-accent">
+                    <span className="ms-auto flex items-center gap-1 font-mono text-xs text-accent">
                         <ArrowRight size={14} aria-hidden />
                         {current}
                     </span>
@@ -146,7 +146,7 @@ export function SourcePane({source, syntax, snapshot, disabled, onChange}: Props
                                         }}
                                         aria-current={active ? 'step' : undefined}
                                         disabled={disabled}
-                                        className={`sticky left-0 flex shrink-0 items-center gap-1 border-r border-default px-2 text-xs tabular-nums enabled:not-focus-visible:hover:bg-surface-secondary focus-visible:bg-base focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-touch ${active ? 'bg-surface-secondary text-accent' : 'bg-base text-muted'}`}
+                                        className={`sticky start-0 flex shrink-0 items-center gap-1 border-e border-default px-2 text-xs tabular-nums enabled:not-focus-visible:hover:bg-surface-secondary focus-visible:bg-base focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-touch ${active ? 'bg-surface-secondary text-accent' : 'bg-base text-muted'}`}
                                         onClick={() =>
                                             onChange(
                                                 selected
@@ -179,7 +179,7 @@ export function SourcePane({source, syntax, snapshot, disabled, onChange}: Props
                                                 )
                                             )}
                                         </span>
-                                        <span className="w-7 text-right">{line}</span>
+                                        <span className="w-7 text-end">{line}</span>
                                         <span className="w-4">
                                             {active && (
                                                 <ArrowRight size={16} strokeWidth={3} aria-hidden />

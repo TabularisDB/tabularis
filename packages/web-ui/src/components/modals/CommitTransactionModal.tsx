@@ -137,7 +137,7 @@ export const CommitTransactionModal = ({
                             {busy && (
                                 <Loader2
                                     size={14}
-                                    className="inline-block mr-2 animate-spin"
+                                    className="inline-block me-2 animate-spin"
                                     aria-hidden="true"
                                 />
                             )}

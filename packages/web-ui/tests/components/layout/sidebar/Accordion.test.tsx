@@ -70,6 +70,6 @@ describe('Accordion', () => {
 
         const actionLane = screen.getByText('Action').parentElement;
         expect(actionLane).toHaveClass('shrink-0');
-        expect(actionLane).toHaveClass('pr-3');
+        expect(actionLane).toHaveClass('pe-3');
     });
 });

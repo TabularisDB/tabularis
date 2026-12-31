@@ -1060,7 +1060,7 @@ export const DataGrid = React.memo(function DataGrid({
                     return `${pkColumns[0]}=${String(pkVal)}`;
                 }
             }
-            return `Row ${rowIndex + 1}`;
+            return t('dataGrid.rowLabel', {row: rowIndex + 1, defaultValue: 'Row {{row}}'});
         },
         [pkColumns, pkIndexMaps, t],
     );
@@ -3438,7 +3438,7 @@ export const DataGrid = React.memo(function DataGrid({
                 }
             })
             .catch((err) => {
-                showAlert(String(err), {title: t('general.error'), kind: 'error'});
+                showAlert(String(err), {title: t('common.error'), kind: 'error'});
             });
     }, [
         contextMenu,
@@ -6226,6 +6226,8 @@ export const DataGrid = React.memo(function DataGrid({
             {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- focus host for the spreadsheet keyboard model (arrows, ranges, copy); a full ARIA grid needs per-cell roles and activedescendant */}
             <div
                 ref={bindScrollport}
+                // Columns keep their left-to-right order in every language.
+                dir="ltr"
                 // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- same focus host: must be reachable with Tab to use the keyboard model
                 tabIndex={0}
                 onKeyDown={handleGridKeyDown}
@@ -6308,7 +6310,9 @@ export const DataGrid = React.memo(function DataGrid({
                                                     : 'bg-base text-muted hover:bg-surface-secondary'
                                         }`}
                                     >
-                                        {record.isInsertion ? 'NEW' : record.rowIndex + 1}
+                                        {record.isInsertion
+                                            ? t('dataGrid.newBadge', {defaultValue: 'NEW'})
+                                            : record.rowIndex + 1}
                                         {record.format && (
                                             <span className="sr-only">
                                                 {t('dataGrid.conditionalFormatting.matchedRules', {

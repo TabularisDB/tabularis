@@ -115,7 +115,7 @@ describe('SlotAnchor', () => {
         );
 
         // The crashing plugin should show an error message
-        expect(screen.getByText('Plugin error: crashing-plugin')).toBeInTheDocument();
+        expect(screen.getByText('settings.plugins.slotError')).toBeInTheDocument();
         // The good plugin should still render
         expect(screen.getByTestId('good-plugin')).toBeInTheDocument();
     });

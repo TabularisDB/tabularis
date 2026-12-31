@@ -88,9 +88,11 @@ export const ExplainComparisonBar = memo(
                                 ) : costDelta < 0 ? (
                                     <ArrowDown size={12} />
                                 ) : null}
-                                {costDelta > 0
-                                    ? `+${formatCost(costDelta)}`
-                                    : formatCost(costDelta)}
+                                <bdi>
+                                    {costDelta > 0
+                                        ? `+${formatCost(costDelta)}`
+                                        : formatCost(costDelta)}
+                                </bdi>
                             </span>
                         </div>
                     )}
@@ -114,9 +116,11 @@ export const ExplainComparisonBar = memo(
                                 ) : timeDelta < 0 ? (
                                     <ArrowDown size={12} />
                                 ) : null}
-                                {timeDelta > 0
-                                    ? `+${formatTime(timeDelta)}`
-                                    : formatTime(timeDelta)}
+                                <bdi>
+                                    {timeDelta > 0
+                                        ? `+${formatTime(timeDelta)}`
+                                        : formatTime(timeDelta)}
+                                </bdi>
                             </span>
                         </div>
                     )}

@@ -388,7 +388,7 @@ export function AiTab({onModelReady}: AiTabProps) {
                                         setEditingKey(false);
                                     }}
                                     className={clsx(
-                                        'relative flex min-w-0 items-center gap-3 px-3.5 py-3.5 rounded-xl text-left transition-colors border focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+                                        'relative flex min-w-0 items-center gap-3 px-3.5 py-3.5 rounded-xl text-start transition-colors border focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
                                         isSelected
                                             ? 'bg-accent-primary/10 border-accent-primary text-accent ring-1 ring-accent-primary/30'
                                             : 'bg-elevated border-default text-secondary hover:border-strong hover:bg-surface-secondary hover:text-primary',
@@ -626,7 +626,7 @@ export function AiTab({onModelReady}: AiTabProps) {
                                                         placeholder={t('settings.ai.enterKey', {
                                                             provider: providerLabel,
                                                         })}
-                                                        className="w-full bg-base border border-strong rounded-lg pl-3 pr-10 py-2 text-primary text-sm focus:outline-none focus:border-focus transition-colors"
+                                                        className="w-full bg-base border border-strong rounded-lg ps-3 pe-10 py-2 text-primary text-sm focus:outline-none focus:border-focus transition-colors"
                                                         onChange={(e) =>
                                                             setKeyInput(e.target.value)
                                                         }
@@ -641,7 +641,7 @@ export function AiTab({onModelReady}: AiTabProps) {
                                                         )}
                                                         aria-pressed={showKey}
                                                         onClick={() => setShowKey(!showKey)}
-                                                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-primary transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus rounded"
+                                                        className="absolute end-2 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-primary transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus rounded"
                                                     >
                                                         {showKey ? (
                                                             <EyeOff size={14} />
@@ -913,7 +913,7 @@ export function AiTab({onModelReady}: AiTabProps) {
                                         aria-expanded={isOpen}
                                         aria-controls={`${fieldId}-${type}-panel`}
                                         onClick={() => setPromptSectionOpen(isOpen ? null : type)}
-                                        className="w-full flex items-center justify-between px-4 py-3.5 text-left hover:bg-surface-secondary transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus"
+                                        className="w-full flex items-center justify-between px-4 py-3.5 text-start hover:bg-surface-secondary transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus"
                                     >
                                         <div className="flex items-center gap-3">
                                             <div className="p-1.5 rounded-lg bg-surface-secondary text-muted">
@@ -931,7 +931,7 @@ export function AiTab({onModelReady}: AiTabProps) {
                                         <ChevronDown
                                             size={16}
                                             className={clsx(
-                                                'text-muted transition-transform shrink-0 ml-4',
+                                                'text-muted transition-transform shrink-0 ms-4',
                                                 isOpen && 'rotate-180',
                                             )}
                                         />

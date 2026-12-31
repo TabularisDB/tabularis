@@ -290,19 +290,19 @@ export const SidebarSchemaItem = ({
                         {schemaName}
                     </span>
                     {isLoaded && (
-                        <span className="ml-auto text-[10px] text-muted opacity-60 shrink-0">
+                        <span className="ms-auto text-[10px] text-muted opacity-60 shrink-0">
                             {itemCount}
                         </span>
                     )}
                 </div>
                 {isExpanded && (
-                    <div className="flex items-center opacity-0 group-hover/schema:opacity-100 ml-1 mr-3">
+                    <div className="flex items-center opacity-0 group-hover/schema:opacity-100 ms-1 me-3">
                         <button
                             onClick={(e) => {
                                 e.stopPropagation();
                                 onNewConsole(schemaName, database);
                             }}
-                            className="p-0.5 rounded hover:bg-surface-secondary text-muted hover:text-primary transition-colors mr-0.5"
+                            className="p-0.5 rounded hover:bg-surface-secondary text-muted hover:text-primary transition-colors me-0.5"
                             title={t('sidebar.newConsole')}
                             aria-label={t('sidebar.newConsole')}
                         >
@@ -325,7 +325,7 @@ export const SidebarSchemaItem = ({
 
             {/* Schema contents */}
             {isExpanded && (
-                <div className="ml-3 border-l border-default">
+                <div className="ms-3 border-s border-default">
                     {isLoading && !isLoaded ? (
                         <div className="flex items-center gap-2 p-2 text-xs text-muted">
                             <Loader2 size={12} className="animate-spin" />
@@ -350,14 +350,14 @@ export const SidebarSchemaItem = ({
                                 isOpen={tablesOpen}
                                 onToggle={() => setTablesOpen(!tablesOpen)}
                                 actions={
-                                    <div className="flex items-center gap-1 mr-2.5">
+                                    <div className="flex items-center gap-1 me-2.5">
                                         <button
                                             onClick={(e) => {
                                                 e.stopPropagation();
                                                 onCreateTable();
                                             }}
                                             className="p-1 rounded hover:bg-surface-secondary text-muted hover:text-primary transition-colors"
-                                            title="Create New Table"
+                                            title={t('createTable.title')}
                                         >
                                             <Plus size={14} />
                                         </button>
@@ -392,7 +392,7 @@ export const SidebarSchemaItem = ({
                                 isOpen={viewsOpen}
                                 onToggle={() => setViewsOpen(!viewsOpen)}
                                 actions={
-                                    <div className="flex items-center gap-1 mr-2.5">
+                                    <div className="flex items-center gap-1 me-2.5">
                                         <button
                                             onClick={(e) => {
                                                 e.stopPropagation();
@@ -436,7 +436,7 @@ export const SidebarSchemaItem = ({
                                     isOpen={triggersOpen}
                                     onToggle={() => setTriggersOpen(!triggersOpen)}
                                     actions={
-                                        <div className="flex items-center gap-1 mr-2.5">
+                                        <div className="flex items-center gap-1 me-2.5">
                                             <button
                                                 onClick={(e) => {
                                                     e.stopPropagation();
@@ -458,7 +458,7 @@ export const SidebarSchemaItem = ({
                                             <div className="relative flex items-center">
                                                 <Search
                                                     size={11}
-                                                    className="absolute left-2 text-muted pointer-events-none"
+                                                    className="absolute start-2 text-muted pointer-events-none"
                                                 />
                                                 <input
                                                     autoCorrect="off"
@@ -471,7 +471,7 @@ export const SidebarSchemaItem = ({
                                                         setTriggerFilter(e.target.value)
                                                     }
                                                     placeholder={t('sidebar.filterTriggers')}
-                                                    className="w-full bg-surface-secondary text-xs text-secondary placeholder:text-muted rounded pl-6 pr-6 py-1 border border-default focus:outline-none focus:border-focus/50"
+                                                    className="w-full bg-surface-secondary text-xs text-secondary placeholder:text-muted rounded ps-6 pe-6 py-1 border border-default focus:outline-none focus:border-focus/50"
                                                     onClick={(e) => e.stopPropagation()}
                                                 />
                                                 {triggerFilter && (
@@ -480,7 +480,7 @@ export const SidebarSchemaItem = ({
                                                             e.stopPropagation();
                                                             setTriggerFilter('');
                                                         }}
-                                                        className="absolute right-1.5 text-muted hover:text-primary"
+                                                        className="absolute end-1.5 text-muted hover:text-primary"
                                                     >
                                                         <X size={11} />
                                                     </button>
@@ -521,7 +521,7 @@ export const SidebarSchemaItem = ({
                                 onToggle={() => setRoutinesOpen(!routinesOpen)}
                                 actions={
                                     onCreateRoutine ? (
-                                        <div className="flex items-center gap-1 mr-2.5">
+                                        <div className="flex items-center gap-1 me-2.5">
                                             {routineErrorIndicator}
                                             <button
                                                 onClick={(e) => {

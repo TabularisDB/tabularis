@@ -266,7 +266,7 @@ export const GridEditConflictModal = ({
                                 </div>
 
                                 <div className="overflow-x-auto">
-                                    <table className="w-full text-left border-collapse text-xs">
+                                    <table className="w-full text-start border-collapse text-xs">
                                         <thead>
                                             <tr className="border-b border-default text-secondary bg-elevated/50">
                                                 <th scope="col" className="px-3 py-1.5 font-medium">
@@ -293,18 +293,22 @@ export const GridEditConflictModal = ({
                                                         {cell.colName}
                                                     </td>
                                                     <td className="px-3 py-2 font-mono text-secondary break-all">
-                                                        {formatConflictValue(
-                                                            cell.originalValue,
-                                                            t('dataGrid.null'),
-                                                            t('dataGrid.conflict.unavailable'),
-                                                        )}
+                                                        <bdi>
+                                                            {formatConflictValue(
+                                                                cell.originalValue,
+                                                                t('dataGrid.null'),
+                                                                t('dataGrid.conflict.unavailable'),
+                                                            )}
+                                                        </bdi>
                                                     </td>
                                                     <td className="px-3 py-2 font-mono text-primary break-all">
-                                                        {formatConflictValue(
-                                                            cell.editedValue,
-                                                            t('dataGrid.null'),
-                                                            t('dataGrid.conflict.unavailable'),
-                                                        )}
+                                                        <bdi>
+                                                            {formatConflictValue(
+                                                                cell.editedValue,
+                                                                t('dataGrid.null'),
+                                                                t('dataGrid.conflict.unavailable'),
+                                                            )}
+                                                        </bdi>
                                                     </td>
                                                     <td className="px-3 py-2 font-mono text-accent-warning break-all">
                                                         {isDeleted ? (
@@ -314,11 +318,15 @@ export const GridEditConflictModal = ({
                                                                 )}
                                                             </span>
                                                         ) : (
-                                                            formatConflictValue(
-                                                                cell.serverValue,
-                                                                t('dataGrid.null'),
-                                                                t('dataGrid.conflict.unavailable'),
-                                                            )
+                                                            <bdi>
+                                                                {formatConflictValue(
+                                                                    cell.serverValue,
+                                                                    t('dataGrid.null'),
+                                                                    t(
+                                                                        'dataGrid.conflict.unavailable',
+                                                                    ),
+                                                                )}
+                                                            </bdi>
                                                         )}
                                                     </td>
                                                 </tr>

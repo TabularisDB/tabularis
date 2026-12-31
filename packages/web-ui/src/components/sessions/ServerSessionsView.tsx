@@ -308,7 +308,7 @@ export function ServerSessionsView({
     return (
         <div className="flex-1 flex flex-col min-h-0 bg-base text-primary overflow-hidden">
             <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 border-b border-default bg-elevated shrink-0">
-                <div className="flex items-center gap-2 mr-2">
+                <div className="flex items-center gap-2 me-2">
                     <Activity size={16} className="text-accent" />
                     <h2 className="text-sm font-semibold text-primary">
                         {t('serverSessions.title')}
@@ -325,7 +325,7 @@ export function ServerSessionsView({
                 </div>
 
                 <div className="relative flex items-center bg-base border border-default rounded px-2 py-1 flex-1 min-w-44 max-w-xs focus-within:border-focus/50">
-                    <Search size={13} className="text-muted shrink-0 mr-1.5" />
+                    <Search size={13} className="text-muted shrink-0 me-1.5" />
                     <input
                         type="text"
                         value={search}
@@ -464,7 +464,7 @@ export function ServerSessionsView({
                         {t('serverSessions.empty')}
                     </div>
                 ) : (
-                    <table className="w-full text-left border-collapse text-xs">
+                    <table className="w-full text-start border-collapse text-xs">
                         <thead className="sticky top-0 z-10 bg-elevated border-b border-default text-muted">
                             <tr>
                                 {(
@@ -499,7 +499,7 @@ export function ServerSessionsView({
                                 <th className="px-3 py-2 font-medium">
                                     {t('serverSessions.columns.statement')}
                                 </th>
-                                <th className="px-3 py-2 font-medium text-right whitespace-nowrap">
+                                <th className="px-3 py-2 font-medium text-end whitespace-nowrap">
                                     {t('serverSessions.columns.actions')}
                                 </th>
                             </tr>
@@ -530,7 +530,7 @@ export function ServerSessionsView({
                                             {session.user || '—'}
                                         </td>
                                         <td className="px-3 py-2 font-mono text-secondary whitespace-nowrap">
-                                            {session.host || '—'}
+                                            <bdi>{session.host || '—'}</bdi>
                                         </td>
                                         <td className="px-3 py-2 font-mono text-secondary whitespace-nowrap">
                                             {session.database || '—'}
@@ -539,7 +539,7 @@ export function ServerSessionsView({
                                             {stateLabel}
                                         </td>
                                         <td className="px-3 py-2 font-mono whitespace-nowrap text-secondary">
-                                            {formatSessionDuration(session.duration_ms)}
+                                            <bdi>{formatSessionDuration(session.duration_ms)}</bdi>
                                         </td>
                                         {supportsBlockingChains &&
                                             waitsResult.status === 'available' && (
@@ -652,7 +652,7 @@ export function ServerSessionsView({
                                                 <span className="text-muted">—</span>
                                             )}
                                         </td>
-                                        <td className="px-3 py-2 text-right whitespace-nowrap">
+                                        <td className="px-3 py-2 text-end whitespace-nowrap">
                                             <div className="inline-flex items-center gap-1">
                                                 {supportsCancel && (
                                                     <button
@@ -775,7 +775,7 @@ export function ServerSessionsView({
                             <span>
                                 {t('serverSessions.columns.duration')}:{' '}
                                 <strong className="text-primary font-normal">
-                                    {formatSessionDuration(inspectedSession.duration_ms)}
+                                    <bdi>{formatSessionDuration(inspectedSession.duration_ms)}</bdi>
                                 </strong>
                             </span>
                         </div>

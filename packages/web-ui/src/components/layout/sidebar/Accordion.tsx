@@ -11,7 +11,7 @@ interface AccordionProps {
 
 export const Accordion = ({title, isOpen, onToggle, children, actions}: AccordionProps) => (
     <div className="flex flex-col mb-2">
-        <div className="flex items-center justify-between pl-2 pr-3 py-1 group/acc">
+        <div className="flex items-center justify-between ps-2 pe-3 py-1 group/acc">
             <button
                 type="button"
                 aria-expanded={isOpen}
@@ -21,7 +21,7 @@ export const Accordion = ({title, isOpen, onToggle, children, actions}: Accordio
                 {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                 <span className="truncate">{title}</span>
             </button>
-            {actions && <div className="ml-2 shrink-0 pr-3">{actions}</div>}
+            {actions && <div className="ms-2 shrink-0 pe-3">{actions}</div>}
         </div>
         {isOpen && <div>{children}</div>}
     </div>

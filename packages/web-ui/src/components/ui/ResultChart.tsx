@@ -345,7 +345,7 @@ export function ResultChart({
                                 onClick={() => onConfigChange({...effective, type})}
                                 className={clsx(
                                     'flex items-center gap-1 px-1.5 py-0.5 font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
-                                    i > 0 && 'border-l border-strong',
+                                    i > 0 && 'border-s border-strong',
                                     active
                                         ? 'bg-accent-primary/15 text-accent'
                                         : 'text-secondary hover:text-primary hover:bg-surface-tertiary',
@@ -482,7 +482,7 @@ export function ResultChart({
 
                 <p
                     className={clsx(
-                        'ml-auto whitespace-nowrap tabular-nums',
+                        'ms-auto whitespace-nowrap tabular-nums',
                         scope.capped ? 'text-accent-warning' : 'text-muted',
                     )}
                 >

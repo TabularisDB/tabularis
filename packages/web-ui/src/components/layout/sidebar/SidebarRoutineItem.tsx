@@ -97,7 +97,7 @@ export const SidebarRoutineItem = ({
                 }}
                 onContextMenu={handleContextMenu}
                 className={clsx(
-                    'flex items-center gap-1 pl-1 pr-3 py-1.5 text-sm cursor-pointer group select-none transition-colors border-l-2 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+                    'flex items-center gap-1 ps-1 pe-3 py-1.5 text-sm cursor-pointer group select-none transition-colors border-s-2 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
                     'text-secondary hover:bg-surface-secondary border-transparent hover:text-primary',
                 )}
             >
@@ -114,7 +114,7 @@ export const SidebarRoutineItem = ({
                 </span>
             </div>
             {isExpanded && (
-                <div className="ml-[22px] border-l border-default">
+                <div className="ms-[22px] border-s border-default">
                     {isLoading ? (
                         <div className="flex items-center gap-2 p-2 text-xs text-muted">
                             <Loader2 size={12} className="animate-spin" />
@@ -127,13 +127,13 @@ export const SidebarRoutineItem = ({
                                     <div className="flex items-center gap-2 px-2 py-1 text-xs text-muted select-none">
                                         <Folder size={12} className="text-accent/70" />
                                         <span>{t('sidebar.parameters')}</span>
-                                        {/* mr-3.5 lines the count up with the group counts of
-                        Functions / Procedures (px-2 + mr-3.5 = same edge). */}
-                                        <span className="ml-auto mr-3.5 text-[10px] opacity-50">
+                                        {/* me-3.5 lines the count up with the group counts of
+                        Functions / Procedures (px-2 + me-3.5 = same edge). */}
+                                        <span className="ms-auto me-3.5 text-[10px] opacity-50">
                                             {parameters.length}
                                         </span>
                                     </div>
-                                    <div className="ml-4 border-l border-default/50">
+                                    <div className="ms-4 border-s border-default/50">
                                         {parameters.map((param) => {
                                             const mode =
                                                 param.mode ||
@@ -158,9 +158,9 @@ export const SidebarRoutineItem = ({
                                                             {mode}
                                                         </span>
                                                     )}
-                                                    {/* px-3 (12px) + mr-2.5 (10px) ends at the same
+                                                    {/* px-3 (12px) + me-2.5 (10px) ends at the same
                               22px right edge as the group / parameter counts. */}
-                                                    <span className="text-muted text-[10px] ml-auto mr-2.5 shrink-0">
+                                                    <span className="text-muted text-[10px] ms-auto me-2.5 shrink-0">
                                                         {param.data_type}
                                                     </span>
                                                 </div>
@@ -169,7 +169,7 @@ export const SidebarRoutineItem = ({
                                     </div>
                                 </>
                             ) : (
-                                <div className="p-2 text-xs text-muted italic ml-2">
+                                <div className="p-2 text-xs text-muted italic ms-2">
                                     {t('sidebar.noParameters')}
                                 </div>
                             )}

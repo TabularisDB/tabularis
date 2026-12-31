@@ -105,6 +105,7 @@ import {
     supportsQueryTimeout,
 } from '@/utils/driverCapabilities';
 import {toErrorMessage} from '@/utils/errors';
+import {isRtl} from '@/utils/direction';
 import {effectiveConnectionCapabilities, supportsReadOnlyQueries} from '@/utils/connectionPolicy';
 import {manualCommitSupport, type TransactionMode} from '@/utils/transactionMode';
 import {classifyConnectionError, type ClassifiedConnectionError} from '@/utils/connectionErrors';
@@ -342,14 +343,14 @@ const FieldInput = ({
                     spellCheck={false}
                     className={clsx(
                         'w-full px-3 py-2 bg-base border border-strong rounded-md text-sm text-primary placeholder:text-muted placeholder:italic focus:border-focus focus:outline-none transition-colors',
-                        isPassword && 'pr-10',
+                        isPassword && 'pe-10',
                     )}
                 />
                 {isPassword && (
                     <button
                         type="button"
                         onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-primary transition-colors focus:outline-none"
+                        className="absolute end-2 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-primary transition-colors focus:outline-none"
                         tabIndex={-1}
                         aria-label={
                             showPassword ? t('common.hidePassword') : t('common.showPassword')
@@ -537,10 +538,12 @@ export const NewConnectionModal = ({
     const updateTabFade = useCallback(() => {
         const el = tabBarRef.current;
         if (!el) return;
-        const {scrollLeft, scrollWidth, clientWidth} = el;
+        const {scrollWidth, clientWidth} = el;
+        // Negative in a right-to-left strip, where "left" is the start side.
+        const scrolled = Math.abs(el.scrollLeft);
         setTabFade({
-            left: scrollLeft > 1,
-            right: scrollLeft + clientWidth < scrollWidth - 1,
+            left: scrolled > 1,
+            right: scrolled + clientWidth < scrollWidth - 1,
         });
     }, []);
 
@@ -567,7 +570,10 @@ export const NewConnectionModal = ({
     const scrollTabs = useCallback((dir: -1 | 1) => {
         const el = tabBarRef.current;
         if (!el) return;
-        el.scrollBy({left: dir * el.clientWidth * 0.7, behavior: 'smooth'});
+        el.scrollBy({
+            left: (isRtl() ? -dir : dir) * el.clientWidth * 0.7,
+            behavior: 'smooth',
+        });
     }, []);
 
     // ── SSH ──
@@ -3401,7 +3407,12 @@ export const NewConnectionModal = ({
                 void loadDatabases(parsedFields);
             }
         } else {
-            setConnectionStringError(result.error);
+            setConnectionStringError(
+                t(`newConnection.connectionStringErrors.${result.code}`, {
+                    ...result.values,
+                    defaultValue: result.error,
+                }),
+            );
         }
     };
 
@@ -4473,7 +4484,7 @@ export const NewConnectionModal = ({
                                                         setDatabasesTabError(false);
                                                 }}
                                                 className={clsx(
-                                                    'w-full text-left flex items-center gap-2 px-2.5 py-1.5 cursor-pointer text-sm transition-colors hover:bg-surface-secondary select-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+                                                    'w-full text-start flex items-center gap-2 px-2.5 py-1.5 cursor-pointer text-sm transition-colors hover:bg-surface-secondary select-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
                                                     sel ? 'text-primary' : 'text-muted',
                                                 )}
                                             >
@@ -4836,7 +4847,7 @@ export const NewConnectionModal = ({
                                 })}
                             </p>
                             {formData.use_iam_auth && !tlsOff && localAdmin && (
-                                <div className="mt-3 ml-1 pl-3 border-l-2 border-default space-y-3">
+                                <div className="mt-3 ms-1 ps-3 border-s-2 border-default space-y-3">
                                     <label className="flex items-center gap-2.5 cursor-pointer select-none w-fit">
                                         <input
                                             type="checkbox"
@@ -5771,7 +5782,7 @@ export const NewConnectionModal = ({
                             <Search
                                 size={13}
                                 aria-hidden="true"
-                                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted"
+                                className="absolute start-2.5 top-1/2 -translate-y-1/2 text-muted"
                             />
                             <input
                                 type="search"
@@ -5780,7 +5791,7 @@ export const NewConnectionModal = ({
                                 value={dockerFilter}
                                 onChange={(e) => setDockerFilter(e.target.value)}
                                 placeholder={t('newConnection.dockerFilter')}
-                                className="w-full pl-8 pr-3 py-1.5 bg-base border border-strong rounded-md text-xs text-primary focus:border-focus focus:outline-none"
+                                className="w-full ps-8 pe-3 py-1.5 bg-base border border-strong rounded-md text-xs text-primary focus:border-focus focus:outline-none"
                             />
                         </div>
                     )}
@@ -5810,7 +5821,7 @@ export const NewConnectionModal = ({
                                             aria-pressed={selected}
                                             onClick={() => selectDockerContainer(container)}
                                             className={clsx(
-                                                'w-full text-left px-3 py-1.5 text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+                                                'w-full text-start px-3 py-1.5 text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
                                                 selected
                                                     ? 'bg-accent-primary/10 text-primary'
                                                     : 'text-secondary hover:bg-surface-secondary',
@@ -5825,7 +5836,7 @@ export const NewConnectionModal = ({
                                                 </span>
                                                 {matchesPort && (
                                                     <span className="px-1.5 rounded bg-accent-success/10 text-accent-success text-[10px]">
-                                                        :{formData.port}
+                                                        <bdi>:{formData.port}</bdi>
                                                     </span>
                                                 )}
                                             </span>
@@ -6135,10 +6146,12 @@ export const NewConnectionModal = ({
                                     {activeCatalogueDriver?.verified && (
                                         <span
                                             className="flex items-center text-accent"
-                                            title="Verified"
+                                            title={t('connectionCatalogue.verified')}
                                         >
                                             <ShieldCheck size={14} />
-                                            <span className="sr-only">Verified</span>
+                                            <span className="sr-only">
+                                                {t('connectionCatalogue.verified')}
+                                            </span>
                                         </span>
                                     )}
                                     {activeDriver && activeDriver.is_builtin !== true && (
@@ -6171,7 +6184,7 @@ export const NewConnectionModal = ({
                                 <button
                                     type="button"
                                     onClick={() => setStep('catalogue')}
-                                    className="ml-auto flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-strong bg-elevated px-3 py-1.5 text-xs font-medium text-secondary transition-colors hover:bg-surface-secondary hover:text-primary"
+                                    className="ms-auto flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-strong bg-elevated px-3 py-1.5 text-xs font-medium text-secondary transition-colors hover:bg-surface-secondary hover:text-primary"
                                 >
                                     <ArrowLeft size={12} />
                                     {t('newConnection.changeDatabase', {
@@ -6190,11 +6203,11 @@ export const NewConnectionModal = ({
                                     style={{
                                         maskImage:
                                             tabFade.left || tabFade.right
-                                                ? `linear-gradient(to right, ${tabFade.left ? 'transparent' : 'black'}, black 28px, black calc(100% - 28px), ${tabFade.right ? 'transparent' : 'black'})`
+                                                ? `linear-gradient(to ${isRtl() ? 'left' : 'right'}, ${tabFade.left ? 'transparent' : 'black'}, black 28px, black calc(100% - 28px), ${tabFade.right ? 'transparent' : 'black'})`
                                                 : undefined,
                                         WebkitMaskImage:
                                             tabFade.left || tabFade.right
-                                                ? `linear-gradient(to right, ${tabFade.left ? 'transparent' : 'black'}, black 28px, black calc(100% - 28px), ${tabFade.right ? 'transparent' : 'black'})`
+                                                ? `linear-gradient(to ${isRtl() ? 'left' : 'right'}, ${tabFade.left ? 'transparent' : 'black'}, black 28px, black calc(100% - 28px), ${tabFade.right ? 'transparent' : 'black'})`
                                                 : undefined,
                                     }}
                                     className="flex items-center border-b border-default px-5 bg-base/50 overflow-x-auto no-scrollbar scroll-smooth"
@@ -6271,19 +6284,19 @@ export const NewConnectionModal = ({
                                                 {tab.id === 'databases' &&
                                                     !loadAllDatabases &&
                                                     selectedDatabasesState.length > 0 && (
-                                                        <span className="ml-1.5 text-[9px] bg-accent-primary/20 text-accent px-1.5 py-0.5 rounded-full">
+                                                        <span className="ms-1.5 text-[9px] bg-accent-primary/20 text-accent px-1.5 py-0.5 rounded-full">
                                                             {selectedDatabasesState.length}
                                                         </span>
                                                     )}
                                                 {tab.id === 'databases' &&
                                                     databasesTabError &&
                                                     selectedDatabasesState.length === 0 && (
-                                                        <span className="ml-1.5 inline-block w-1.5 h-1.5 rounded-full bg-accent-error" />
+                                                        <span className="ms-1.5 inline-block w-1.5 h-1.5 rounded-full bg-accent-error" />
                                                     )}
                                                 {tab.id === 'general' &&
                                                     sshTabError &&
                                                     formData.ssh_enabled && (
-                                                        <span className="ml-1.5 inline-block w-1.5 h-1.5 rounded-full bg-accent-error" />
+                                                        <span className="ms-1.5 inline-block w-1.5 h-1.5 rounded-full bg-accent-error" />
                                                     )}
                                             </button>
                                         ))}
@@ -6295,7 +6308,7 @@ export const NewConnectionModal = ({
                                             defaultValue: 'Scroll tabs left',
                                         })}
                                         onClick={() => scrollTabs(-1)}
-                                        className="absolute left-1 top-1/2 -translate-y-1/2 z-10 flex items-center justify-center w-6 h-6 rounded-full bg-elevated text-muted shadow ring-1 ring-default hover:text-primary transition-colors"
+                                        className="absolute start-1 top-1/2 -translate-y-1/2 z-10 flex items-center justify-center w-6 h-6 rounded-full bg-elevated text-muted shadow ring-1 ring-default hover:text-primary transition-colors"
                                     >
                                         <ChevronLeft size={14} />
                                     </button>
@@ -6307,7 +6320,7 @@ export const NewConnectionModal = ({
                                             defaultValue: 'Scroll tabs right',
                                         })}
                                         onClick={() => scrollTabs(1)}
-                                        className="absolute right-1 top-1/2 -translate-y-1/2 z-10 flex items-center justify-center w-6 h-6 rounded-full bg-elevated text-muted shadow ring-1 ring-default hover:text-primary transition-colors"
+                                        className="absolute end-1 top-1/2 -translate-y-1/2 z-10 flex items-center justify-center w-6 h-6 rounded-full bg-elevated text-muted shadow ring-1 ring-default hover:text-primary transition-colors"
                                     >
                                         <ChevronRight size={14} />
                                     </button>

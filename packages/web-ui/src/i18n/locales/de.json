@@ -4348,6 +4348,7 @@
     "showLog": "Protokoll anzeigen"
   },
   "themePackages": {
+    "refreshFailed": "Themes konnten nicht aktualisiert werden",
     "import": "Theme importieren",
     "registryMismatch": "Dieses Paket stammt aus einer anderen Registry. Ändern Sie die konfigurierte Registry ausdrücklich, bevor Sie es aktualisieren.",
     "importedTheme": "Importiertes Design",

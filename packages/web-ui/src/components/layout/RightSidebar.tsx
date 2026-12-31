@@ -126,7 +126,7 @@ export const RightSidebar = () => {
             className={`bg-elevated flex flex-col min-h-0 shrink-0 overflow-hidden ${
                 compact
                     ? 'fixed inset-x-0 top-[var(--row-editor-top,0px)] h-[var(--row-editor-height,100dvh)] z-50'
-                    : 'relative border-l border-strong animate-slide-in-right'
+                    : 'relative border-s border-strong animate-slide-in-right'
             }`}
             style={compact ? undefined : {width: `${width}px`}}
         >
@@ -139,7 +139,7 @@ export const RightSidebar = () => {
                         defaultValue: 'Resize sidebar',
                     })}
                     title={t('rightSidebar.resize', {defaultValue: 'Resize sidebar'})}
-                    className="absolute top-0 bottom-0 -left-1 w-2 cursor-col-resize group/resize z-10"
+                    className="absolute top-0 bottom-0 -start-1 w-2 cursor-col-resize group/resize z-10"
                 >
                     <span
                         aria-hidden

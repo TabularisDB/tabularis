@@ -163,11 +163,14 @@ const QuerySelectionContent = ({
                             {/* SQL + run-single on click */}
                             <button
                                 type="button"
-                                className="flex-1 min-w-0 text-left rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                className="flex-1 min-w-0 text-start rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                 onClick={() => onSelect(q)}
                                 onFocus={() => setFocusedIndex(i)}
                             >
-                                <span className="block text-[13px] font-mono text-secondary leading-relaxed overflow-hidden whitespace-pre-wrap break-all line-clamp-3 group-hover:text-primary transition-colors">
+                                <span
+                                    dir="ltr"
+                                    className="block text-[13px] font-mono text-secondary leading-relaxed overflow-hidden whitespace-pre-wrap break-all line-clamp-3 group-hover:text-primary transition-colors"
+                                >
                                     {statementLabel(q)}
                                 </span>
                             </button>
@@ -211,7 +214,7 @@ const QuerySelectionContent = ({
 
                     <button
                         onClick={toggleAll}
-                        className="ml-auto text-[11px] text-muted hover:text-secondary transition-colors px-2 py-1.5 rounded-md hover:bg-surface-secondary"
+                        className="ms-auto text-[11px] text-muted hover:text-secondary transition-colors px-2 py-1.5 rounded-md hover:bg-surface-secondary"
                     >
                         {allSelected
                             ? t('editor.querySelection.deselectAll')
@@ -225,31 +228,31 @@ const QuerySelectionContent = ({
                         <kbd className="px-1 py-0.5 rounded bg-surface-secondary text-muted text-[9px] font-mono">
                             Enter
                         </kbd>{' '}
-                        run focused
+                        {t('editor.querySelection.hints.run', {defaultValue: 'run focused'})}
                     </span>
                     <span>
                         <kbd className="px-1 py-0.5 rounded bg-surface-secondary text-muted text-[9px] font-mono">
                             Space
                         </kbd>{' '}
-                        toggle select
+                        {t('editor.querySelection.hints.toggle', {defaultValue: 'toggle select'})}
                     </span>
                     <span>
                         <kbd className="px-1 py-0.5 rounded bg-surface-secondary text-muted text-[9px] font-mono">
                             Ctrl+Enter
                         </kbd>{' '}
-                        run all
+                        {t('editor.querySelection.hints.runAll', {defaultValue: 'run all'})}
                     </span>
                     <span>
                         <kbd className="px-1 py-0.5 rounded bg-surface-secondary text-muted text-[9px] font-mono">
                             1-9
                         </kbd>{' '}
-                        run Nth
+                        {t('editor.querySelection.hints.runNth', {defaultValue: 'run Nth'})}
                     </span>
                     <span>
                         <kbd className="px-1 py-0.5 rounded bg-surface-secondary text-muted text-[9px] font-mono">
                             Esc
                         </kbd>{' '}
-                        cancel
+                        {t('editor.querySelection.hints.cancel', {defaultValue: 'cancel'})}
                     </span>
                 </div>
             </div>

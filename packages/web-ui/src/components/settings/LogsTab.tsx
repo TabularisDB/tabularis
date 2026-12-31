@@ -245,13 +245,13 @@ export function LogsTab() {
                             <table className="w-full text-sm">
                                 <thead className="bg-surface-secondary sticky top-0">
                                     <tr>
-                                        <th className="text-left px-4 py-2 text-secondary font-medium">
+                                        <th className="text-start px-4 py-2 text-secondary font-medium">
                                             {t('settings.logTimestamp')}
                                         </th>
-                                        <th className="text-left px-4 py-2 text-secondary font-medium w-20">
+                                        <th className="text-start px-4 py-2 text-secondary font-medium w-20">
                                             {t('settings.logLevel')}
                                         </th>
-                                        <th className="text-left px-4 py-2 text-secondary font-medium">
+                                        <th className="text-start px-4 py-2 text-secondary font-medium">
                                             {t('settings.logMessage')}
                                         </th>
                                     </tr>
@@ -293,7 +293,7 @@ export function LogsTab() {
                                                                 onClick={() =>
                                                                     toggleLogExpansion(i)
                                                                 }
-                                                                className="flex items-center gap-1 hover:text-accent transition-colors text-left"
+                                                                className="flex items-center gap-1 hover:text-accent transition-colors text-start"
                                                             >
                                                                 {isExpanded ? (
                                                                     <ChevronDown
@@ -307,13 +307,13 @@ export function LogsTab() {
                                                                     />
                                                                 )}
                                                                 <span className="break-all">
-                                                                    {previewMessage}
+                                                                    <bdi>{previewMessage}</bdi>
                                                                 </span>
                                                             </button>
                                                             {isExpanded && (
-                                                                <div className="mt-2 ml-5 p-2 bg-surface-secondary rounded border border-strong">
+                                                                <div className="mt-2 ms-5 p-2 bg-surface-secondary rounded border border-strong">
                                                                     <div className="text-xs text-muted mb-1">
-                                                                        Query:
+                                                                        {t('ai.queryLabel')}:
                                                                     </div>
                                                                     <pre className="text-xs text-primary whitespace-pre-wrap break-all">
                                                                         {queryContent}
@@ -323,7 +323,7 @@ export function LogsTab() {
                                                         </div>
                                                     ) : (
                                                         <span className="break-all">
-                                                            {log.message}
+                                                            <bdi>{log.message}</bdi>
                                                         </span>
                                                     )}
                                                 </td>

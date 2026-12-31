@@ -34,7 +34,7 @@ export function ModeToggle({value, onChange}: ModeToggleProps) {
                         key={id}
                         type="button"
                         onClick={() => onChange(id)}
-                        className={`group relative flex flex-col items-start gap-1 p-3 rounded-lg border text-left transition-all ${
+                        className={`group relative flex flex-col items-start gap-1 p-3 rounded-lg border text-start transition-all ${
                             active
                                 ? 'border-accent-primary/60 bg-accent-primary/10 shadow-[0_0_0_1px_color-mix(in_srgb,var(--accent-primary)_15%,transparent)]'
                                 : 'border-default bg-base/50 hover:bg-base hover:border-strong'

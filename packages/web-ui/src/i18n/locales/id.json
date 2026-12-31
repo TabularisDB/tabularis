@@ -4409,6 +4409,7 @@
     "showLog": "Tampilkan log"
   },
   "themePackages": {
+    "refreshFailed": "Gagal memuat ulang tema",
     "import": "Impor tema",
     "registryMismatch": "Paket ini milik registry lain. Ubah registry yang dikonfigurasi secara eksplisit sebelum memperbaruinya.",
     "importedTheme": "Tema yang diimpor",

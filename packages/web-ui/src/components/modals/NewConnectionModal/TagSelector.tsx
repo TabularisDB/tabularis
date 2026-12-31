@@ -18,6 +18,7 @@ interface TagSelectorProps {
 }
 
 function Swatches({value, onPick}: {value: string; onPick: (color: string) => void}) {
+    const {t} = useTranslation();
     return (
         <div className="flex items-center gap-1 flex-wrap">
             {PALETTE.map((c) => (
@@ -25,7 +26,10 @@ function Swatches({value, onPick}: {value: string; onPick: (color: string) => vo
                     key={c}
                     type="button"
                     onClick={() => onPick(c)}
-                    aria-label={`tag color ${c}`}
+                    aria-label={t('connectionAppearance.a11y.tagColor', {
+                        color: c,
+                        defaultValue: 'tag color {{color}}',
+                    })}
                     className={clsx(
                         'w-5 h-5 rounded-full flex items-center justify-center transition-transform hover:scale-110',
                         value === c && 'ring-2 ring-offset-1 ring-offset-base ring-accent-primary',
@@ -199,7 +203,7 @@ export function TagSelector({selectedIds, onChange}: TagSelectorProps) {
                                 className="w-36 px-2 py-1 bg-elevated border border-strong rounded-md text-xs text-primary placeholder:text-muted focus:border-focus focus:outline-none"
                             />
                             <Swatches value={newColor} onPick={setNewColor} />
-                            <div className="flex items-center gap-1 ml-auto">
+                            <div className="flex items-center gap-1 ms-auto">
                                 <button
                                     type="button"
                                     onClick={() => void handleCreate()}
@@ -251,7 +255,7 @@ export function TagSelector({selectedIds, onChange}: TagSelectorProps) {
                                     className="w-36 px-2 py-1 bg-elevated border border-strong rounded-md text-xs text-primary focus:border-focus focus:outline-none"
                                 />
                                 <Swatches value={editColor} onPick={setEditColor} />
-                                <div className="flex items-center gap-1 ml-auto">
+                                <div className="flex items-center gap-1 ms-auto">
                                     <button
                                         type="button"
                                         onClick={() => void handleEditSave()}

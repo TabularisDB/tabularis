@@ -121,7 +121,7 @@ const HistoryPanel = ({onClose, query, loadVersions, onRestore}: HistoryPanelPro
                                             setSelectedId(version.id);
                                             setError('');
                                         }}
-                                        className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
+                                        className={`w-full text-start px-3 py-2 rounded-lg text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
                                             version.id === selectedId
                                                 ? 'bg-accent-primary/15 text-primary'
                                                 : 'text-secondary hover:text-primary hover:bg-surface-secondary'

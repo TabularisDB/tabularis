@@ -2,6 +2,7 @@ import {useEffect, useId, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {useTranslation} from 'react-i18next';
 import {Braces, Copy} from 'lucide-react';
+import {isRtl} from '@/utils/direction';
 import {aliasReference, MAX_CELL_ALIAS_LENGTH, type AliasChangeCheck} from '@/utils/notebookAlias';
 
 interface CellAliasEditorProps {
@@ -14,6 +15,9 @@ interface CellAliasEditorProps {
 
 const FOCUS_RING =
     'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
+
+/** The message is 256px wide (w-64) and lines up with the start of the field. */
+const errorLeft = (rect: DOMRect): number => (isRtl() ? Math.max(0, rect.right - 256) : rect.left);
 
 export function CellAliasEditor({alias, onCommit, onCopyReference}: CellAliasEditorProps) {
     const {t} = useTranslation();
@@ -28,14 +32,14 @@ export function CellAliasEditor({alias, onCommit, onCopyReference}: CellAliasEdi
 
     const placeError = () => {
         const rect = inputRef.current?.getBoundingClientRect();
-        if (rect) setErrorPosition({top: rect.bottom + 4, left: rect.left});
+        if (rect) setErrorPosition({top: rect.bottom + 4, left: errorLeft(rect)});
     };
 
     useEffect(() => {
         if (!error) return;
         const handle = () => {
             const rect = inputRef.current?.getBoundingClientRect();
-            if (rect) setErrorPosition({top: rect.bottom + 4, left: rect.left});
+            if (rect) setErrorPosition({top: rect.bottom + 4, left: errorLeft(rect)});
         };
         window.addEventListener('scroll', handle, true);
         window.addEventListener('resize', handle);

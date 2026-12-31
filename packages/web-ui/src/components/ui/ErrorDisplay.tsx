@@ -23,7 +23,9 @@ export function ErrorDisplay({error, t, onFixWithAi}: ErrorDisplayProps) {
     return (
         <div className="p-4 text-accent-error font-mono text-sm bg-accent-error/5 h-full overflow-auto select-text">
             <div className="flex items-start gap-3">
-                <div className="whitespace-pre-wrap flex-1 min-w-0">Error: {brief}</div>
+                <div dir="auto" className="whitespace-pre-wrap flex-1 min-w-0">
+                    {t('common.error')}: <bdi>{brief}</bdi>
+                </div>
                 {onFixWithAi && (
                     <button
                         type="button"
@@ -56,7 +58,10 @@ export function ErrorDisplay({error, t, onFixWithAi}: ErrorDisplayProps) {
                         {showDetails ? t('editor.hideErrorDetails') : t('editor.showErrorDetails')}
                     </button>
                     {showDetails && (
-                        <div className="mt-2 whitespace-pre-wrap text-accent-error/60 border-t border-accent-error/20 pt-2">
+                        <div
+                            dir="auto"
+                            className="mt-2 whitespace-pre-wrap text-accent-error/60 border-t border-accent-error/20 pt-2"
+                        >
                             {details}
                         </div>
                     )}

@@ -267,7 +267,7 @@ export function LinkedFolderSearchModal({
                     <div className="relative flex-1 flex items-center">
                         <Search
                             size={16}
-                            className="absolute left-3 text-muted pointer-events-none"
+                            className="absolute start-3 text-muted pointer-events-none"
                             aria-hidden="true"
                         />
                         <input
@@ -279,7 +279,7 @@ export function LinkedFolderSearchModal({
                             onChange={(e) => setQuery(e.target.value)}
                             onKeyDown={handleKeyDown}
                             placeholder={t('linkedFolderSearch.inputPlaceholder')}
-                            className="w-full pl-9 pr-8 py-1.5 bg-surface border border-default rounded-lg text-sm text-primary placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-focus focus:border-transparent transition-all"
+                            className="w-full ps-9 pe-8 py-1.5 bg-surface border border-default rounded-lg text-sm text-primary placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-focus focus:border-transparent transition-all"
                             aria-label={t('linkedFolderSearch.inputPlaceholder')}
                         />
                         {query && (
@@ -289,7 +289,7 @@ export function LinkedFolderSearchModal({
                                     setQuery('');
                                     inputRef.current?.focus();
                                 }}
-                                className="absolute right-2.5 p-0.5 text-muted hover:text-secondary rounded"
+                                className="absolute end-2.5 p-0.5 text-muted hover:text-secondary rounded"
                                 title={t('linkedFolderSearch.clearInput')}
                                 aria-label={t('linkedFolderSearch.clearInput')}
                             >
@@ -358,7 +358,7 @@ export function LinkedFolderSearchModal({
                 {/* Main Split Body */}
                 <div className="flex flex-1 min-h-0 divide-x divide-default pt-2">
                     {/* Left Pane: Search Matches List */}
-                    <div className="w-[380px] shrink-0 flex flex-col pr-2 overflow-y-auto">
+                    <div className="w-[380px] shrink-0 flex flex-col pe-2 overflow-y-auto">
                         {!available && (
                             <div className="p-4 text-center text-xs text-muted">
                                 {t('linkedFolders.unavailableMessage')}
@@ -411,7 +411,7 @@ export function LinkedFolderSearchModal({
                                                 aria-selected={isSelected}
                                                 onClick={() => setSelectedIndex(idx)}
                                                 onDoubleClick={handleOpenCurrent}
-                                                className={`w-full p-2 rounded-lg cursor-pointer transition-colors text-left border focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
+                                                className={`w-full p-2 rounded-lg cursor-pointer transition-colors text-start border focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
                                                     isSelected
                                                         ? 'bg-surface-secondary border-accent-primary/40 shadow-sm'
                                                         : 'border-transparent hover:bg-surface-secondary/60 hover:border-default/50'
@@ -431,14 +431,16 @@ export function LinkedFolderSearchModal({
                                                         {match.lineNumber}:{match.columnNumber}
                                                     </span>
                                                 </div>
-                                                <div className="font-mono text-xs text-primary truncate pl-4">
-                                                    {renderHighlightedSpan(
-                                                        match.lineContent,
-                                                        match,
-                                                        true,
-                                                        searchResult.query ?? query.trim(),
-                                                        caseSensitive,
-                                                    )}
+                                                <div className="font-mono text-xs text-primary truncate ps-4">
+                                                    <bdi dir="ltr">
+                                                        {renderHighlightedSpan(
+                                                            match.lineContent,
+                                                            match,
+                                                            true,
+                                                            searchResult.query ?? query.trim(),
+                                                            caseSensitive,
+                                                        )}
+                                                    </bdi>
                                                 </div>
                                             </button>
                                         </li>
@@ -449,13 +451,16 @@ export function LinkedFolderSearchModal({
                     </div>
 
                     {/* Right Pane: Read-only File Preview */}
-                    <div className="flex-1 min-w-0 pl-3 flex flex-col">
+                    <div className="flex-1 min-w-0 ps-3 flex flex-col">
                         {selectedMatch ? (
                             <div className="flex flex-col h-full">
                                 {/* Preview Header & Open Button */}
                                 <div className="flex items-center justify-between pb-2 mb-2 border-b border-default shrink-0">
                                     <div className="min-w-0">
-                                        <div className="flex items-center gap-1 text-xs text-secondary font-medium truncate">
+                                        <div
+                                            dir="ltr"
+                                            className="flex items-center gap-1 text-xs text-secondary font-medium truncate"
+                                        >
                                             <span className="text-primary truncate">
                                                 {selectedMatch.relativePath}
                                             </span>
@@ -476,7 +481,10 @@ export function LinkedFolderSearchModal({
                                 </div>
 
                                 {/* Preview Content Area */}
-                                <div className="flex-1 min-h-0 bg-base rounded-lg border border-default p-2 overflow-auto font-mono text-xs">
+                                <div
+                                    dir="ltr"
+                                    className="flex-1 min-h-0 bg-base rounded-lg border border-default p-2 overflow-auto font-mono text-xs"
+                                >
                                     {isLoadingPreview && (
                                         <div className="flex items-center justify-center h-full text-muted gap-2">
                                             <Loader2 size={16} className="animate-spin" />
@@ -515,11 +523,11 @@ export function LinkedFolderSearchModal({
                                                             }
                                                             className={`flex gap-3 px-2 py-0.5 rounded ${
                                                                 isMatchedLine
-                                                                    ? 'bg-accent-warning/20 border-l-2 border-accent-warning font-semibold text-primary'
+                                                                    ? 'bg-accent-warning/20 border-s-2 border-accent-warning font-semibold text-primary'
                                                                     : 'text-secondary hover:bg-surface-secondary/40'
                                                             }`}
                                                         >
-                                                            <span className="w-8 shrink-0 text-right text-muted select-none text-[10px]">
+                                                            <span className="w-8 shrink-0 text-end text-muted select-none text-[10px]">
                                                                 {currentLineNum}
                                                             </span>
                                                             <pre className="flex-1 whitespace-pre-wrap break-all font-mono">

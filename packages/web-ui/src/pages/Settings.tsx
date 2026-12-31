@@ -356,13 +356,13 @@ export const Settings = () => {
     return (
         <div ref={panel} className="h-full flex bg-base">
             {/* Sidebar */}
-            <nav className="w-52 flex flex-col border-r border-default bg-elevated shrink-0">
+            <nav className="w-52 flex flex-col border-e border-default bg-elevated shrink-0">
                 <div className="px-2 pt-7 pb-2">
                     <div className="relative">
                         <Search
                             aria-hidden="true"
                             size={14}
-                            className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
+                            className="absolute start-2.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
                         />
                         <input
                             ref={searchInput}
@@ -380,7 +380,7 @@ export const Settings = () => {
                                     setRequestedTab(results[0].id, results[0].entries[0]);
                                 }
                             }}
-                            className="w-full rounded-lg border border-default bg-base py-2 pl-8 pr-8 placeholder-shown:pr-2 text-sm text-primary placeholder:text-muted focus:border-focus focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [&::-webkit-search-cancel-button]:hidden"
+                            className="w-full rounded-lg border border-default bg-base py-2 ps-8 pe-8 placeholder-shown:pe-2 text-sm text-primary placeholder:text-muted focus:border-focus focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus [&::-webkit-search-cancel-button]:hidden"
                         />
                         {query && (
                             <button
@@ -390,7 +390,7 @@ export const Settings = () => {
                                     changeQuery('');
                                     searchInput.current?.focus();
                                 }}
-                                className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-1 text-muted hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+                                className="absolute end-1 top-1/2 -translate-y-1/2 rounded p-1 text-muted hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
                             >
                                 <X size={14} aria-hidden="true" />
                             </button>
@@ -417,7 +417,7 @@ export const Settings = () => {
                                     onClick={() => selectTab(id)}
                                     aria-pressed={selectedTab === id}
                                     className={clsx(
-                                        'w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors text-left',
+                                        'w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors text-start',
                                         selectedTab === id ||
                                             (id === 'plugins' && selectedTab?.startsWith('plugin:'))
                                             ? 'bg-surface-secondary text-primary'
@@ -430,21 +430,21 @@ export const Settings = () => {
                                         <UpdateBadge
                                             count={updates.pluginCount}
                                             tooltip={updates.pluginsTooltip}
-                                            className="ml-auto"
+                                            className="ms-auto"
                                         />
                                     )}
                                     {id === 'info' && (
                                         <UpdateBadge
                                             count={updates.coreCount}
                                             tooltip={updates.coreTooltip}
-                                            className="ml-auto"
+                                            className="ms-auto"
                                         />
                                     )}
                                 </button>
                             </UpdateTooltip>
 
                             {id === 'plugins' && visiblePlugins.length > 0 && (
-                                <div className="pl-4 space-y-0.5">
+                                <div className="ps-4 space-y-0.5">
                                     {visiblePlugins.map((plugin) => {
                                         const pluginTabId = `plugin:${plugin.id}` as const;
                                         const deprecation = plugin.deprecated;
@@ -464,7 +464,7 @@ export const Settings = () => {
                                                 onClick={() => selectTab(pluginTabId)}
                                                 aria-pressed={selectedTab === pluginTabId}
                                                 className={clsx(
-                                                    'w-full px-3 py-1.5 rounded-lg text-xs text-left transition-colors',
+                                                    'w-full px-3 py-1.5 rounded-lg text-xs text-start transition-colors',
                                                     deprecation
                                                         ? 'flex items-center gap-1.5'
                                                         : 'truncate',

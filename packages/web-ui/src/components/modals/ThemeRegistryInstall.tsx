@@ -144,7 +144,7 @@ export function ThemeRegistryInstall({
                     returningFromReadme.current = true;
                     setReadme(true);
                 }}
-                className="mr-auto"
+                className="me-auto"
                 icon={<BookOpen size={16} />}
             >
                 {t('themePackages.readme')}
@@ -207,7 +207,7 @@ export function ThemeRegistryInstall({
                         type="button"
                         onClick={() => void platform.openExternalUrl(registryPageUrl)}
                         title={registryPageUrl}
-                        className="inline-flex min-w-0 items-center gap-1 text-left text-base font-semibold text-primary hover:underline underline-offset-4 decoration-accent-primary/60"
+                        className="inline-flex min-w-0 items-center gap-1 text-start text-base font-semibold text-primary hover:underline underline-offset-4 decoration-accent-primary/60"
                     >
                         <span className="truncate">{plugin.name}</span>
                         <ExternalLink size={12} className="shrink-0 text-muted" />
@@ -260,7 +260,7 @@ export function ThemeRegistryInstall({
                     type="button"
                     onClick={() => void platform.openExternalUrl(snapshot.registryUrl)}
                     title={snapshot.registryUrl}
-                    className="inline-flex items-center gap-1 font-mono text-primary hover:underline underline-offset-2 truncate ml-2"
+                    className="inline-flex items-center gap-1 font-mono text-primary hover:underline underline-offset-2 truncate ms-2"
                 >
                     <span className="truncate">{snapshot.registryUrl}</span>
                     <ExternalLink size={11} className="shrink-0 text-muted" />

@@ -4355,6 +4355,7 @@
     "showLog": "Ipakita ang log"
   },
   "themePackages": {
+    "refreshFailed": "Hindi ma-refresh ang mga tema",
     "import": "Mag-import ng tema",
     "registryMismatch": "Ang package na ito ay mula sa ibang registry. Tahasang palitan ang naka-configure na registry bago ito i-update.",
     "importedTheme": "Na-import na tema",

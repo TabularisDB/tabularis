@@ -77,7 +77,7 @@ export function ConnectionCatalogue({
                 <div className="relative">
                     <Search
                         size={15}
-                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+                        className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted"
                     />
                     <input
                         autoCorrect="off"
@@ -90,7 +90,7 @@ export function ConnectionCatalogue({
                         placeholder={t('connectionCatalogue.searchPlaceholder', {
                             defaultValue: 'Search databases…',
                         })}
-                        className="w-full rounded-lg border border-default bg-surface-secondary py-2.5 pl-9 pr-9 text-sm text-primary outline-none transition-colors focus:border-focus focus:bg-base"
+                        className="w-full rounded-lg border border-default bg-surface-secondary py-2.5 ps-9 pe-9 text-sm text-primary outline-none transition-colors focus:border-focus focus:bg-base"
                     />
                     {search && (
                         <button
@@ -99,7 +99,7 @@ export function ConnectionCatalogue({
                             aria-label={t('connectionCatalogue.clearSearch', {
                                 defaultValue: 'Clear search',
                             })}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer rounded p-0.5 text-muted hover:text-primary"
+                            className="absolute end-2.5 top-1/2 -translate-y-1/2 cursor-pointer rounded p-0.5 text-muted hover:text-primary"
                         >
                             <X size={14} />
                         </button>
@@ -124,7 +124,7 @@ export function ConnectionCatalogue({
                                 {f.label}
                                 <span
                                     className={clsx(
-                                        'ml-1',
+                                        'inline-block ms-1',
                                         active ? 'text-accent/70' : 'text-muted',
                                     )}
                                 >
@@ -167,7 +167,7 @@ export function ConnectionCatalogue({
                         <button
                             type="button"
                             onClick={clearFilters}
-                            className="ml-auto cursor-pointer text-xs text-muted hover:text-primary"
+                            className="ms-auto cursor-pointer text-xs text-muted hover:text-primary"
                         >
                             {t('connectionCatalogue.clear', {defaultValue: 'Clear'})}
                         </button>

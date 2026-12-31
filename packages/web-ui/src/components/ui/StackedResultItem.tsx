@@ -287,12 +287,12 @@ export function StackedResultItem({
                                 </span>
                             )}
                             {entry.executionTime !== null && (
-                                <span
-                                    className="hidden @[400px]:inline font-mono ml-1"
+                                <bdi
+                                    className="hidden @[400px]:inline font-mono ms-1"
                                     title={timingTooltip}
                                 >
                                     ({formatDuration(entry.executionTime)})
-                                </span>
+                                </bdi>
                             )}
                         </span>
                         {entry.result!.pagination && (
@@ -307,7 +307,10 @@ export function StackedResultItem({
 
                 {/* Error indicator in header when collapsed */}
                 {collapsed && entry.error && (
-                    <span className="text-accent-error text-[11px] truncate max-w-[300px]">
+                    <span
+                        dir="auto"
+                        className="text-accent-error text-[11px] truncate max-w-[300px]"
+                    >
                         {entry.error.split('\n')[0]}
                     </span>
                 )}
@@ -321,7 +324,7 @@ export function StackedResultItem({
                         <button
                             type="button"
                             aria-expanded={queryExpanded}
-                            className="w-full text-left bg-surface-secondary border-b border-default px-3 py-1 flex items-start gap-2 cursor-pointer select-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                            className="w-full text-start bg-surface-secondary border-b border-default px-3 py-1 flex items-start gap-2 cursor-pointer select-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                             onClick={() => setQueryExpanded((v) => !v)}
                         >
                             <Code2
@@ -330,6 +333,7 @@ export function StackedResultItem({
                                 className="text-muted shrink-0 mt-0.5"
                             />
                             <span
+                                dir="ltr"
                                 className={clsx(
                                     'flex-1 text-[11px] font-mono text-secondary whitespace-pre-wrap break-all m-0',
                                     queryExpanded ? 'block' : 'line-clamp-1',

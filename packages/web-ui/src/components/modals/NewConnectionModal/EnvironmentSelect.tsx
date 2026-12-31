@@ -62,7 +62,7 @@ export function EnvironmentSelect({value, onChange}: EnvironmentSelectProps) {
                 <>
                     <div
                         role="listbox"
-                        className="absolute right-0 top-full mt-1 z-50 min-w-[150px] bg-elevated border border-strong rounded-lg shadow-xl py-1"
+                        className="absolute end-0 top-full mt-1 z-50 min-w-[150px] bg-elevated border border-strong rounded-lg shadow-xl py-1"
                     >
                         {ENVIRONMENTS.map((env) => (
                             <button
@@ -75,7 +75,7 @@ export function EnvironmentSelect({value, onChange}: EnvironmentSelectProps) {
                                     setIsOpen(false);
                                 }}
                                 className={clsx(
-                                    'w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left transition-colors',
+                                    'w-full flex items-center gap-2 px-3 py-1.5 text-xs text-start transition-colors',
                                     value === env
                                         ? 'text-primary font-medium bg-surface-secondary/60'
                                         : 'text-secondary hover:bg-surface-secondary hover:text-primary',

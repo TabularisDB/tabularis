@@ -995,9 +995,15 @@ describe('connections', () => {
             expect(connectionDropZone(rect, 90, 5, 'x')).toBe('after');
         });
 
+        it('swaps the sides of side-by-side cards in right-to-left layouts', () => {
+            expect(connectionDropZone(rect, 90, 5, 'x', true)).toBe('before');
+            expect(connectionDropZone(rect, 10, 35, 'x', true)).toBe('after');
+        });
+
         it('splits stacked cards top and bottom', () => {
             expect(connectionDropZone(rect, 90, 5, 'y')).toBe('before');
             expect(connectionDropZone(rect, 10, 35, 'y')).toBe('after');
+            expect(connectionDropZone(rect, 90, 5, 'y', true)).toBe('before');
         });
     });
 

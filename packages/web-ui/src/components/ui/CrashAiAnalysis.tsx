@@ -79,7 +79,9 @@ export function CrashAiAnalysis({t, report, buttonClassName}: CrashAiAnalysisPro
                 {state.status === 'error' && (
                     <div className="mt-2 text-xs text-accent-error">
                         <p>{t('editor.errorBoundary.aiAnalysisFailed')}</p>
-                        <p className="mt-0.5 font-mono break-words">{state.message}</p>
+                        <p dir="auto" className="mt-0.5 font-mono break-words">
+                            {state.message}
+                        </p>
                     </div>
                 )}
             </div>

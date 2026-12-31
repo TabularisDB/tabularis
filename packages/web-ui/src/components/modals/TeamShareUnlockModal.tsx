@@ -111,7 +111,7 @@ export const TeamShareUnlockModal = ({
                         </p>
                         {status?.path && (
                             <p className="text-xs text-muted font-mono mt-2 break-all">
-                                {vaultFolder(status.path)}
+                                <bdi>{vaultFolder(status.path)}</bdi>
                             </p>
                         )}
                     </div>

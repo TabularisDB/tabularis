@@ -4406,6 +4406,7 @@
     "showLog": "Xem log"
   },
   "themePackages": {
+    "refreshFailed": "Không thể làm mới theme",
     "import": "Nhập theme",
     "registryMismatch": "Gói này thuộc về registry khác. Hãy chủ động đổi registry đã cấu hình trước khi cập nhật gói.",
     "importedTheme": "Theme đã nhập",

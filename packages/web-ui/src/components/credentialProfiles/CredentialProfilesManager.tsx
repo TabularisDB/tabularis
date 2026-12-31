@@ -63,7 +63,7 @@ function ProfileField({
                     type={isPassword ? (showPassword ? 'text' : 'password') : type}
                     value={value}
                     onChange={(e) => onChange(e.target.value)}
-                    className={clsx(InputClass, isPassword && 'pr-10')}
+                    className={clsx(InputClass, isPassword && 'pe-10')}
                     placeholder={placeholder}
                     autoFocus={autoFocus}
                 />
@@ -71,7 +71,7 @@ function ProfileField({
                     <button
                         type="button"
                         onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-primary transition-colors focus:outline-none"
+                        className="absolute end-2 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-primary transition-colors focus:outline-none"
                         tabIndex={-1}
                         aria-label={
                             showPassword ? t('common.hidePassword') : t('common.showPassword')

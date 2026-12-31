@@ -35,7 +35,7 @@ export function FontPicker({
                 <button
                     onClick={() => onChange(inheritOption.value)}
                     className={clsx(
-                        'p-3 rounded-xl border transition-all text-left',
+                        'p-3 rounded-xl border transition-all text-start',
                         value === inheritOption.value
                             ? 'bg-surface-secondary border-accent-primary shadow-lg shadow-accent-primary/20'
                             : 'bg-base border-default hover:border-strong',
@@ -62,7 +62,7 @@ export function FontPicker({
                     key={font.name}
                     onClick={() => onChange(font.name)}
                     className={clsx(
-                        'p-3 rounded-xl border transition-all text-left',
+                        'p-3 rounded-xl border transition-all text-start',
                         value === font.name
                             ? 'bg-surface-secondary border-accent-primary shadow-lg shadow-accent-primary/20'
                             : 'bg-base border-default hover:border-strong',
@@ -85,7 +85,7 @@ export function FontPicker({
             <button
                 onClick={() => (document.getElementById(inputId) as HTMLInputElement)?.focus()}
                 className={clsx(
-                    'p-3 rounded-xl border transition-all text-left relative',
+                    'p-3 rounded-xl border transition-all text-start relative',
                     !isPreset
                         ? 'bg-surface-secondary border-accent-primary shadow-lg shadow-accent-primary/20'
                         : 'bg-base border-default hover:border-strong',

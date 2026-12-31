@@ -89,9 +89,9 @@ function OutlineAiButton({
 
 function CellTypeBadge({cellType}: {cellType: 'sql' | 'markdown'}) {
     if (cellType === 'sql') {
-        return <span className="text-accent-success mr-1">SQL</span>;
+        return <span className="text-accent-success me-1">SQL</span>;
     }
-    return <span className="text-accent mr-1">MD</span>;
+    return <span className="text-accent me-1">MD</span>;
 }
 
 function SqlStatusIndicator({status}: {status?: SqlCellExecutionStatus}) {
@@ -101,7 +101,7 @@ function SqlStatusIndicator({status}: {status?: SqlCellExecutionStatus}) {
     if (status === 'running') {
         return (
             <span
-                className="inline-flex items-center ml-auto pl-1 text-muted shrink-0"
+                className="inline-flex items-center ms-auto ps-1 text-muted shrink-0"
                 title={t('editor.notebook.statusRunning')}
                 role="img"
                 aria-label={t('editor.notebook.statusRunning')}
@@ -114,7 +114,7 @@ function SqlStatusIndicator({status}: {status?: SqlCellExecutionStatus}) {
     if (status === 'disabled') {
         return (
             <span
-                className="inline-flex items-center ml-auto pl-1 text-muted shrink-0"
+                className="inline-flex items-center ms-auto ps-1 text-muted shrink-0"
                 title={t('editor.notebook.statusDisabled')}
                 role="img"
                 aria-label={t('editor.notebook.statusDisabled')}
@@ -127,7 +127,7 @@ function SqlStatusIndicator({status}: {status?: SqlCellExecutionStatus}) {
     if (status === 'blocked') {
         return (
             <span
-                className="inline-flex items-center ml-auto pl-1 text-accent-warning shrink-0"
+                className="inline-flex items-center ms-auto ps-1 text-accent-warning shrink-0"
                 title={t('editor.notebook.statusBlocked')}
                 role="img"
                 aria-label={t('editor.notebook.statusBlocked')}
@@ -140,7 +140,7 @@ function SqlStatusIndicator({status}: {status?: SqlCellExecutionStatus}) {
     if (status === 'failed') {
         return (
             <span
-                className="inline-flex items-center ml-auto pl-1 text-accent-error shrink-0"
+                className="inline-flex items-center ms-auto ps-1 text-accent-error shrink-0"
                 title={t('editor.notebook.statusFailed')}
                 role="img"
                 aria-label={t('editor.notebook.statusFailed')}
@@ -153,7 +153,7 @@ function SqlStatusIndicator({status}: {status?: SqlCellExecutionStatus}) {
     if (status === 'has_output') {
         return (
             <span
-                className="inline-flex items-center ml-auto pl-1 text-muted shrink-0"
+                className="inline-flex items-center ms-auto ps-1 text-muted shrink-0"
                 title={t('editor.notebook.statusOutputAvailable')}
                 role="img"
                 aria-label={t('editor.notebook.statusOutputAvailable')}
@@ -208,11 +208,11 @@ export function NotebookOutline({
                     {!onClose && (
                         <ChevronDown
                             size={12}
-                            className={`text-muted transition-transform ${isCollapsed ? '-rotate-90' : ''}`}
+                            className={`text-muted transition-transform ${isCollapsed ? '-rotate-90 rtl:rotate-90' : ''}`}
                         />
                     )}
                     <List size={12} className="text-muted" />
-                    <span className="text-[10px] font-semibold uppercase text-muted flex-1 text-left">
+                    <span className="text-[10px] font-semibold uppercase text-muted flex-1 text-start">
                         {t('editor.notebook.outline')}
                     </span>
                     {onClose && <X size={14} className="text-muted" />}
@@ -226,7 +226,7 @@ export function NotebookOutline({
                     <div className="relative flex items-center">
                         <Search
                             size={11}
-                            className="absolute left-2 text-muted pointer-events-none"
+                            className="absolute start-2 text-muted pointer-events-none"
                         />
                         <input
                             ref={searchInputRef}
@@ -246,14 +246,14 @@ export function NotebookOutline({
                             }}
                             placeholder={t('editor.notebook.filterOutline')}
                             aria-label={t('editor.notebook.filterOutline')}
-                            className="w-full bg-surface-secondary text-xs text-secondary placeholder:text-muted rounded pl-6 pr-6 py-1 border border-default focus:outline-none focus:border-focus/50"
+                            className="w-full bg-surface-secondary text-xs text-secondary placeholder:text-muted rounded ps-6 pe-6 py-1 border border-default focus:outline-none focus:border-focus/50"
                         />
                         {searchQuery && (
                             <button
                                 type="button"
                                 onClick={handleClear}
                                 aria-label={t('editor.notebook.clearOutlineFilter')}
-                                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted hover:text-primary p-0.5 rounded transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                className="absolute end-1.5 top-1/2 -translate-y-1/2 text-muted hover:text-primary p-0.5 rounded transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                             >
                                 <X size={11} />
                             </button>
@@ -285,8 +285,8 @@ export function NotebookOutline({
                                     key={`${entry.cellId}-${entry.cellIndex}-${i}`}
                                     type="button"
                                     onClick={() => onScrollToCell(entry.cellId)}
-                                    className="flex items-center w-full text-left text-xs text-secondary hover:text-primary transition-colors truncate"
-                                    style={{paddingLeft: `${(entry.level - 1) * 12}px`}}
+                                    className="flex items-center w-full text-start rtl:text-right text-xs text-secondary hover:text-primary transition-colors truncate"
+                                    style={{paddingInlineStart: `${(entry.level - 1) * 12}px`}}
                                 >
                                     <CellTypeBadge cellType={entry.cellType} />
                                     <span className="truncate flex-1">{entry.text}</span>

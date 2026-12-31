@@ -34,7 +34,7 @@ export function SqlEditorCursorStatus({status}: SqlEditorCursorStatusProps) {
             aria-live="off"
             aria-label={t('editor.cursorStatusLabel')}
             title={selection === null ? undefined : t('editor.cursorSelectionHint')}
-            className="absolute bottom-2 left-3 z-10 px-1.5 py-0.5 rounded text-[10px] leading-4 tabular-nums text-muted bg-elevated/80 border border-default backdrop-blur-sm select-none whitespace-nowrap"
+            className="absolute bottom-2 start-3 z-10 px-1.5 py-0.5 rounded text-[10px] leading-4 tabular-nums text-muted bg-elevated/80 border border-default backdrop-blur-sm select-none whitespace-nowrap"
             data-line={line}
             data-column={column}
             data-selections={selectionCount}

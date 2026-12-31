@@ -97,7 +97,7 @@ export const ConfigJsonModal = ({isOpen, onClose}: ConfigJsonModalProps) => {
                     <div className="flex-1 overflow-hidden flex flex-col min-h-0">
                         {isLoading ? (
                             <div className="flex items-center justify-center py-16 text-muted">
-                                <Loader2 size={24} className="animate-spin mr-2" />
+                                <Loader2 size={24} className="animate-spin me-2" />
                                 {t('common.loading')}
                             </div>
                         ) : (

@@ -69,9 +69,15 @@ function SnippetPreview({snippet, drivers}: {snippet: SqlSnippet; drivers: Plugi
     const className =
         'mt-2 p-2 rounded bg-elevated/70 border border-default/60 font-mono text-[11px] text-primary whitespace-pre-wrap overflow-x-auto max-h-24';
     return html ? (
-        <div className={className} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(html)}} />
+        <div
+            dir="ltr"
+            className={className}
+            dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(html)}}
+        />
     ) : (
-        <div className={className}>{snippet.body}</div>
+        <div dir="ltr" className={className}>
+            {snippet.body}
+        </div>
     );
 }
 
@@ -529,7 +535,7 @@ export function SnippetsTab() {
                             <div className="flex flex-col min-w-0 flex-1">
                                 <div className="flex items-center gap-2 flex-wrap">
                                     <span className="font-semibold text-primary">
-                                        {snippet.name}
+                                        <bdi>{snippet.name}</bdi>
                                     </span>
                                     <span className="px-1.5 py-0.5 rounded font-mono text-[11px] bg-accent-primary/10 text-accent font-semibold border border-accent/20">
                                         {snippet.prefix}

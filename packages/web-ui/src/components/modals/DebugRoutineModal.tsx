@@ -176,7 +176,7 @@ export const DebugRoutineModal = ({connectionId, routine, schema, database, onCl
         <div className="flex flex-wrap items-center gap-1 border-b border-default bg-elevated px-3 py-2 max-md:gap-0.5 max-md:px-1.5">
             <button
                 type="button"
-                className={`${actionClass} md:mr-1 bg-accent-success text-on-accent-success enabled:hover:underline`}
+                className={`${actionClass} md:me-1 bg-accent-success text-on-accent-success enabled:hover:underline`}
                 disabled={disabled}
                 onClick={() => void run()}
                 aria-label={t('routineDebug.continue')}
@@ -207,7 +207,7 @@ export const DebugRoutineModal = ({connectionId, routine, schema, database, onCl
             ))}
             <button
                 type="button"
-                className={`${actionClass} ml-auto text-secondary enabled:hover:bg-surface-secondary`}
+                className={`${actionClass} ms-auto text-secondary enabled:hover:bg-surface-secondary`}
                 disabled={busy}
                 aria-label={t('routineDebug.status')}
                 title={t('routineDebug.status')}
@@ -235,7 +235,7 @@ export const DebugRoutineModal = ({connectionId, routine, schema, database, onCl
         </div>
     );
     const alert = (error || snapshot?.error) && (
-        <div className="max-h-[20dvh] overflow-auto border-l-4 border-accent-error bg-elevated px-4 py-3 text-sm [overflow-wrap:anywhere]">
+        <div className="max-h-[20dvh] overflow-auto border-s-4 border-accent-error bg-elevated px-4 py-3 text-sm [overflow-wrap:anywhere]">
             <div role="alert" className="whitespace-pre-wrap">
                 {error || snapshot?.error}
             </div>
@@ -369,7 +369,11 @@ export const DebugRoutineModal = ({connectionId, routine, schema, database, onCl
                                             })
                                         }
                                     />
-                                    NULL<span className="sr-only"> {name}</span>
+                                    NULL
+                                    <span className="sr-only">
+                                        {' '}
+                                        <bdi>{name}</bdi>
+                                    </span>
                                 </label>
                             </div>
                         ),
@@ -402,13 +406,13 @@ export const DebugRoutineModal = ({connectionId, routine, schema, database, onCl
                                         </Chip>
                                         <span>
                                             {t('routineDebug.transaction')}{' '}
-                                            <strong className="ml-1 font-medium text-primary">
+                                            <strong className="ms-1 font-medium text-primary">
                                                 {t(`routineDebug.${snapshot.transaction}`)}
                                             </strong>
                                         </span>
                                         <span>
                                             {t('routineDebug.resources')}{' '}
-                                            <strong className="ml-1 font-medium text-primary">
+                                            <strong className="ms-1 font-medium text-primary">
                                                 {t(`routineDebug.${snapshot.resources}`)}
                                             </strong>
                                         </span>

@@ -186,7 +186,7 @@ export const Select = ({
     options,
     actionMenu,
     onChange,
-    placeholder = 'Select option',
+    placeholder,
     searchPlaceholder,
     noResultsLabel,
     disabled = false,
@@ -632,9 +632,9 @@ export const Select = ({
                                       if (!isActive) setActiveIndex(index);
                                   }}
                                   className={clsx(
-                                      'w-full text-left rounded transition-colors flex items-center gap-1',
-                                      style.dense ? 'py-1.5 pr-2 text-xs' : 'py-2 pr-3 text-sm',
-                                      depth === 0 ? (style.dense ? 'px-2' : 'px-3') : 'pl-0',
+                                      'w-full text-start rounded transition-colors flex items-center gap-1',
+                                      style.dense ? 'py-1.5 pe-2 text-xs' : 'py-2 pe-3 text-sm',
+                                      depth === 0 ? (style.dense ? 'px-2' : 'px-3') : 'ps-0',
                                       mono && 'font-mono',
                                       isSelected && 'font-medium',
                                       isDisabled
@@ -644,7 +644,7 @@ export const Select = ({
                                                   // The accent bar marks the row without relying on how
                                                   // far the surface sits from the menu in a theme; the
                                                   // outline sits on the menu padding, over bg-elevated.
-                                                  'relative bg-surface-tertiary text-primary before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:rounded before:bg-accent',
+                                                  'relative bg-surface-tertiary text-primary before:absolute before:inset-y-1 before:start-0 before:w-0.5 before:rounded before:bg-accent',
                                                   keyboardNav && 'outline outline-2 outline-focus',
                                               ]
                                             : isSelected
@@ -653,16 +653,16 @@ export const Select = ({
                                   )}
                               >
                                   {depth > 0 && (
-                                      <span className="self-stretch shrink-0 flex pl-3">
+                                      <span className="self-stretch shrink-0 flex ps-3">
                                           {Array.from({length: depth}).map((_, level) => (
                                               <span
                                                   key={level}
                                                   className="relative self-stretch shrink-0"
                                                   style={{width: '0.85rem'}}
                                               >
-                                                  <span className="absolute inset-y-0 left-1/2 w-px bg-default/70" />
+                                                  <span className="absolute inset-y-0 start-1/2 w-px bg-default/70" />
                                                   {level === depth - 1 && (
-                                                      <span className="absolute left-1/2 top-1/2 h-px w-1/2 bg-default/70" />
+                                                      <span className="absolute start-1/2 top-1/2 h-px w-1/2 bg-default/70" />
                                                   )}
                                               </span>
                                           ))}
@@ -770,14 +770,17 @@ export const Select = ({
                                 hasError && 'text-accent-error',
                             )}
                         >
-                            {hasValue ? getLabel(value) : placeholder}
+                            {hasValue
+                                ? getLabel(value)
+                                : (placeholder ??
+                                  t('common.selectOption', {defaultValue: 'Select option'}))}
                         </span>
                         <ChevronDown
                             size={style.chevron}
                             aria-hidden="true"
                             className={clsx(
                                 'shrink-0',
-                                isInline ? 'ml-0.5' : style.dense ? 'ml-1' : 'ml-2',
+                                isInline ? 'ms-0.5' : style.dense ? 'ms-1' : 'ms-2',
                                 hasError
                                     ? 'text-accent-error'
                                     : style.dense

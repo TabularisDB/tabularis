@@ -170,7 +170,7 @@ export function GridFindBar({
         >
             <div className="flex flex-wrap items-center gap-1 min-h-9 py-1">
                 <div
-                    className={`flex flex-1 items-center gap-1.5 min-w-36 max-w-xs h-7 pl-2 pr-0.5 bg-base border rounded transition-colors ${
+                    className={`flex flex-1 items-center gap-1.5 min-w-36 max-w-xs h-7 ps-2 pe-0.5 bg-base border rounded transition-colors ${
                         hasQuery && !hasMatches
                             ? 'border-accent-error/60 focus-within:border-accent-error'
                             : 'border-default focus-within:border-focus'
@@ -286,7 +286,7 @@ export function GridFindBar({
                 >
                     {t('dataGrid.find.replaceOptions')}
                 </button>
-                <div className="ml-auto flex items-center gap-1 min-w-0 pl-2">
+                <div className="ms-auto flex items-center gap-1 min-w-0 ps-2">
                     {showScope && (
                         <span
                             id={`${scopeId}-scope`}

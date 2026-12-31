@@ -115,9 +115,9 @@ export function ResultEntryContent({
         const affected = entry.result.affected_rows ?? 0;
         const time =
             entry.executionTime !== null ? (
-                <span className="text-muted font-mono" title={timingTooltip}>
+                <bdi className="text-muted font-mono" title={timingTooltip}>
                     ({formatDuration(entry.executionTime)})
-                </span>
+                </bdi>
             ) : null;
 
         if (compact) {
@@ -199,12 +199,12 @@ export function ResultEntryContent({
                             </span>
                         )}{' '}
                         {entry.executionTime !== null && (
-                            <span
-                                className="hidden @[400px]:inline text-muted ml-2 font-mono"
+                            <bdi
+                                className="hidden @[400px]:inline text-muted ms-2 font-mono"
                                 title={timingTooltip}
                             >
                                 ({formatDuration(entry.executionTime)})
-                            </span>
+                            </bdi>
                         )}
                     </span>
                     {!(chartEnabled && chartState.view !== 'grid') && (
@@ -232,7 +232,7 @@ export function ResultEntryContent({
                 </div>
                 {chartEnabled && (
                     <ResultViewToggle
-                        className="ml-auto"
+                        className="ms-auto"
                         view={chartState.view}
                         onChange={chartState.setView}
                     />

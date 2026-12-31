@@ -199,7 +199,7 @@ function McpSetupPanel() {
                             key={client.client_id}
                             onClick={() => setSelectedClientId(client.client_id)}
                             className={clsx(
-                                'flex w-full items-center justify-between rounded-lg border p-3 text-left transition-colors',
+                                'flex w-full items-center justify-between rounded-lg border p-3 text-start transition-colors',
                                 selectedClient?.client_id === client.client_id
                                     ? 'border-accent-secondary/50 bg-accent-secondary/5'
                                     : 'border-default bg-base hover:border-strong',
@@ -217,12 +217,12 @@ function McpSetupPanel() {
                                         )}
                                     </div>
                                     <div className="mt-0.5 truncate font-mono text-xs text-muted">
-                                        {client.config_path ?? t('mcp.notFound')}
+                                        <bdi>{client.config_path ?? t('mcp.notFound')}</bdi>
                                     </div>
                                 </div>
                             </div>
                             {client.installed ? (
-                                <div className="ml-3 flex shrink-0 items-center gap-2 rounded-full border border-accent-success/25 bg-accent-success/10 px-3 py-1 text-xs font-medium text-accent-success">
+                                <div className="ms-3 flex shrink-0 items-center gap-2 rounded-full border border-accent-success/25 bg-accent-success/10 px-3 py-1 text-xs font-medium text-accent-success">
                                     <Check size={12} />
                                     <span>{t('mcp.installed')}</span>
                                 </div>
@@ -232,7 +232,7 @@ function McpSetupPanel() {
                                         e.stopPropagation();
                                         handleInstall(client.client_id);
                                     }}
-                                    className="ml-3 shrink-0 rounded-lg bg-accent-primary px-3 py-1.5 text-xs font-medium text-inverse shadow-lg shadow-accent-primary/20 transition-colors hover:bg-accent-primary/90"
+                                    className="ms-3 shrink-0 rounded-lg bg-accent-primary px-3 py-1.5 text-xs font-medium text-inverse shadow-lg shadow-accent-primary/20 transition-colors hover:bg-accent-primary/90"
                                 >
                                     {t('mcp.install')}
                                 </button>
@@ -252,12 +252,15 @@ function McpSetupPanel() {
                         </h2>
                         {isCommandClient ? (
                             <div className="group relative">
-                                <div className="rounded-lg border border-default bg-base p-3 pr-10 font-mono text-xs text-secondary break-all">
+                                <div
+                                    dir="ltr"
+                                    className="rounded-lg border border-default bg-base p-3 pe-10 rtl:pe-3 rtl:ps-10 font-mono text-xs text-secondary break-all"
+                                >
                                     {cliCommand}
                                 </div>
                                 <button
                                     onClick={() => copyCmd(cliCommand)}
-                                    className="absolute right-2 top-2 rounded bg-surface-secondary p-1.5 text-secondary opacity-0 transition-all hover:text-primary group-hover:opacity-100"
+                                    className="absolute end-2 top-2 rounded bg-surface-secondary p-1.5 text-secondary opacity-0 transition-all hover:text-primary group-hover:opacity-100"
                                 >
                                     {copiedCmd ? (
                                         <Check size={13} className="text-accent-success" />
@@ -289,7 +292,7 @@ function McpSetupPanel() {
                                 />
                                 <button
                                     onClick={() => copyJson(jsonValue)}
-                                    className="absolute right-2 top-2 z-10 rounded bg-surface-secondary p-2 text-secondary opacity-0 transition-all hover:text-primary group-hover:opacity-100"
+                                    className="absolute end-2 top-2 z-10 rounded bg-surface-secondary p-2 text-secondary opacity-0 transition-all hover:text-primary group-hover:opacity-100"
                                 >
                                     {copiedJson ? (
                                         <Check size={14} className="text-accent-success" />

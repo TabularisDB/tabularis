@@ -64,6 +64,7 @@ import {
     type GroupDropPosition,
 } from '@/utils/connections';
 import {fuzzyFilter} from '@/utils/fuzzy';
+import {isRtl, startEdge} from '@/utils/direction';
 import {useTeamShare} from '@/hooks/useTeamShare';
 import {
     countShared,
@@ -151,7 +152,7 @@ export const Connections = () => {
     const [isImportAppModalOpen, setIsImportAppModalOpen] = useState(false);
     const [isImportMenuOpen, setIsImportMenuOpen] = useState(false);
     const importMenuBtnRef = useRef<HTMLButtonElement>(null);
-    const [importMenuPos, setImportMenuPos] = useState({top: 0, right: 0});
+    const [importMenuPos, setImportMenuPos] = useState({top: 0, end: 0});
     const closeImportMenu = useCallback(() => setIsImportMenuOpen(false), []);
     useEscapeKey(isImportMenuOpen, closeImportMenu);
 
@@ -162,7 +163,7 @@ export const Connections = () => {
             const rect = importMenuBtnRef.current.getBoundingClientRect();
             setImportMenuPos({
                 top: rect.bottom + 8,
-                right: window.innerWidth - rect.right,
+                end: isRtl() ? rect.left : window.innerWidth - rect.right,
             });
         }
         setIsImportMenuOpen((v) => !v);
@@ -961,7 +962,7 @@ export const Connections = () => {
                 columns && columns !== 'none' && columns.trim().split(/\s+/).length > 1 ? 'x' : 'y';
             return {
                 id,
-                position: connectionDropZone(connEl.getBoundingClientRect(), x, y, axis),
+                position: connectionDropZone(connEl.getBoundingClientRect(), x, y, axis, isRtl()),
                 axis,
             };
         };
@@ -1119,7 +1120,7 @@ export const Connections = () => {
                     {subgroupInputFor === group.id && (
                         <div
                             className="flex items-center gap-2"
-                            style={{paddingLeft: 24 + indentPx}}
+                            style={{paddingInlineStart: 24 + indentPx}}
                         >
                             <FolderPlus size={12} className="text-accent-warning shrink-0" />
                             <input
@@ -1141,7 +1142,9 @@ export const Connections = () => {
                                         cancelInlineSubgroupInput();
                                     }
                                 }}
-                                placeholder="Subfolder name (use / for nested)"
+                                placeholder={t('groups.subfolderPlaceholder', {
+                                    defaultValue: 'Subfolder name (use / for nested)',
+                                })}
                                 autoFocus
                                 className="flex-1 px-2 py-1 bg-elevated border border-strong rounded text-sm text-primary placeholder:text-muted focus:border-accent-warning/70 focus:outline-none"
                             />
@@ -1169,7 +1172,7 @@ export const Connections = () => {
                                     ? 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3'
                                     : 'flex flex-col gap-1.5'
                             }
-                            style={{paddingLeft: 24 + indentPx + (depth + 1) * 20}}
+                            style={{paddingInlineStart: 24 + indentPx + (depth + 1) * 20}}
                         >
                             {groupConns.map((conn) =>
                                 mode === 'grid' ? (
@@ -1249,14 +1252,14 @@ export const Connections = () => {
             {/* ── Header ────────────────────────────────────────────────────────── */}
             <div className="relative flex items-center justify-between px-8 pt-7 pb-6 border-b border-default bg-elevated shrink-0 overflow-hidden">
                 {/* Decorative gradients */}
-                <div className="absolute top-0 right-0 w-72 h-full bg-gradient-to-bl from-accent-primary/10 via-accent-primary/3 to-transparent pointer-events-none" />
-                <div className="absolute top-0 right-0 w-32 h-full bg-gradient-to-l from-accent-primary/6 to-transparent pointer-events-none" />
+                <div className="absolute top-0 end-0 w-72 h-full bg-gradient-to-bl rtl:bg-gradient-to-br from-accent-primary/10 via-accent-primary/3 to-transparent pointer-events-none" />
+                <div className="absolute top-0 end-0 w-32 h-full bg-gradient-to-l rtl:bg-gradient-to-r from-accent-primary/6 to-transparent pointer-events-none" />
 
                 <div className="relative">
                     <div className="flex items-center gap-1.5 mb-2">
                         <Database size={12} className="text-accent" />
                         <span className="text-[10px] font-bold text-accent/80 uppercase tracking-[0.15em]">
-                            Database Manager
+                            {t('connections.eyebrow', {defaultValue: 'Database Manager'})}
                         </span>
                     </div>
                     <h1 className="text-xl font-bold text-primary tracking-tight">
@@ -1275,7 +1278,10 @@ export const Connections = () => {
                                 <span className="w-1 h-1 rounded-full bg-default" />
                                 <span className="flex items-center gap-1.5 text-xs text-accent-success">
                                     <span className="w-1.5 h-1.5 rounded-full bg-accent-success animate-pulse" />
-                                    {openCount} active
+                                    {t('connections.openCount', {
+                                        count: openCount,
+                                        defaultValue: '{{count}} active',
+                                    })}
                                 </span>
                             </>
                         )}
@@ -1292,7 +1298,7 @@ export const Connections = () => {
                         <div className="relative flex items-stretch shadow-lg shadow-accent-primary/20 rounded-xl">
                             <button
                                 onClick={() => openEditor(null)}
-                                className="flex items-center gap-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse pl-4 pr-3.5 py-2.5 rounded-l-xl font-semibold text-sm transition-colors duration-150"
+                                className="flex items-center gap-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse ps-4 pe-3.5 py-2.5 rounded-s-xl font-semibold text-sm transition-colors duration-150"
                             >
                                 <Plus size={15} />
                                 {t('connections.addConnection')}
@@ -1300,7 +1306,7 @@ export const Connections = () => {
                             <button
                                 ref={importMenuBtnRef}
                                 onClick={toggleImportMenu}
-                                className="flex items-center bg-accent-primary hover:bg-accent-primary/90 text-inverse px-2 rounded-r-xl border-l border-inverse/20 transition-colors duration-150"
+                                className="flex items-center bg-accent-primary hover:bg-accent-primary/90 text-inverse px-2 rounded-e-xl border-s border-inverse/20 transition-colors duration-150"
                                 title={t('connections.addConnection')}
                                 aria-haspopup="menu"
                                 aria-expanded={isImportMenuOpen}
@@ -1324,14 +1330,14 @@ export const Connections = () => {
                                         <div
                                             style={{
                                                 top: importMenuPos.top,
-                                                right: importMenuPos.right,
+                                                insetInlineEnd: importMenuPos.end,
                                             }}
                                             className="fixed z-[201] w-60 bg-elevated border border-strong rounded-xl shadow-2xl py-1 overflow-hidden"
                                         >
                                             <button
                                                 onClick={() => void handleCreateSqliteDatabase()}
                                                 disabled={isCreatingSqliteDatabase}
-                                                className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-secondary hover:text-primary hover:bg-surface-secondary disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-left"
+                                                className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-secondary hover:text-primary hover:bg-surface-secondary disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-start"
                                             >
                                                 {isCreatingSqliteDatabase ? (
                                                     <Loader2
@@ -1353,7 +1359,7 @@ export const Connections = () => {
                                                     setIsImportMenuOpen(false);
                                                     requestOpenDataFiles();
                                                 }}
-                                                className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-secondary hover:text-primary hover:bg-surface-secondary transition-colors text-left"
+                                                className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-secondary hover:text-primary hover:bg-surface-secondary transition-colors text-start"
                                             >
                                                 <FileSpreadsheet
                                                     size={15}
@@ -1371,7 +1377,7 @@ export const Connections = () => {
                                                             setIsImportMenuOpen(false);
                                                             setIsImportAppModalOpen(true);
                                                         }}
-                                                        className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-secondary hover:text-primary hover:bg-surface-secondary transition-colors text-left"
+                                                        className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-secondary hover:text-primary hover:bg-surface-secondary transition-colors text-start"
                                                     >
                                                         <FolderInput
                                                             size={15}
@@ -1426,7 +1432,7 @@ export const Connections = () => {
                         <button
                             onClick={(e) => {
                                 const r = e.currentTarget.getBoundingClientRect();
-                                setBulkMoveMenu({x: r.left, y: r.bottom + 4});
+                                setBulkMoveMenu({x: startEdge(r), y: r.bottom + 4});
                             }}
                             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-base border border-strong text-sm text-secondary hover:text-accent-warning hover:border-accent-warning/50 transition-colors"
                         >
@@ -1488,7 +1494,7 @@ export const Connections = () => {
                             <div className="w-20 h-20 rounded-2xl bg-elevated border border-default flex items-center justify-center shadow-sm">
                                 <Database size={32} className="text-muted" />
                             </div>
-                            <div className="absolute -bottom-1 -right-1 w-7 h-7 rounded-lg bg-accent-primary flex items-center justify-center shadow-lg">
+                            <div className="absolute -bottom-1 -end-1 w-7 h-7 rounded-lg bg-accent-primary flex items-center justify-center shadow-lg">
                                 <Plus size={14} className="text-inverse" />
                             </div>
                         </div>
@@ -1550,7 +1556,7 @@ export const Connections = () => {
                             <div className="relative flex-1">
                                 <Search
                                     size={14}
-                                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
+                                    className="absolute start-3.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
                                 />
                                 <input
                                     autoCorrect="off"
@@ -1561,12 +1567,12 @@ export const Connections = () => {
                                     value={search}
                                     onChange={(e) => setSearch(e.target.value)}
                                     placeholder={t('connections.searchPlaceholder')}
-                                    className="w-full pl-10 pr-9 py-2.5 bg-elevated border border-strong rounded-xl text-sm text-primary placeholder:text-muted focus:border-focus/70 focus:outline-none transition-colors"
+                                    className="w-full ps-10 pe-9 py-2.5 bg-elevated border border-strong rounded-xl text-sm text-primary placeholder:text-muted focus:border-focus/70 focus:outline-none transition-colors"
                                 />
                                 {search && (
                                     <button
                                         onClick={() => setSearch('')}
-                                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-primary transition-colors"
+                                        className="absolute end-3 top-1/2 -translate-y-1/2 text-muted hover:text-primary transition-colors"
                                     >
                                         <X size={13} />
                                     </button>
@@ -1723,7 +1729,7 @@ export const Connections = () => {
                                         <div
                                             className={clsx(
                                                 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3',
-                                                sortedGroups.length > 0 && 'pl-6',
+                                                sortedGroups.length > 0 && 'ps-6',
                                             )}
                                         >
                                             {filteredUngroupedConnections.map((conn) => (
@@ -1758,7 +1764,7 @@ export const Connections = () => {
                                         <div
                                             className={clsx(
                                                 'flex flex-col gap-1.5',
-                                                sortedGroups.length > 0 && 'pl-6',
+                                                sortedGroups.length > 0 && 'ps-6',
                                             )}
                                         >
                                             {filteredUngroupedConnections.map((conn) => (

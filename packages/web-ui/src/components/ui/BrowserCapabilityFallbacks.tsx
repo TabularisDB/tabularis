@@ -29,7 +29,7 @@ export function BrowserCapabilityFallbacks() {
 
     return (
         <div
-            className="fixed bottom-4 left-4 z-[125] flex max-w-[min(420px,calc(100vw-2rem))] flex-col gap-2"
+            className="fixed bottom-4 start-4 z-[125] flex max-w-[min(420px,calc(100vw-2rem))] flex-col gap-2"
             aria-live="polite"
             aria-atomic="false"
         >
@@ -63,7 +63,7 @@ export function BrowserCapabilityFallbacks() {
                                 rel="noopener noreferrer"
                                 className="break-all text-accent underline underline-offset-2 hover:text-accent/90"
                             >
-                                {fallback.url}
+                                <bdi>{fallback.url}</bdi>
                             </a>
                         )}
                     </div>

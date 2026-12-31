@@ -46,7 +46,7 @@ export const SidebarTriggerItem = ({
             onDoubleClick={() => onDoubleClick(trigger)}
             onContextMenu={handleContextMenu}
             className={clsx(
-                'flex items-center gap-1.5 pl-3 pr-3 py-1.5 text-sm cursor-pointer group select-none transition-colors border-l-2',
+                'flex items-center gap-1.5 ps-3 pe-3 py-1.5 text-sm cursor-pointer group select-none transition-colors border-s-2',
                 'text-secondary hover:bg-surface-secondary border-transparent hover:text-primary',
             )}
             title={badge || trigger.table_name}

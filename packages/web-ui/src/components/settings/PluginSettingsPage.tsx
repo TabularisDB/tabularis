@@ -36,6 +36,7 @@ interface PluginSettingsPageProps {
 }
 
 export function PluginSettingsPage({pluginId, onReady}: PluginSettingsPageProps) {
+    const {t} = useTranslation();
     const client = useTabularisClient();
     const {allDrivers} = useDrivers();
     const [manifest, setManifest] = useState<PluginManifest | undefined>(() =>
@@ -57,7 +58,7 @@ export function PluginSettingsPage({pluginId, onReady}: PluginSettingsPageProps)
     }, [loading, onReady]);
 
     if (loading) {
-        return <div className="text-sm text-muted py-4">Loading...</div>;
+        return <div className="text-sm text-muted py-4">{t('common.loading')}</div>;
     }
 
     return <PluginSettingsForm pluginId={pluginId} manifest={manifest} />;
@@ -488,7 +489,7 @@ function PluginSettingsForm({pluginId, manifest}: PluginSettingsFormProps) {
                                     {renderField(def)}
                                 </SettingRow>
                                 {errors[def.key] && (
-                                    <p className="text-xs text-accent-error -mt-2 mb-2 pl-0.5">
+                                    <p className="text-xs text-accent-error -mt-2 mb-2 ps-0.5">
                                         {errors[def.key]}
                                     </p>
                                 )}

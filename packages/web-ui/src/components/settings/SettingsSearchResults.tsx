@@ -40,7 +40,7 @@ export function SettingsSearchResults<T extends string>({
                                 key={entry.target}
                                 type="button"
                                 onClick={() => onOpen(id, entry)}
-                                className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left hover:bg-surface-secondary/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+                                className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-start hover:bg-surface-secondary/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
                             >
                                 <span className="min-w-0 flex-1">
                                     <span className="block text-sm text-primary">

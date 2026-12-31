@@ -20,7 +20,7 @@ interface AiExplainModalProps {
 }
 
 export const AiExplainModal = ({isOpen, onClose, query}: AiExplainModalProps) => {
-    const {i18n} = useTranslation();
+    const {i18n, t} = useTranslation();
     const {settings} = useSettings();
     const client = useTabularisClient();
     const resolvedLanguage = i18n.resolvedLanguage ?? i18n.language;
@@ -52,7 +52,7 @@ export const AiExplainModal = ({isOpen, onClose, query}: AiExplainModalProps) =>
 
     const handleExplain = async () => {
         if (!settings.aiProvider) {
-            setError('Please configure AI provider in Settings.');
+            setError(t('ai.configError'));
             return;
         }
 
@@ -88,7 +88,7 @@ export const AiExplainModal = ({isOpen, onClose, query}: AiExplainModalProps) =>
                 <div className="flex items-center justify-between p-4 border-b border-default">
                     <div className="flex items-center gap-2 text-primary font-medium">
                         <BookOpen size={18} className="text-accent" />
-                        <span>AI Query Explanation</span>
+                        <span>{t('ai.explainQuery')}</span>
                     </div>
                     <button
                         onClick={onClose}
@@ -102,14 +102,14 @@ export const AiExplainModal = ({isOpen, onClose, query}: AiExplainModalProps) =>
                 <div className="flex-1 overflow-y-auto p-6 space-y-6">
                     {!settings.aiProvider && (
                         <div className="bg-warning-bg border border-warning-border text-warning-text px-4 py-3 rounded text-sm">
-                            ⚠️ AI Provider not configured. Please go to Settings {'>'} AI.
+                            {t('ai.configRequired')}
                         </div>
                     )}
 
                     {/* Original Query */}
                     <div>
                         <div className="block text-xs font-semibold text-muted uppercase tracking-wider mb-2">
-                            Query
+                            {t('ai.queryLabel')}
                         </div>
                         <div className="h-32 border border-default rounded-lg overflow-hidden">
                             <MonacoEditor
@@ -132,13 +132,13 @@ export const AiExplainModal = ({isOpen, onClose, query}: AiExplainModalProps) =>
                     {/* Explanation */}
                     <div>
                         <div className="block text-xs font-semibold text-muted uppercase tracking-wider mb-2">
-                            Explanation
+                            {t('ai.explanationLabel')}
                         </div>
                         <div className="bg-base border border-strong rounded-lg p-4 min-h-[150px] text-sm text-secondary leading-relaxed break-words [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
                             {isLoading ? (
                                 <div className="flex items-center gap-2 text-muted">
                                     <Loader2 size={16} className="animate-spin" />
-                                    Generating explanation...
+                                    {t('ai.generatingExplanation')}
                                 </div>
                             ) : error ? (
                                 <div className="text-error-text whitespace-pre-wrap">{error}</div>
@@ -155,7 +155,7 @@ export const AiExplainModal = ({isOpen, onClose, query}: AiExplainModalProps) =>
                         onClick={onClose}
                         className="px-4 py-2 bg-surface-secondary hover:bg-surface-tertiary text-primary rounded-lg text-sm transition-colors"
                     >
-                        Close
+                        {t('common.close')}
                     </button>
                 </div>
             </div>

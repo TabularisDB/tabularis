@@ -276,7 +276,7 @@ function ChangelogSection({
                 {items.map((item, i) => (
                     <li
                         key={i}
-                        className={`text-sm text-secondary pl-5 relative break-words before:content-[''] before:absolute before:left-1.5 before:top-2 before:w-1.5 before:h-1.5 before:rounded-full ${dotColor}`}
+                        className={`text-sm text-secondary ps-5 relative break-words before:content-[''] before:absolute before:start-1.5 before:top-2 before:w-1.5 before:h-1.5 before:rounded-full ${dotColor}`}
                     >
                         <InlineMarkdown text={item} />
                     </li>

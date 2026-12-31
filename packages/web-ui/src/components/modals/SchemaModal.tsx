@@ -72,7 +72,11 @@ export const SchemaModal = ({isOpen, onClose, target}: SchemaModalProps) => {
                             <h2 className="text-lg font-semibold text-primary">
                                 {t('schema.title', {table: tableName})}
                             </h2>
-                            {schema && <p className="text-xs text-secondary font-mono">{schema}</p>}
+                            {schema && (
+                                <p className="text-xs text-secondary font-mono">
+                                    <bdi>{schema}</bdi>
+                                </p>
+                            )}
                             {tableComment && (
                                 <p className="mt-1 max-w-[700px] whitespace-pre-wrap text-xs text-secondary">
                                     {tableComment}
@@ -98,7 +102,7 @@ export const SchemaModal = ({isOpen, onClose, target}: SchemaModalProps) => {
                     ) : error ? (
                         <div className="p-6 text-error-text text-sm text-center">{error}</div>
                     ) : (
-                        <table className="w-full text-left border-collapse select-text selection:bg-accent-primary! selection:text-inverse!">
+                        <table className="w-full text-start border-collapse select-text selection:bg-accent-primary! selection:text-inverse!">
                             <thead className="bg-base sticky top-0">
                                 <tr>
                                     <th className="px-4 py-2.5 text-[10px] uppercase font-bold text-muted border-b border-strong">

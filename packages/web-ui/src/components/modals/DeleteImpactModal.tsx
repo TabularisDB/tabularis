@@ -204,7 +204,7 @@ export const DeleteImpactModal = ({
                                         <span className={ACTION_TONE[total.action]}>
                                             {t(ACTION_LABEL[total.action])}
                                         </span>
-                                        <span className="text-primary font-mono ml-2">
+                                        <span className="text-primary font-mono ms-2">
                                             {total.rows.toLocaleString()}
                                         </span>
                                     </li>
@@ -216,25 +216,25 @@ export const DeleteImpactModal = ({
                                         <tr>
                                             <th
                                                 scope="col"
-                                                className="text-left font-medium text-secondary px-3 py-2"
+                                                className="text-start font-medium text-secondary px-3 py-2"
                                             >
                                                 {t('editor.deleteImpact.colTable')}
                                             </th>
                                             <th
                                                 scope="col"
-                                                className="text-left font-medium text-secondary px-3 py-2"
+                                                className="text-start font-medium text-secondary px-3 py-2"
                                             >
                                                 {t('editor.deleteImpact.colReferences')}
                                             </th>
                                             <th
                                                 scope="col"
-                                                className="text-right font-medium text-secondary px-3 py-2"
+                                                className="text-end font-medium text-secondary px-3 py-2"
                                             >
                                                 {t('editor.deleteImpact.colRows')}
                                             </th>
                                             <th
                                                 scope="col"
-                                                className="text-left font-medium text-secondary px-3 py-2"
+                                                className="text-start font-medium text-secondary px-3 py-2"
                                             >
                                                 {t('editor.deleteImpact.colEffect')}
                                             </th>
@@ -250,7 +250,7 @@ export const DeleteImpactModal = ({
                                                     {impactTableName(entry)}
                                                     {entry.cycle && (
                                                         <span
-                                                            className="ml-1 text-muted"
+                                                            className="ms-1 text-muted"
                                                             aria-hidden="true"
                                                         >
                                                             ↺
@@ -258,9 +258,9 @@ export const DeleteImpactModal = ({
                                                     )}
                                                 </td>
                                                 <td className="px-3 py-1.5 font-mono text-secondary whitespace-nowrap">
-                                                    {`(${entry.columns.join(', ')}) → ${entry.via}`}
+                                                    <bdi>{`(${entry.columns.join(', ')}) → ${entry.via}`}</bdi>
                                                 </td>
-                                                <td className="px-3 py-1.5 font-mono text-primary text-right">
+                                                <td className="px-3 py-1.5 font-mono text-primary text-end">
                                                     {entry.rows.toLocaleString()}
                                                 </td>
                                                 <td

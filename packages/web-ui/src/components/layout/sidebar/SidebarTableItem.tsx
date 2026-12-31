@@ -228,7 +228,7 @@ const SidebarTableItemImpl = ({
                 onDoubleClick={() => onTableDoubleClick(table.name)}
                 onContextMenu={(e) => handleContextMenu(e, 'table', table.name)}
                 className={clsx(
-                    'flex items-center gap-1 pl-1 pr-3 py-1.5 text-sm cursor-pointer group select-none transition-colors border-l-2 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+                    'flex items-center gap-1 ps-1 pe-3 py-1.5 text-sm cursor-pointer group select-none transition-colors border-s-2 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
                     activeTable === table.name
                         ? 'bg-[color-mix(in_srgb,var(--accent-primary)_20%,transparent)] text-accent border-focus'
                         : 'text-secondary hover:bg-surface-secondary border-transparent hover:text-primary',
@@ -285,7 +285,7 @@ const SidebarTableItemImpl = ({
                 )}
             </div>
             {isExpanded && (
-                <div className="ml-[22px] border-l border-default">
+                <div className="ms-[22px] border-s border-default">
                     {isLoading ? (
                         <div className="flex items-center gap-2 p-2 text-xs text-muted">
                             <Loader2 size={12} className="animate-spin" />
@@ -296,7 +296,7 @@ const SidebarTableItemImpl = ({
                             {/* Columns Folder */}
                             <div className="flex flex-col">
                                 <button
-                                    className="flex items-center gap-2 px-2 py-1 text-xs text-muted hover:text-secondary w-full text-left select-none"
+                                    className="flex items-center gap-2 px-2 py-1 text-xs text-muted hover:text-secondary w-full text-start select-none"
                                     aria-expanded={expandColumns}
                                     onClick={(e) => {
                                         e.stopPropagation();
@@ -309,12 +309,12 @@ const SidebarTableItemImpl = ({
                                 >
                                     <Folder size={12} className="text-accent/70" />
                                     <span>{t('sidebar.columns')}</span>
-                                    <span className="ml-auto text-[10px] opacity-50">
+                                    <span className="ms-auto text-[10px] opacity-50">
                                         {columns.length}
                                     </span>
                                 </button>
                                 {expandColumns && (
-                                    <div className="ml-4 border-l border-default/50">
+                                    <div className="ms-4 border-s border-default/50">
                                         {columns.map((col) => (
                                             <SidebarColumnItem
                                                 key={col.name}
@@ -339,7 +339,7 @@ const SidebarTableItemImpl = ({
                             {keys.length > 0 && (
                                 <div className="flex flex-col">
                                     <button
-                                        className="flex items-center gap-2 px-2 py-1 text-xs text-muted hover:text-secondary w-full text-left select-none"
+                                        className="flex items-center gap-2 px-2 py-1 text-xs text-muted hover:text-secondary w-full text-start select-none"
                                         aria-expanded={expandKeys}
                                         onClick={(e) => {
                                             e.stopPropagation();
@@ -348,12 +348,12 @@ const SidebarTableItemImpl = ({
                                     >
                                         <Folder size={12} className="text-accent-warning/70" />
                                         <span>{t('sidebar.keys')}</span>
-                                        <span className="ml-auto text-[10px] opacity-50">
+                                        <span className="ms-auto text-[10px] opacity-50">
                                             {keys.length}
                                         </span>
                                     </button>
                                     {expandKeys && (
-                                        <div className="ml-4 border-l border-default/50">
+                                        <div className="ms-4 border-s border-default/50">
                                             {keys.map((k) => (
                                                 <div
                                                     key={k.name}
@@ -394,11 +394,11 @@ const SidebarTableItemImpl = ({
                                 >
                                     <Folder size={12} className="text-accent-secondary/70" />
                                     <span>{t('sidebar.foreignKeys')}</span>
-                                    <span className="ml-auto text-[10px] opacity-50">
+                                    <span className="ms-auto text-[10px] opacity-50">
                                         {foreignKeys.length}
                                     </span>
                                 </div>
-                                <div className="ml-4 border-l border-default/50">
+                                <div className="ms-4 border-s border-default/50">
                                     {Array.from(
                                         new Map(foreignKeys.map((fk) => [fk.name, fk])).values(),
                                     ).map((fk) => (

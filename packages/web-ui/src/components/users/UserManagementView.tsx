@@ -101,7 +101,7 @@ function ScopeCard({
                     <Table2 size={13} className="text-muted shrink-0" />
                 )}
                 <span className="text-xs font-semibold text-primary truncate">{title}</span>
-                <div className="ml-auto flex items-center gap-2">
+                <div className="ms-auto flex items-center gap-2">
                     {dirty && (
                         <button
                             onClick={() => setChecked(new Set(original))}
@@ -495,12 +495,12 @@ export function UserManagementView({connectionId, isActive}: Props) {
     return (
         <div className="flex-1 flex min-h-0 overflow-hidden bg-base">
             {/* Left: account list */}
-            <div className="w-72 shrink-0 border-r border-default flex flex-col min-h-0">
+            <div className="w-72 shrink-0 border-e border-default flex flex-col min-h-0">
                 <div className="flex items-center gap-2 p-2 border-b border-default">
                     <div className="relative flex-1">
                         <Search
                             size={12}
-                            className="absolute left-2 top-1/2 -translate-y-1/2 text-muted"
+                            className="absolute start-2 top-1/2 -translate-y-1/2 text-muted"
                         />
                         <input
                             autoCorrect="off"
@@ -511,7 +511,7 @@ export function UserManagementView({connectionId, isActive}: Props) {
                             onChange={(e) => setFilter(e.target.value)}
                             placeholder={t('userManagement.filterPlaceholder')}
                             spellCheck={false}
-                            className="w-full pl-7 pr-2 py-1.5 bg-elevated border border-strong rounded-md text-xs text-primary placeholder:text-muted focus:border-focus focus:outline-none"
+                            className="w-full ps-7 pe-2 py-1.5 bg-elevated border border-strong rounded-md text-xs text-primary placeholder:text-muted focus:border-focus focus:outline-none"
                         />
                     </div>
                     <button
@@ -555,7 +555,7 @@ export function UserManagementView({connectionId, isActive}: Props) {
                                     setChangingPassword(false);
                                 }}
                                 className={clsx(
-                                    'w-full flex items-center gap-2 px-3 py-1.5 text-left transition-colors',
+                                    'w-full flex items-center gap-2 px-3 py-1.5 text-start transition-colors',
                                     isSel
                                         ? 'bg-accent-primary/15 text-primary'
                                         : 'text-secondary hover:bg-surface-secondary',
@@ -563,8 +563,12 @@ export function UserManagementView({connectionId, isActive}: Props) {
                             >
                                 <UserRound size={13} className="text-muted shrink-0" />
                                 <span className="text-xs truncate flex-1">
-                                    {u.user}
-                                    {supportsHost && <span className="text-muted">@{u.host}</span>}
+                                    <bdi>
+                                        {u.user}
+                                        {supportsHost && (
+                                            <span className="text-muted">@{u.host}</span>
+                                        )}
+                                    </bdi>
                                 </span>
                                 {u.can_login === false && (
                                     <span className="text-[10px] px-1 py-0.5 rounded bg-surface-secondary text-muted shrink-0">
@@ -605,7 +609,7 @@ export function UserManagementView({connectionId, isActive}: Props) {
                                 <X size={13} />
                             </button>
                         </div>
-                        <div className="flex items-center gap-2 max-w-md">
+                        <div dir="ltr" className="flex items-center gap-2 max-w-md">
                             <input
                                 autoCorrect="off"
                                 autoCapitalize="off"
@@ -773,10 +777,12 @@ export function UserManagementView({connectionId, isActive}: Props) {
                         {/* Header + account actions */}
                         <div className="flex items-center gap-3 flex-wrap">
                             <h2 className="text-base font-semibold text-primary">
-                                {selected.user}
-                                {supportsHost && (
-                                    <span className="text-muted">@{selected.host}</span>
-                                )}
+                                <bdi>
+                                    {selected.user}
+                                    {supportsHost && (
+                                        <span className="text-muted">@{selected.host}</span>
+                                    )}
+                                </bdi>
                             </h2>
                             {selected.can_login === false && (
                                 <span className="text-[11px] px-1.5 py-0.5 rounded bg-surface-secondary text-muted">
@@ -793,7 +799,7 @@ export function UserManagementView({connectionId, isActive}: Props) {
                                     <Lock size={11} /> {t('userManagement.locked')}
                                 </span>
                             )}
-                            <div className="flex items-center gap-1 ml-auto">
+                            <div className="flex items-center gap-1 ms-auto">
                                 <button
                                     onClick={() => {
                                         setChangingPassword((v) => !v);
@@ -849,7 +855,7 @@ export function UserManagementView({connectionId, isActive}: Props) {
                                 {busy && <Loader2 size={13} className="animate-spin text-muted" />}
                                 <button
                                     onClick={() => setAddingScope((v) => !v)}
-                                    className="ml-auto flex items-center gap-1 text-[11px] text-accent transition-colors"
+                                    className="ms-auto flex items-center gap-1 text-[11px] text-accent transition-colors"
                                 >
                                     <Plus size={11} />
                                     {t('userManagement.addScope')}

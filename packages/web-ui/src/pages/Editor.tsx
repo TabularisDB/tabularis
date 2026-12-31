@@ -360,6 +360,7 @@ import {
 } from '@/utils/sqlFile';
 import {RelatedRecordsPanel} from '@/components/ui/RelatedRecordsPanel';
 import {getTabScrollState, getAdjacentTabIndex, isFocusedPane} from '@/utils/tabScroll';
+import {isRtl} from '@/utils/direction';
 import {computeAutoScrollSpeed} from '@/utils/notebookDnd';
 import {buildExportFileName} from '@/utils/exportFileName';
 import clsx from 'clsx';
@@ -1487,18 +1488,23 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         stopTabAutoScroll();
     }, [stopTabAutoScroll]);
 
-    // Pixel offset of the insertion line for a gap: the leading edge (left, or top for
-    // vertical tabs) of the tab after it, or the trailing edge of the last tab.
+    // Pixel offset of the insertion line for a gap: the leading edge (left, right
+    // in right-to-left layouts, or top for vertical tabs) of the tab after it, or the
+    // trailing edge of the last tab.
     const tabGapOffset = useCallback(
         (gap: number): number => {
             const tabEls = Array.from(
                 tabScrollRef.current?.querySelectorAll<HTMLElement>('[data-tab-id]') ?? [],
             );
-            const start = (el: HTMLElement) => (verticalTabs ? el.offsetTop : el.offsetLeft);
+            const edges = (el: HTMLElement) => {
+                if (verticalTabs) return [el.offsetTop, el.offsetTop + el.offsetHeight];
+                const sides = [el.offsetLeft, el.offsetLeft + el.offsetWidth];
+                return isRtl() ? sides.reverse() : sides;
+            };
             const next = tabEls[gap];
-            if (next) return start(next);
+            if (next) return edges(next)[0];
             const last = tabEls.at(-1);
-            return last ? start(last) + (verticalTabs ? last.offsetHeight : last.offsetWidth) : 0;
+            return last ? edges(last)[1] : 0;
         },
         [verticalTabs],
     );
@@ -1513,7 +1519,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const rect = e.currentTarget.getBoundingClientRect();
             const after = verticalTabs
                 ? e.clientY > rect.top + rect.height / 2
-                : e.clientX > rect.left + rect.width / 2;
+                : e.clientX > rect.left + rect.width / 2 !== isRtl();
             const gap = clampTabGap(tabs, dragTabId, after ? index + 1 : index);
             setDropPos(gap);
             setDropIndicatorOffset(tabGapOffset(gap));
@@ -5532,7 +5538,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         } catch (err) {
             console.error('Failed to create new row:', err);
             showAlert(t('editor.failedCreateRow') + String(err), {
-                title: t('general.error'),
+                title: t('common.error'),
                 kind: 'error',
             });
         }
@@ -6576,7 +6582,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         }
         editor.addAction({
             id: 'run-selection',
-            label: 'Execute Selection',
+            label: t('editor.executeSelection', {defaultValue: 'Execute Selection'}),
             contextMenuGroupId: 'navigation',
             contextMenuOrder: 1.5,
             run: (ed) => {
@@ -7290,7 +7296,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     return (
         <div
             ref={editorRootRef}
-            className={clsx('relative flex flex-col h-full bg-base', verticalTabs && 'pl-56')}
+            className={clsx('relative flex flex-col h-full bg-base', verticalTabs && 'ps-56')}
         >
             {commandPaletteScopeBridge}
             {/* Tab Bar — tinted with the active connection's accent color */}
@@ -7298,7 +7304,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 className={clsx(
                     'flex bg-elevated shrink-0',
                     verticalTabs
-                        ? 'absolute left-0 top-0 bottom-0 z-20 w-56 flex-col border-r border-default'
+                        ? 'absolute start-0 top-0 bottom-0 z-20 w-56 flex-col border-e border-default'
                         : 'items-center border-b border-default h-9',
                 )}
                 style={
@@ -7308,7 +7314,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                               // border so the bar reads as part of the active connection.
                               backgroundImage: `linear-gradient(${tabBarAccent}30, ${tabBarAccent}20)`,
                               ...(verticalTabs
-                                  ? {borderRightColor: `${tabBarAccent}50`}
+                                  ? {borderInlineEndColor: `${tabBarAccent}50`}
                                   : {borderBottomColor: `${tabBarAccent}50`}),
                           }
                         : undefined
@@ -7319,14 +7325,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         <button
                             onClick={() => scrollTabs('left')}
                             disabled={!canScrollLeft}
-                            className="flex items-center justify-center w-7 h-full text-muted border-r border-default shrink-0 transition-colors disabled:opacity-30 disabled:cursor-not-allowed hover:enabled:text-primary hover:enabled:bg-surface-secondary"
+                            className="flex items-center justify-center w-7 h-full text-muted border-e border-default shrink-0 transition-colors disabled:opacity-30 disabled:cursor-not-allowed hover:enabled:text-primary hover:enabled:bg-surface-secondary"
                         >
                             <ChevronLeft size={14} />
                         </button>
                         <button
                             onClick={() => scrollTabs('right')}
                             disabled={!canScrollRight}
-                            className="flex items-center justify-center w-7 h-full text-muted border-r border-default shrink-0 transition-colors disabled:opacity-30 disabled:cursor-not-allowed hover:enabled:text-primary hover:enabled:bg-surface-secondary"
+                            className="flex items-center justify-center w-7 h-full text-muted border-e border-default shrink-0 transition-colors disabled:opacity-30 disabled:cursor-not-allowed hover:enabled:text-primary hover:enabled:bg-surface-secondary"
                         >
                             <ChevronRight size={14} />
                         </button>
@@ -7387,7 +7393,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 'flex items-center gap-2 px-3 cursor-pointer text-xs transition-all duration-150 group relative select-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
                                 verticalTabs
                                     ? 'h-8 w-full shrink-0 border-b border-default'
-                                    : 'h-full border-r border-default min-w-[140px] max-w-[220px]',
+                                    : 'h-full border-e border-default min-w-[140px] max-w-[220px]',
                                 activeTabId === tab.id
                                     ? 'bg-base text-primary font-medium'
                                     : 'text-muted hover:bg-[var(--tab-hover)] hover:text-secondary',
@@ -7410,8 +7416,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 <div
                                     className={
                                         verticalTabs
-                                            ? 'absolute top-0 bottom-0 left-0 w-[2px] rounded-r-sm'
-                                            : 'absolute top-0 left-0 right-0 h-[2px] rounded-b-sm'
+                                            ? 'absolute top-0 bottom-0 start-0 w-[2px] rounded-e-sm'
+                                            : 'absolute top-0 start-0 end-0 h-[2px] rounded-b-sm'
                                     }
                                     style={{
                                         backgroundColor: `${tabTint(80)}`,
@@ -7547,7 +7553,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             </button>
                             {tab.isLoading && (
                                 <div
-                                    className="absolute bottom-0 left-0 h-0.5 w-full animate-pulse"
+                                    className="absolute bottom-0 start-0 h-0.5 w-full animate-pulse"
                                     style={{
                                         backgroundImage: `linear-gradient(90deg, transparent, ${tabAccentColor}, transparent)`,
                                     }}
@@ -7559,7 +7565,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         <div
                             className={clsx(
                                 'absolute pointer-events-none z-10',
-                                verticalTabs ? 'left-0 right-0 h-0.5' : 'top-0 bottom-0 w-0.5',
+                                verticalTabs ? 'start-0 end-0 h-0.5' : 'top-0 bottom-0 w-0.5',
                             )}
                             style={{
                                 ...(verticalTabs
@@ -7574,7 +7580,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 <div
                     className={
                         verticalTabs
-                            ? 'order-first flex h-9 shrink-0 border-b border-default [&>:first-child]:border-l-0'
+                            ? 'order-first flex h-9 shrink-0 border-b border-default [&>:first-child]:border-s-0'
                             : 'contents'
                     }
                 >
@@ -7586,21 +7592,21 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             })
                         }
                         data-new-console
-                        className="flex items-center justify-center w-9 h-full text-muted hover:text-primary hover:bg-surface-secondary border-l border-default transition-colors shrink-0"
+                        className="flex items-center justify-center w-9 h-full text-muted hover:text-primary hover:bg-surface-secondary border-s border-default transition-colors shrink-0"
                         title={t('editor.newConsole')}
                     >
                         <Plus size={16} />
                     </button>
                     <button
                         onClick={handleOpenSqlFile}
-                        className="flex items-center justify-center w-9 h-full text-accent-info hover:text-primary hover:bg-surface-secondary border-l border-default transition-colors shrink-0"
+                        className="flex items-center justify-center w-9 h-full text-accent-info hover:text-primary hover:bg-surface-secondary border-s border-default transition-colors shrink-0"
                         title={t('editor.openSqlFile')}
                     >
                         <FolderOpen size={16} />
                     </button>
                     <button
                         onClick={() => addTab({type: 'query_builder'})}
-                        className="flex items-center justify-center w-9 h-full text-accent-secondary hover:text-primary hover:bg-surface-secondary border-l border-default transition-colors shrink-0"
+                        className="flex items-center justify-center w-9 h-full text-accent-secondary hover:text-primary hover:bg-surface-secondary border-s border-default transition-colors shrink-0"
                         title={t('editor.newVisualQuery')}
                     >
                         <Network size={16} />
@@ -7620,7 +7626,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 ...(isMultiDb ? {schema: selectedDatabases[0]} : {}),
                             });
                         }}
-                        className="flex items-center justify-center w-9 h-full text-accent-warning hover:text-primary hover:bg-surface-secondary border-l border-default transition-colors shrink-0"
+                        className="flex items-center justify-center w-9 h-full text-accent-warning hover:text-primary hover:bg-surface-secondary border-s border-default transition-colors shrink-0"
                         title={t('editor.newNotebook')}
                     >
                         <BookOpen size={16} />
@@ -7634,7 +7640,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
           the container creates a stacking context that would otherwise paint
           below later siblings. */}
             {!isNotebookTab && !isUsersTab && !isSessionsTab && !isPluginWorkspaceTab && (
-                <div className="@container relative z-40 flex items-center py-2 pl-2 pr-3 border-b border-default bg-elevated gap-1.5 @[560px]:gap-2 h-[50px]">
+                <div className="@container relative z-40 flex items-center py-2 ps-2 pe-3 border-b border-default bg-elevated gap-1.5 @[560px]:gap-2 h-[50px]">
                     {!activeTab.readOnly && activeTab.isLoading ? (
                         <button
                             onClick={stopQuery}
@@ -7655,7 +7661,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 title={runTitle}
                                 className={clsx(
                                     'flex items-center gap-2 px-3 py-1.5 text-on-accent-success text-sm font-medium disabled:opacity-50 hover:brightness-110',
-                                    isTableTab ? 'rounded' : 'rounded-l',
+                                    isTableTab ? 'rounded' : 'rounded-s',
                                 )}
                             >
                                 <Play size={16} fill="currentColor" /> {runLabel}
@@ -7666,20 +7672,20 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     <button
                                         onClick={handleRunDropdownToggle}
                                         disabled={!activeConnectionId}
-                                        className="px-1.5 py-1.5 text-on-accent-success rounded-r hover:brightness-110 disabled:opacity-50"
+                                        className="px-1.5 py-1.5 text-on-accent-success rounded-e hover:brightness-110 disabled:opacity-50"
                                     >
                                         <ChevronDown size={14} />
                                     </button>
 
                                     {isRunDropdownOpen && (
-                                        <div className="absolute top-full left-0 mt-1 w-80 max-w-[calc(100cqw-1rem)] bg-surface-secondary border border-strong rounded shadow-xl z-50 flex flex-col py-1 max-h-80 overflow-y-auto">
+                                        <div className="absolute top-full start-0 mt-1 w-80 max-w-[calc(100cqw-1rem)] bg-surface-secondary border border-strong rounded shadow-xl z-50 flex flex-col py-1 max-h-80 overflow-y-auto">
                                             {dropdownQueries.length > 1 && (
                                                 <button
                                                     onClick={() => {
                                                         handleRunAll();
                                                         setIsRunDropdownOpen(false);
                                                     }}
-                                                    className="flex items-center gap-2 text-left px-4 py-2 text-xs font-medium text-secondary hover:text-primary hover:bg-surface-tertiary/50 border-b border-strong transition-colors"
+                                                    className="flex items-center gap-2 text-start px-4 py-2 text-xs font-medium text-secondary hover:text-primary hover:bg-surface-tertiary/50 border-b border-strong transition-colors"
                                                 >
                                                     <Play
                                                         size={12}
@@ -7706,7 +7712,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                     runQuery(q, 1);
                                                                     setIsRunDropdownOpen(false);
                                                                 }}
-                                                                className="text-left px-4 py-2 text-xs font-mono text-secondary hover:text-primary flex-1 truncate"
+                                                                className="text-start rtl:text-right px-4 py-2 text-xs font-mono text-secondary hover:text-primary flex-1 truncate"
                                                                 title={q}
                                                             >
                                                                 {label}
@@ -7720,7 +7726,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                         sql: q,
                                                                     });
                                                                 }}
-                                                                className="p-2 text-muted hover:text-primary hover:bg-surface transition-colors mr-1 rounded shrink-0 opacity-0 group-hover:opacity-100"
+                                                                className="p-2 text-muted hover:text-primary hover:bg-surface transition-colors me-1 rounded shrink-0 opacity-0 group-hover:opacity-100"
                                                                 title={t('editor.saveThisQuery')}
                                                             >
                                                                 <Save size={14} />
@@ -7815,7 +7821,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             ? `${t('editor.saveSqlFile')} (${isMac ? '⌘S' : 'Ctrl+S'})\n${activeTab.sourceFilePath}`
                                             : t('editor.saveSqlFileAs')
                                     }
-                                    className="flex items-center gap-2 px-2 @[640px]:px-3 py-1.5 rounded-l text-primary enabled:hover:bg-surface disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                                    className="flex items-center gap-2 px-2 @[640px]:px-3 py-1.5 rounded-s text-primary enabled:hover:bg-surface disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                                 >
                                     <Save size={16} />
                                     <span className="hidden @[640px]:inline whitespace-nowrap">
@@ -7836,7 +7842,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     aria-label={t('editor.saveOptions')}
                                     title={t('editor.saveOptions')}
                                     className={clsx(
-                                        'px-1.5 py-1.5 rounded-r text-primary hover:bg-surface transition-colors',
+                                        'px-1.5 py-1.5 rounded-e text-primary hover:bg-surface transition-colors',
                                         isSaveMenuOpen && 'bg-surface',
                                     )}
                                 >
@@ -7852,7 +7858,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             {isSaveMenuOpen && (
                                 <div
                                     role="menu"
-                                    className="absolute top-full left-0 mt-1 w-64 max-w-[calc(100cqw-1rem)] bg-surface-secondary border border-strong rounded shadow-xl z-50 flex flex-col py-1 overflow-hidden"
+                                    className="absolute top-full start-0 mt-1 w-64 max-w-[calc(100cqw-1rem)] bg-surface-secondary border border-strong rounded shadow-xl z-50 flex flex-col py-1 overflow-hidden"
                                 >
                                     <button
                                         role="menuitem"
@@ -7861,7 +7867,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             handleSaveSqlFile(activeTab);
                                         }}
                                         disabled={!canSaveSqlFile(activeTab)}
-                                        className="flex items-center gap-2.5 text-left px-3 py-2 text-sm text-secondary enabled:hover:bg-surface-tertiary/50 enabled:hover:text-primary disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                                        className="flex items-center gap-2.5 text-start px-3 py-2 text-sm text-secondary enabled:hover:bg-surface-tertiary/50 enabled:hover:text-primary disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                                     >
                                         <Save size={14} className="shrink-0 opacity-80" />
                                         <span className="flex-1 min-w-0 flex flex-col">
@@ -7884,7 +7890,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             setIsSaveMenuOpen(false);
                                             handleSaveSqlFile(activeTab, true);
                                         }}
-                                        className="flex items-center gap-2.5 text-left px-3 py-2 text-sm text-secondary hover:bg-surface-tertiary/50 hover:text-primary transition-colors"
+                                        className="flex items-center gap-2.5 text-start px-3 py-2 text-sm text-secondary hover:bg-surface-tertiary/50 hover:text-primary transition-colors"
                                     >
                                         <SaveAll size={14} className="shrink-0 opacity-80" />
                                         <span className="flex-1">{t('editor.saveFileAs')}</span>
@@ -7901,7 +7907,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             });
                                         }}
                                         disabled={!activeTab.query?.trim()}
-                                        className="flex items-center gap-2.5 text-left px-3 py-2 text-sm text-secondary enabled:hover:bg-surface-tertiary/50 enabled:hover:text-primary disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                                        className="flex items-center gap-2.5 text-start px-3 py-2 text-sm text-secondary enabled:hover:bg-surface-tertiary/50 enabled:hover:text-primary disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                                     >
                                         <Bookmark size={14} className="shrink-0 opacity-80" />
                                         <span className="flex-1">
@@ -7913,7 +7919,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         </div>
                     )}
 
-                    <div ref={exportMenuRef} className="relative ml-auto shrink-0">
+                    <div ref={exportMenuRef} className="relative ms-auto shrink-0">
                         <button
                             onClick={() => setExportMenuOpen(!exportMenuOpen)}
                             disabled={!canExportActiveResult}
@@ -7942,7 +7948,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         {exportMenuOpen && (
                             <div
                                 role="menu"
-                                className="absolute top-full right-0 mt-1 min-w-44 w-max max-w-[calc(100cqw-1rem)] bg-elevated border border-strong rounded-md shadow-xl z-50 flex flex-col py-1 overflow-hidden"
+                                className="absolute top-full end-0 mt-1 min-w-44 w-max max-w-[calc(100cqw-1rem)] bg-elevated border border-strong rounded-md shadow-xl z-50 flex flex-col py-1 overflow-hidden"
                             >
                                 {showExportScope && (
                                     <div
@@ -7980,7 +7986,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     type="button"
                                     role="menuitem"
                                     onClick={handleExportCSV}
-                                    className="flex items-center gap-2.5 text-left px-3 py-2 text-sm text-secondary hover:bg-accent-primary/15 hover:text-accent transition-colors whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                                    className="flex items-center gap-2.5 text-start px-3 py-2 text-sm text-secondary hover:bg-accent-primary/15 hover:text-accent transition-colors whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                                 >
                                     <FileText size={14} className="shrink-0 opacity-80" />
                                     <span className="flex-1">CSV</span>
@@ -7990,7 +7996,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     type="button"
                                     role="menuitem"
                                     onClick={handleExportJSON}
-                                    className="flex items-center gap-2.5 text-left px-3 py-2 text-sm text-secondary hover:bg-accent-primary/15 hover:text-accent transition-colors whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                                    className="flex items-center gap-2.5 text-start px-3 py-2 text-sm text-secondary hover:bg-accent-primary/15 hover:text-accent transition-colors whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                                 >
                                     <FileJson size={14} className="shrink-0 opacity-80" />
                                     <span className="flex-1">JSON</span>
@@ -8000,7 +8006,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     type="button"
                                     role="menuitem"
                                     onClick={handleExportNDJSON}
-                                    className="flex items-center gap-2.5 text-left px-3 py-2 text-sm text-secondary hover:bg-accent-primary/15 hover:text-accent transition-colors whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                                    className="flex items-center gap-2.5 text-start px-3 py-2 text-sm text-secondary hover:bg-accent-primary/15 hover:text-accent transition-colors whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                                 >
                                     <FileJson size={14} className="shrink-0 opacity-80" />
                                     <span className="flex-1">NDJSON</span>
@@ -8010,7 +8016,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     type="button"
                                     role="menuitem"
                                     onClick={handleExportMarkdown}
-                                    className="flex items-center gap-2.5 text-left px-3 py-2 text-sm text-secondary hover:bg-accent-primary/15 hover:text-accent transition-colors whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                                    className="flex items-center gap-2.5 text-start px-3 py-2 text-sm text-secondary hover:bg-accent-primary/15 hover:text-accent transition-colors whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                                 >
                                     <FileText size={14} className="shrink-0 opacity-80" />
                                     <span className="flex-1">Markdown</span>
@@ -8020,7 +8026,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     type="button"
                                     role="menuitem"
                                     onClick={handleExportHtml}
-                                    className="flex items-center gap-2.5 text-left px-3 py-2 text-sm text-secondary hover:bg-accent-primary/15 hover:text-accent transition-colors whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                                    className="flex items-center gap-2.5 text-start px-3 py-2 text-sm text-secondary hover:bg-accent-primary/15 hover:text-accent transition-colors whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                                 >
                                     <FileCode size={14} className="shrink-0 opacity-80" />
                                     <span className="flex-1">HTML</span>
@@ -8030,7 +8036,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     type="button"
                                     role="menuitem"
                                     onClick={handleExportXlsx}
-                                    className="flex items-center gap-2.5 text-left px-3 py-2 text-sm text-secondary hover:bg-accent-primary/15 hover:text-accent transition-colors whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                                    className="flex items-center gap-2.5 text-start px-3 py-2 text-sm text-secondary hover:bg-accent-primary/15 hover:text-accent transition-colors whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                                 >
                                     <FileSpreadsheet size={14} className="shrink-0 opacity-80" />
                                     <span className="flex-1">Excel</span>
@@ -8040,7 +8046,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         )}
                     </div>
                     {!isTableTab && isMultiDb && activeTab.type !== 'query_builder' && (
-                        <div ref={dbDropdownRef} className="relative ml-1 @[560px]:ml-2 shrink-0">
+                        <div ref={dbDropdownRef} className="relative ms-1 @[560px]:ms-2 shrink-0">
                             <button
                                 onClick={() => setIsDbDropdownOpen((v) => !v)}
                                 className="flex items-center gap-1.5 px-2 py-1 bg-surface-secondary border border-strong rounded text-xs text-primary hover:bg-surface transition-colors h-[30px]"
@@ -8053,7 +8059,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 <ChevronDown size={12} className="text-muted shrink-0" />
                             </button>
                             {isDbDropdownOpen && (
-                                <div className="absolute top-full right-0 mt-1 min-w-[140px] max-w-[calc(100cqw-1rem)] max-h-[280px] overflow-y-auto bg-surface-secondary border border-strong rounded shadow-xl z-50 flex flex-col py-1">
+                                <div className="absolute top-full end-0 mt-1 min-w-[140px] max-w-[calc(100cqw-1rem)] max-h-[280px] overflow-y-auto bg-surface-secondary border border-strong rounded shadow-xl z-50 flex flex-col py-1">
                                     {selectedDatabases.map((db) => (
                                         <button
                                             key={db}
@@ -8062,7 +8068,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 setIsDbDropdownOpen(false);
                                             }}
                                             className={clsx(
-                                                'text-left px-3 py-1.5 text-xs hover:bg-surface transition-colors flex items-center gap-2',
+                                                'text-start px-3 py-1.5 text-xs hover:bg-surface transition-colors flex items-center gap-2',
                                                 resolveFlatMultiDbTabDatabase(
                                                     activeTab,
                                                     selectedDatabases,
@@ -8229,7 +8235,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
                         {/* Editor overlay buttons — bottom-right */}
                         {tab.type !== 'query_builder' && (
-                            <div className="absolute bottom-2 right-6 z-10 flex items-center gap-1">
+                            <div className="absolute bottom-2 end-6 z-10 flex items-center gap-1">
                                 {/* Visual Explain — hidden for read-only definition tabs and drivers without EXPLAIN support */}
                                 {!tab.readOnly && driverSupportsExplain && (
                                     <button
@@ -8564,9 +8570,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         </span>
                                     )}
                                     {activeTab.executionTime !== null && (
-                                        <span className="text-muted font-mono">
+                                        <bdi className="text-muted font-mono">
                                             ({formatDuration(activeTab.executionTime)})
-                                        </span>
+                                        </bdi>
                                     )}
                                 </p>
                             </div>
@@ -8601,8 +8607,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                     </span>
                                                 )}{' '}
                                                 {activeTab.executionTime !== null && (
-                                                    <span
-                                                        className="hidden @[400px]:inline text-muted ml-2 font-mono"
+                                                    <bdi
+                                                        className="hidden @[400px]:inline text-muted ms-2 font-mono"
                                                         title={
                                                             activeTab.result
                                                                 ? (formatTimingTooltip(
@@ -8622,7 +8628,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                         }
                                                     >
                                                         ({formatDuration(activeTab.executionTime)})
-                                                    </span>
+                                                    </bdi>
                                                 )}
                                             </span>
 
@@ -8658,7 +8664,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                         ? t('dataGrid.untranspose')
                                                         : t('dataGrid.transpose')
                                                 }
-                                                className={`ml-auto flex items-center justify-center w-6 h-6 @max-[480px]:size-9 pointer-coarse:size-10 rounded shrink-0 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
+                                                className={`ms-auto flex items-center justify-center w-6 h-6 @max-[480px]:size-9 pointer-coarse:size-10 rounded shrink-0 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
                                                     activeTab.transposed
                                                         ? 'text-accent bg-accent-primary/15'
                                                         : 'text-secondary hover:text-primary hover:bg-surface-secondary'
@@ -8671,7 +8677,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         {resultChartEnabled && (
                                             <ResultViewToggle
                                                 className={
-                                                    showNonGridResult ? 'ml-auto' : undefined
+                                                    showNonGridResult ? 'ms-auto' : undefined
                                                 }
                                                 view={resultChart.view}
                                                 onChange={resultChart.setView}
@@ -8715,7 +8721,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                     1 || activeTab.isLoading
                                                             }
                                                             onClick={() => runQuery(undefined, 1)}
-                                                            className="p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
+                                                            className="p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-s border-strong"
                                                             title={t('pagination.firstPage')}
                                                             aria-label={t('pagination.firstPage')}
                                                         >
@@ -8733,7 +8739,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                         .page - 1,
                                                                 )
                                                             }
-                                                            className="p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
+                                                            className="p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-s border-strong"
                                                             title={t('pagination.previousPage')}
                                                             aria-label={t(
                                                                 'pagination.previousPage',
@@ -8764,7 +8770,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                     activeTab.isLoading
                                                                 }
                                                                 onClick={() => loadCount()}
-                                                                className="p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
+                                                                className="p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-s border-strong"
                                                                 title={t('editor.loadRowCount')}
                                                             >
                                                                 {isCountLoading ? (
@@ -8777,7 +8783,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                 )}
                                                             </button>
                                                         ) : (
-                                                            <span className="hidden @[440px]:inline px-2 py-1 text-secondary text-xs font-medium border-l border-strong whitespace-nowrap">
+                                                            <span className="hidden @[440px]:inline px-2 py-1 text-secondary text-xs font-medium border-s border-strong whitespace-nowrap">
                                                                 {t('editor.rowCount', {
                                                                     total: activeTab.result.pagination.total_rows.toLocaleString(),
                                                                 })}
@@ -8796,7 +8802,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                         .page + 1,
                                                                 )
                                                             }
-                                                            className="p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
+                                                            className="p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-s border-strong"
                                                             title={t('pagination.nextPage')}
                                                             aria-label={t('pagination.nextPage')}
                                                         >
@@ -8821,7 +8827,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                     ),
                                                                 )
                                                             }
-                                                            className="p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
+                                                            className="p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-s border-strong"
                                                             title={t('pagination.lastPage')}
                                                             aria-label={t('pagination.lastPage')}
                                                         >
@@ -8937,7 +8943,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         )}
 
                                         {showPendingChangesBar && (
-                                            <div className="ml-auto flex max-w-full flex-wrap items-center my-1 bg-surface-secondary/30 border border-default rounded-xl @max-[480px]:[&_button]:min-h-10 pointer-coarse:[&_button]:min-h-11">
+                                            <div className="ms-auto flex max-w-full flex-wrap items-center my-1 bg-surface-secondary/30 border border-default rounded-xl @max-[480px]:[&_button]:min-h-10 pointer-coarse:[&_button]:min-h-11">
                                                 {hasPendingChanges && (
                                                     <>
                                                         <label className="flex items-center gap-2 px-2.5 @[560px]:px-4 py-2 cursor-pointer select-none group hover:bg-surface-secondary transition-colors">
@@ -9250,7 +9256,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     <button
                         onClick={() => setIsResultsCollapsed(false)}
                         className="text-muted hover:text-secondary transition-colors p-1 hover:bg-surface-secondary rounded"
-                        title="Show Results Panel"
+                        title={t('editor.showResults', {defaultValue: 'Show Results Panel'})}
                     >
                         <ChevronUp size={16} />
                     </button>

@@ -673,6 +673,7 @@ describe('connectionStringParser', () => {
                 expect(parseConnectionString(uri, URI_PASSTHROUGH_DRIVERS)).toEqual({
                     success: false,
                     error: 'Invalid connection string format',
+                    code: 'format',
                 });
                 expect(looksLikeConnectionString(uri, URI_PASSTHROUGH_DRIVERS)).toBe(false);
             },

@@ -1,4 +1,5 @@
 import {useState, useEffect, useCallback, useRef, useId} from 'react';
+import {useTranslation} from 'react-i18next';
 import {X, Sparkles, Loader2} from 'lucide-react';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {useDatabase} from '@/hooks/useDatabase';
@@ -18,7 +19,7 @@ interface AiQueryModalProps {
 interface SchemaLoadState {
     key: string;
     context: string;
-    error: string | null;
+    failed: boolean;
 }
 
 export const AiQueryModal = ({
@@ -30,6 +31,7 @@ export const AiQueryModal = ({
     database,
     initialPrompt,
 }: AiQueryModalProps) => {
+    const {t} = useTranslation();
     const {activeConnectionId, activeSchema, activeDatabaseName} = useDatabase();
     const {settings} = useSettings();
     const client = useTabularisClient();
@@ -66,7 +68,7 @@ export const AiQueryModal = ({
     const [schemaLoad, setSchemaLoad] = useState<SchemaLoadState>({
         key: '',
         context: '',
-        error: null,
+        failed: false,
     });
     const inFlightSchemaLoad = useRef<{
         key: string;
@@ -107,7 +109,7 @@ export const AiQueryModal = ({
         void loadSchema()
             .then((context) => {
                 if (!cancelled) {
-                    setSchemaLoad({key: schemaKey, context, error: null});
+                    setSchemaLoad({key: schemaKey, context, failed: false});
                 }
             })
             .catch((loadError: unknown) => {
@@ -116,7 +118,7 @@ export const AiQueryModal = ({
                     setSchemaLoad({
                         key: schemaKey,
                         context: '',
-                        error: 'Failed to load database schema context',
+                        failed: true,
                     });
                 }
             });
@@ -128,7 +130,7 @@ export const AiQueryModal = ({
 
     const handleGenerate = async () => {
         if (!prompt.trim() || !settings.aiProvider) {
-            setError('Please configure AI provider in Settings and enter a prompt.');
+            setError(t('ai.configError'));
             return;
         }
 
@@ -137,7 +139,7 @@ export const AiQueryModal = ({
 
         try {
             const schemaContext =
-                schemaLoad.key === schemaKey && schemaLoad.error === null
+                schemaLoad.key === schemaKey && !schemaLoad.failed
                     ? schemaLoad.context
                     : await loadSchema();
             const sql = await client.call('generate_ai_query', {
@@ -172,7 +174,7 @@ export const AiQueryModal = ({
                 <div className="flex items-center justify-between p-4 border-b border-default">
                     <div className="flex items-center gap-2 text-primary font-medium">
                         <Sparkles size={18} className="text-accent-warning" />
-                        <span>AI Query Assist</span>
+                        <span>{t('ai.queryAssist', {defaultValue: 'AI Query Assist'})}</span>
                     </div>
                     <button
                         onClick={onClose}
@@ -186,7 +188,7 @@ export const AiQueryModal = ({
                 <div className="p-6 space-y-4">
                     {!settings.aiProvider && (
                         <div className="bg-warning-bg border border-warning-border text-warning-text px-4 py-3 rounded text-sm">
-                            ⚠️ AI Provider not configured. Please go to Settings {'>'} AI.
+                            {t('ai.configRequired')}
                         </div>
                     )}
 
@@ -195,7 +197,7 @@ export const AiQueryModal = ({
                             htmlFor={promptId}
                             className="block text-sm font-medium text-secondary mb-2"
                         >
-                            Describe your query in natural language
+                            {t('ai.enterPrompt')}
                         </label>
                         {/* Prose field: natural-language input, so spellcheck/autocorrect stay ON; only the WebKit autofill pill is disabled. */}
                         <textarea
@@ -204,7 +206,7 @@ export const AiQueryModal = ({
                             spellCheck={true}
                             value={prompt}
                             onChange={(e) => setPrompt(e.target.value)}
-                            placeholder="e.g. Find all users who signed up last month and ordered a 'Premium' plan..."
+                            placeholder={t('ai.promptPlaceholder')}
                             className="w-full h-32 bg-base border border-strong rounded-lg p-3 text-primary focus:outline-none focus:border-focus transition-colors resize-none"
                             autoFocus
                             onKeyDown={(e) => {
@@ -215,16 +217,16 @@ export const AiQueryModal = ({
                         />
                     </div>
 
-                    {(error || schemaLoad.error) && (
+                    {(error || schemaLoad.failed) && (
                         <div className="text-error-text text-sm bg-error-bg p-2 rounded border border-error-border">
-                            {error || schemaLoad.error}
+                            {error || t('ai.schemaError')}
                         </div>
                     )}
 
                     {isSchemaLoading && (
                         <div className="flex items-center gap-2 text-xs text-muted">
                             <Loader2 size={12} className="animate-spin" />
-                            Reading database schema...
+                            {t('ai.readingSchema')}
                         </div>
                     )}
                 </div>
@@ -235,7 +237,7 @@ export const AiQueryModal = ({
                         onClick={onClose}
                         className="px-4 py-2 text-secondary hover:text-primary hover:bg-surface-secondary rounded-lg text-sm transition-colors"
                     >
-                        Cancel
+                        {t('common.cancel')}
                     </button>
                     <button
                         onClick={handleGenerate}
@@ -245,12 +247,13 @@ export const AiQueryModal = ({
                         {isLoading ? (
                             <>
                                 <Loader2 size={16} className="animate-spin" />
-                                Generating...
+                                {t('ai.generating')}
                             </>
                         ) : (
                             <>
                                 <Sparkles size={16} />
-                                Generate SQL
+
+                                {t('ai.generateSql')}
                             </>
                         )}
                     </button>

@@ -35,16 +35,16 @@ export function AiMarkdown({text}: {text: string}) {
         h6: ({children}) => (
             <h4 className="mt-3 mb-1 text-sm font-semibold text-primary">{children}</h4>
         ),
-        ul: ({children}) => <ul className="my-1.5 list-disc pl-5 space-y-1">{children}</ul>,
+        ul: ({children}) => <ul className="my-1.5 list-disc ps-5 space-y-1">{children}</ul>,
         ol: ({start, children}) => (
-            <ol start={start} className="my-1.5 list-decimal pl-5 space-y-1">
+            <ol start={start} className="my-1.5 list-decimal ps-5 space-y-1">
                 {children}
             </ol>
         ),
         strong: ({children}) => <strong className="font-semibold text-primary">{children}</strong>,
         em: ({children}) => <em className="italic">{children}</em>,
         blockquote: ({children}) => (
-            <blockquote className="my-1.5 border-l-2 border-default pl-3 text-muted">
+            <blockquote className="my-1.5 border-s-2 border-default ps-3 text-muted">
                 {children}
             </blockquote>
         ),

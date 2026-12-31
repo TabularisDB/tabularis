@@ -231,7 +231,7 @@ function VersionDropdown({
                     onClick={() => (isOpen ? setIsOpen(false) : openList())}
                     onKeyDown={onTriggerKeyDown}
                     className={clsx(
-                        'flex h-7 items-center justify-center rounded-r-md border border-l-0 px-1.5 transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
+                        'flex h-7 items-center justify-center rounded-e-md border border-s-0 px-1.5 transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
                         attachedClassName,
                     )}
                 >
@@ -301,7 +301,7 @@ function VersionDropdown({
                                     onMouseEnter={() => setActiveIndex(index)}
                                     onClick={() => choose(opt.version)}
                                     className={clsx(
-                                        'mx-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors',
+                                        'mx-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-start text-xs transition-colors',
                                         index === activeIndex
                                             ? 'bg-surface-secondary'
                                             : 'hover:bg-surface-secondary/60',
@@ -322,7 +322,7 @@ function VersionDropdown({
                                     >
                                         v{opt.version}
                                     </span>
-                                    <span className="ml-auto flex items-center gap-1 pl-3">
+                                    <span className="ms-auto flex items-center gap-1 ps-3">
                                         {opt.isInstalled && (
                                             <Chip tone="success" size="sm">
                                                 {t('settings.plugins.installed')}
@@ -460,7 +460,7 @@ function PluginVersionActions({
                     }
                     className={clsx(
                         'flex h-7 min-w-0 items-center justify-center gap-1.5 border px-2.5 text-[11px] font-semibold transition-colors disabled:opacity-50',
-                        hasPicker && !isInstalling && !isFinishing ? 'rounded-l-md' : 'rounded-md',
+                        hasPicker && !isInstalling && !isFinishing ? 'rounded-s-md' : 'rounded-md',
                         toneClass,
                     )}
                 >
@@ -519,13 +519,19 @@ function PluginToggle({
     label?: string;
     title?: string;
 }) {
+    const {t} = useTranslation();
     return (
         <button
             type="button"
             onClick={onToggle}
             disabled={disabled || loading}
             aria-busy={loading}
-            aria-label={label ?? (enabled ? 'Disable plugin' : 'Enable plugin')}
+            aria-label={
+                label ??
+                (enabled
+                    ? t('settings.plugins.disablePlugin', {defaultValue: 'Disable plugin'})
+                    : t('settings.plugins.enablePlugin', {defaultValue: 'Enable plugin'}))
+            }
             aria-pressed={enabled}
             title={title}
             className={clsx(
@@ -547,7 +553,9 @@ function PluginToggle({
                     className={clsx(
                         'pointer-events-none inline-block h-4 w-4 rounded-full shadow',
                         'transition duration-200 ease-in-out',
-                        enabled ? 'translate-x-4 bg-inverse' : 'translate-x-0 bg-primary',
+                        enabled
+                            ? 'translate-x-4 rtl:-translate-x-4 bg-inverse'
+                            : 'translate-x-0 bg-primary',
                     )}
                 />
             )}
@@ -580,7 +588,7 @@ function StatCard({
             onClick={onClick}
             aria-pressed={onClick ? active : undefined}
             className={clsx(
-                'relative flex items-center gap-3 p-4 text-left transition-colors',
+                'relative flex items-center gap-3 p-4 text-start transition-colors',
                 onClick &&
                     'cursor-pointer hover:bg-surface-secondary/30 focus:outline-none focus-visible:bg-surface-secondary/30',
                 active && 'bg-surface-secondary/40',
@@ -1477,7 +1485,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                         <div className="relative shrink-0">
                             <Search
                                 size={12}
-                                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted"
+                                className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted"
                             />
                             <input
                                 autoCorrect="off"
@@ -1489,7 +1497,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                                 placeholder={t('settings.plugins.searchPlaceholder')}
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
-                                className="w-44 rounded-lg border border-default bg-base py-1.5 pl-7 pr-3 text-xs text-primary placeholder:text-muted transition-all focus:w-56 focus:border-focus focus:outline-none"
+                                className="w-44 rounded-lg border border-default bg-base py-1.5 ps-7 pe-3 text-xs text-primary placeholder:text-muted transition-all focus:w-56 focus:border-focus focus:outline-none"
                             />
                         </div>
                     </div>
@@ -1640,7 +1648,11 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                                                 activeExternalDrivers.includes(driver.id);
                                             const statusNode = isBuiltin ? (
                                                 <span className="flex flex-wrap items-center gap-1.5">
-                                                    <Chip tone="primary">Built-in</Chip>
+                                                    <Chip tone="primary">
+                                                        {t('settings.plugins.builtIn', {
+                                                            defaultValue: 'Built-in',
+                                                        })}
+                                                    </Chip>
                                                     {driver.deprecated && (
                                                         <Chip
                                                             tone="warning"
@@ -2019,7 +2031,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                 <button
                     type="button"
                     onClick={() => void platform.openExternalUrl('https://tabularium.wiki')}
-                    className="ml-1 inline-flex items-center gap-1 text-primary cursor-pointer hover:underline underline-offset-2"
+                    className="ms-1 inline-flex items-center gap-1 text-primary cursor-pointer hover:underline underline-offset-2"
                 >
                     Tabularium
                     <ExternalLink size={11} />

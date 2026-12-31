@@ -46,7 +46,7 @@ export function NotebookHistoryPanel({
             ref={panelRef}
             role="region"
             aria-label={t('editor.notebook.history.title')}
-            className="notebook-history absolute right-2 top-12 z-40 w-72 max-w-full flex flex-col bg-elevated border border-strong rounded-lg shadow-2xl overflow-hidden"
+            className="notebook-history absolute end-2 top-12 z-40 w-72 max-w-full flex flex-col bg-elevated border border-strong rounded-lg shadow-2xl overflow-hidden"
         >
             <div className="flex items-center justify-between px-3 py-2 border-b border-default bg-base">
                 <div className="flex items-center gap-2 text-sm font-semibold text-primary">
@@ -79,7 +79,7 @@ export function NotebookHistoryPanel({
                                 onClick={() => {
                                     if (!isCurrent) onJump(index);
                                 }}
-                                className={`w-full text-left px-3 py-1.5 flex items-center gap-2 transition-colors ${
+                                className={`w-full text-start px-3 py-1.5 flex items-center gap-2 transition-colors ${
                                     isCurrent
                                         ? 'bg-accent-primary/10 text-primary cursor-default'
                                         : 'text-secondary hover:bg-surface-secondary hover:text-primary'

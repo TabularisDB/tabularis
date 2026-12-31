@@ -323,7 +323,7 @@ describe('connectionUrl', () => {
             ],
         ])('should copy %s and fail on import', (_name, saved, url, error) => {
             expect(build(saved)).toBe(url);
-            expect(parseConnectionString(url, DRIVERS)).toEqual({success: false, error});
+            expect(parseConnectionString(url, DRIVERS)).toMatchObject({success: false, error});
         });
     });
 

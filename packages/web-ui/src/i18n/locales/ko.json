@@ -4262,6 +4262,7 @@
     "showLog": "로그 보기"
   },
   "themePackages": {
+    "refreshFailed": "테마를 새로 고치지 못했습니다",
     "import": "테마 가져오기",
     "registryMismatch": "이 패키지는 다른 레지스트리에 속합니다. 업데이트하기 전에 설정된 레지스트리를 명시적으로 변경하세요.",
     "importedTheme": "가져온 테마",

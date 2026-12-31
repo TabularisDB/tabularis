@@ -373,7 +373,7 @@ describe('update navigation', () => {
             const search = screen.getByRole('searchbox');
             fireEvent.change(search, {target: {value: 'Interprete'}});
             fireEvent.keyDown(search, {key: 'Enter'});
-            expect(screen.getByText('Loading...')).toBeVisible();
+            expect(screen.getByText(i18n.t('common.loading'))).toBeVisible();
             const input = await screen.findByPlaceholderText(
                 i18n.t('settings.plugins.pluginSettings.interpreterPlaceholder'),
             );
@@ -493,7 +493,7 @@ describe('update navigation', () => {
         });
         renderApp('/connections');
         const toast = screen.getByRole('status');
-        expect(toast.parentElement).toHaveClass('bottom-4', 'right-4');
+        expect(toast.parentElement).toHaveClass('bottom-4', 'end-4');
         fireEvent.click(
             within(toast).getByRole('button', {
                 name: /Aggiornamenti dei plugin disponibili/,

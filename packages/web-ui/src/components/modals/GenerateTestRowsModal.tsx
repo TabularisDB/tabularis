@@ -685,7 +685,7 @@ export const GenerateTestRowsModal = ({
                         </div>
                     ) : (
                         <div className="border border-default rounded-lg overflow-hidden">
-                            <table className="w-full text-left text-xs border-collapse">
+                            <table className="w-full text-start text-xs border-collapse">
                                 <thead className="bg-base border-b border-default text-secondary uppercase">
                                     <tr>
                                         <th className="py-2 px-3">{t('testRows.columnHeader')}</th>
@@ -950,8 +950,11 @@ export const GenerateTestRowsModal = ({
                             <div className="text-xs font-medium text-secondary">
                                 {t('testRows.previewTitle', {count: previewRows.length})}
                             </div>
-                            <div className="border border-default rounded-lg overflow-x-auto">
-                                <table className="w-full text-left text-xs border-collapse">
+                            <div
+                                dir="ltr"
+                                className="border border-default rounded-lg overflow-x-auto"
+                            >
+                                <table className="w-full text-start text-xs border-collapse">
                                     <thead className="bg-base border-b border-default text-secondary font-mono">
                                         <tr>
                                             {previewColumns.map((col) => (
@@ -975,7 +978,7 @@ export const GenerateTestRowsModal = ({
                                                                 NULL
                                                             </span>
                                                         ) : (
-                                                            String(row[col.columnName])
+                                                            <bdi>{String(row[col.columnName])}</bdi>
                                                         )}
                                                     </td>
                                                 ))}

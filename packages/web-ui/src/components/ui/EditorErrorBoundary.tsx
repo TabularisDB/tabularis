@@ -155,7 +155,10 @@ class EditorErrorBoundaryInner extends Component<InnerProps, InnerState> {
                                 </p>
 
                                 <div className="mt-3 rounded-md border border-accent-error/20 bg-accent-error/5 px-3 py-2">
-                                    <p className="text-sm font-mono text-accent-error break-words whitespace-pre-wrap">
+                                    <p
+                                        dir="auto"
+                                        className="text-sm font-mono text-accent-error break-words whitespace-pre-wrap"
+                                    >
                                         {error.message || error.name}
                                     </p>
                                 </div>

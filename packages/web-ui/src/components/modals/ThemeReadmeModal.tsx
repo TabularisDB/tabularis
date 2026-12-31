@@ -69,7 +69,7 @@ export function ThemeReadmeModal({plugin, registryUrl, onClose}: Props) {
                 <>
                     {docs && (
                         <ThemeDialogButton
-                            className="mr-auto"
+                            className="me-auto"
                             icon={<ExternalLink size={16} />}
                             onClick={() => open(docs)}
                         >
@@ -92,7 +92,7 @@ export function ThemeReadmeModal({plugin, registryUrl, onClose}: Props) {
                                 <button
                                     type="button"
                                     onClick={() => open(image.url)}
-                                    className="inline-flex items-center gap-2 text-sm text-accent underline text-left break-words rounded focus-visible:outline focus-visible:outline-focus"
+                                    className="inline-flex items-center gap-2 text-sm text-accent underline text-start break-words rounded focus-visible:outline focus-visible:outline-focus"
                                 >
                                     <ExternalLink size={14} className="shrink-0" />
                                     <span>
@@ -124,7 +124,7 @@ export function ThemeReadmeModal({plugin, registryUrl, onClose}: Props) {
                     role="presentation"
                     onClick={link}
                     onAuxClick={link}
-                    className="text-sm leading-relaxed break-words [&_h1]:text-lg [&_h2]:text-base [&_h1]:font-semibold [&_h2]:font-semibold [&_h2]:mt-4 [&_p]:mb-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:p-3 [&_pre]:bg-base [&_a]:text-accent [&_a]:underline"
+                    className="text-sm leading-relaxed break-words [&_h1]:text-lg [&_h2]:text-base [&_h1]:font-semibold [&_h2]:font-semibold [&_h2]:mt-4 [&_p]:mb-2 [&_ul]:list-disc [&_ul]:ps-5 [&_ol]:list-decimal [&_ol]:ps-5 [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:p-3 [&_pre]:bg-base [&_a]:text-accent [&_a]:underline"
                     dangerouslySetInnerHTML={{__html: readme.html}}
                 />
             ) : (

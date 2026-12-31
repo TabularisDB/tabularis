@@ -3,11 +3,12 @@ import {DiagramVisibilityContext} from '@/contexts/DiagramVisibilityContext';
 import {Select} from '@/components/ui/Select';
 import {Handle, Position, type Node, type NodeProps} from '@xyflow/react';
 import {X} from 'lucide-react';
+import {isRtl} from '@/utils/direction';
+import {useTranslation} from 'react-i18next';
 import clsx from 'clsx';
 
 const AGGREGATION_FUNCTIONS = ['', 'COUNT', 'COUNT_DISTINCT', 'SUM', 'AVG', 'MIN', 'MAX'];
 const AGGREGATION_LABELS: Record<string, string> = {
-    '': 'None',
     COUNT_DISTINCT: 'COUNT DISTINCT',
 };
 
@@ -38,6 +39,7 @@ export interface TableNodeData extends Record<string, unknown> {
 export type TableNode = Node<TableNodeData, 'table'>;
 
 export const TableNodeComponent = memo(({data}: NodeProps<TableNode>) => {
+    const {t} = useTranslation();
     const visible = useContext(DiagramVisibilityContext);
     const [expandedColumn, setExpandedColumn] = useState<string | null>(null);
     if (!visible && expandedColumn !== null) setExpandedColumn(null);
@@ -51,7 +53,7 @@ export const TableNodeComponent = memo(({data}: NodeProps<TableNode>) => {
                     <button
                         onClick={data.onDelete}
                         className="absolute top-1.5 right-1.5 text-muted hover:text-accent-error hover:bg-accent-error/10 p-1 rounded transition-colors"
-                        title="Delete Table"
+                        title={t('sidebar.deleteTable')}
                     >
                         <X size={14} />
                     </button>
@@ -109,7 +111,15 @@ export const TableNodeComponent = memo(({data}: NodeProps<TableNode>) => {
                                             ? 'bg-accent-secondary/20 text-accent-secondary !opacity-100'
                                             : 'hover:text-accent-secondary',
                                     )}
-                                    title={isExpanded ? 'Close options' : 'Column options'}
+                                    title={
+                                        isExpanded
+                                            ? t('queryBuilder.closeOptions', {
+                                                  defaultValue: 'Close options',
+                                              })
+                                            : t('queryBuilder.columnOptions', {
+                                                  defaultValue: 'Column options',
+                                              })
+                                    }
                                 >
                                     <span className="text-[10px]">{isExpanded ? '✕' : '⚙'}</span>
                                 </button>
@@ -128,18 +138,30 @@ export const TableNodeComponent = memo(({data}: NodeProps<TableNode>) => {
                             </div>
 
                             {isExpanded && (
-                                <div className="ml-5 mt-1 p-2 bg-elevated rounded border border-strong space-y-2 relative z-50 shadow-2xl">
+                                <div
+                                    dir={isRtl() ? 'rtl' : 'ltr'}
+                                    className="ml-5 mt-1 p-2 bg-elevated rounded border border-strong space-y-2 relative z-50 shadow-2xl"
+                                >
                                     <div className="text-[10px] text-secondary font-semibold mb-1">
-                                        AGGREGATION
+                                        {t('queryBuilder.aggregation', {
+                                            defaultValue: 'AGGREGATION',
+                                        })}
                                     </div>
                                     <Select
                                         variant="nano"
-                                        ariaLabel="Aggregation"
+                                        ariaLabel={t('queryBuilder.aggregation', {
+                                            defaultValue: 'AGGREGATION',
+                                        })}
                                         className="nodrag nowheel"
                                         value={aggregation?.function || ''}
                                         searchable={false}
                                         options={AGGREGATION_FUNCTIONS}
-                                        labels={AGGREGATION_LABELS}
+                                        labels={{
+                                            ...AGGREGATION_LABELS,
+                                            '': t('queryBuilder.noAggregation', {
+                                                defaultValue: 'None',
+                                            }),
+                                        }}
                                         onChange={(value) => {
                                             // If "None" is selected, set function to undefined
                                             const func =
@@ -156,7 +178,9 @@ export const TableNodeComponent = memo(({data}: NodeProps<TableNode>) => {
                                     {aggregation?.function && (
                                         <>
                                             <div className="text-[10px] text-secondary font-semibold mb-1 mt-2">
-                                                AGGREGATION ALIAS
+                                                {t('queryBuilder.aggregationAlias', {
+                                                    defaultValue: 'AGGREGATION ALIAS',
+                                                })}
                                             </div>
                                             <input
                                                 autoCorrect="off"
@@ -164,7 +188,10 @@ export const TableNodeComponent = memo(({data}: NodeProps<TableNode>) => {
                                                 autoComplete="off"
                                                 spellCheck={false}
                                                 type="text"
-                                                placeholder="e.g., total_count"
+                                                placeholder={t(
+                                                    'queryBuilder.aggregationAliasExample',
+                                                    {defaultValue: 'e.g., total_count'},
+                                                )}
                                                 value={aggregation?.alias || ''}
                                                 onChange={(e) => {
                                                     data.onColumnAggregation(col.name, {
@@ -175,7 +202,9 @@ export const TableNodeComponent = memo(({data}: NodeProps<TableNode>) => {
                                                 className="w-full bg-surface-secondary border border-strong rounded px-2 py-1 text-[10px] text-secondary placeholder:text-muted"
                                             />
                                             <div className="text-[10px] text-secondary font-semibold mb-1 mt-2">
-                                                POSITION
+                                                {t('queryBuilder.position', {
+                                                    defaultValue: 'POSITION',
+                                                })}
                                             </div>
                                             <input
                                                 autoCorrect="off"
@@ -184,7 +213,9 @@ export const TableNodeComponent = memo(({data}: NodeProps<TableNode>) => {
                                                 spellCheck={false}
                                                 type="number"
                                                 min="1"
-                                                placeholder="e.g., 1"
+                                                placeholder={t('queryBuilder.positionExample', {
+                                                    defaultValue: 'e.g., 1',
+                                                })}
                                                 value={aggregation?.order || ''}
                                                 onChange={(e) => {
                                                     const order = e.target.value
@@ -203,7 +234,9 @@ export const TableNodeComponent = memo(({data}: NodeProps<TableNode>) => {
                                     {!aggregation?.function && (
                                         <>
                                             <div className="text-[10px] text-secondary font-semibold mb-1 mt-2">
-                                                COLUMN ALIAS
+                                                {t('queryBuilder.columnAlias', {
+                                                    defaultValue: 'COLUMN ALIAS',
+                                                })}
                                             </div>
                                             <input
                                                 autoCorrect="off"
@@ -211,7 +244,9 @@ export const TableNodeComponent = memo(({data}: NodeProps<TableNode>) => {
                                                 autoComplete="off"
                                                 spellCheck={false}
                                                 type="text"
-                                                placeholder="e.g., user_name"
+                                                placeholder={t('queryBuilder.columnAliasExample', {
+                                                    defaultValue: 'e.g., user_name',
+                                                })}
                                                 value={columnAlias?.alias || ''}
                                                 onChange={(e) => {
                                                     data.onColumnAlias(
@@ -223,7 +258,9 @@ export const TableNodeComponent = memo(({data}: NodeProps<TableNode>) => {
                                                 className="w-full bg-surface-secondary border border-strong rounded px-2 py-1 text-[10px] text-secondary placeholder:text-muted"
                                             />
                                             <div className="text-[10px] text-secondary font-semibold mb-1 mt-2">
-                                                POSITION
+                                                {t('queryBuilder.position', {
+                                                    defaultValue: 'POSITION',
+                                                })}
                                             </div>
                                             <input
                                                 autoCorrect="off"
@@ -232,7 +269,9 @@ export const TableNodeComponent = memo(({data}: NodeProps<TableNode>) => {
                                                 spellCheck={false}
                                                 type="number"
                                                 min="1"
-                                                placeholder="e.g., 1"
+                                                placeholder={t('queryBuilder.positionExample', {
+                                                    defaultValue: 'e.g., 1',
+                                                })}
                                                 value={columnAlias?.order || ''}
                                                 onChange={(e) => {
                                                     const order = e.target.value

@@ -167,7 +167,7 @@ export function McpSafetySection() {
                         }
                         vertical
                     >
-                        <div className="space-y-1.5 max-h-48 overflow-auto pr-2">
+                        <div className="space-y-1.5 max-h-48 overflow-auto pe-2">
                             {connections.map((c) => {
                                 const checked = connectionAccessList.includes(c.id);
                                 return (
@@ -181,7 +181,9 @@ export function McpSafetySection() {
                                             onChange={() => toggleConnectionAccess(c.id)}
                                             className="accent-accent-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                         />
-                                        <span className="font-mono text-xs">{c.name}</span>
+                                        <span className="font-mono text-xs [unicode-bidi:plaintext]">
+                                            {c.name}
+                                        </span>
                                     </label>
                                 );
                             })}
@@ -237,7 +239,7 @@ export function McpSafetySection() {
                         }
                         vertical
                     >
-                        <div className="space-y-1.5 max-h-48 overflow-auto pr-2">
+                        <div className="space-y-1.5 max-h-48 overflow-auto pe-2">
                             {connections.map((c) => {
                                 const checked = overrideList.includes(c.id);
                                 return (
@@ -251,7 +253,9 @@ export function McpSafetySection() {
                                             onChange={() => toggleConnection(c.id)}
                                             className="accent-accent-primary"
                                         />
-                                        <span className="font-mono text-xs">{c.name}</span>
+                                        <span className="font-mono text-xs [unicode-bidi:plaintext]">
+                                            {c.name}
+                                        </span>
                                     </label>
                                 );
                             })}

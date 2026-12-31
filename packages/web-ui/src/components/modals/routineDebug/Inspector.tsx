@@ -22,7 +22,11 @@ export function ValueRow({
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-default px-4 py-2 first:border-0">
             <dt className="min-w-0 break-words font-mono text-xs font-medium">
                 {name}
-                {type && <span className="ml-2 text-[11px] font-normal text-muted">{type}</span>}
+                {type && (
+                    <span className="inline-block ms-2 text-[11px] font-normal text-muted">
+                        {type}
+                    </span>
+                )}
             </dt>
             <dd className="min-w-0 max-w-full select-text whitespace-pre-wrap break-words font-mono text-sm font-semibold text-accent">
                 {value === null ? (
@@ -84,7 +88,7 @@ export function Inspector({snapshot, disabled, onStack, onInspect}: Props) {
         <aside className="min-h-0 min-w-0 divide-y divide-default overflow-auto bg-elevated [overflow-wrap:anywhere] max-md:overflow-visible">
             {finished && result}
             <section className="pb-3">
-                <div className="flex items-center justify-between pr-3">
+                <div className="flex items-center justify-between pe-3">
                     <h3 className={heading}>
                         <Layers size={16} className="shrink-0 text-accent" aria-hidden />
                         {t('routineDebug.stack')}
@@ -130,7 +134,7 @@ export function Inspector({snapshot, disabled, onStack, onInspect}: Props) {
                                     {name === '.' ? '—' : name}
                                     {'value' in location && (
                                         <span
-                                            className="ml-1 text-muted"
+                                            className="ms-1 text-muted"
                                             title={location.value.source_id}
                                         >
                                             :{location.value.line}

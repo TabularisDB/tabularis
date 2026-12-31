@@ -56,7 +56,7 @@ export const CommunityModal = ({isOpen, onClose}: CommunityModalProps) => {
                                 className="text-secondary group-hover:text-accent-warning transition-colors"
                             />
                         </div>
-                        <div className="text-left flex-1">
+                        <div className="text-start flex-1">
                             <div className="text-sm font-medium text-primary">
                                 {t('community.starTitle')}
                             </div>
@@ -81,7 +81,7 @@ export const CommunityModal = ({isOpen, onClose}: CommunityModalProps) => {
                                 className="text-secondary group-hover:text-accent transition-colors"
                             />
                         </div>
-                        <div className="text-left flex-1">
+                        <div className="text-start flex-1">
                             <div className="text-sm font-medium text-primary">
                                 {t('community.discordTitle')}
                             </div>

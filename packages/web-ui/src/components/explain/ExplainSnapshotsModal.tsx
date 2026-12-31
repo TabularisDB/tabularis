@@ -165,7 +165,7 @@ export const ExplainSnapshotsModal = memo(
                             <Search
                                 size={14}
                                 aria-hidden="true"
-                                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+                                className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted"
                             />
                             <input
                                 id={searchInputId}
@@ -173,7 +173,7 @@ export const ExplainSnapshotsModal = memo(
                                 value={snapshotSearch}
                                 onChange={(e) => setSnapshotSearch(e.target.value)}
                                 placeholder={t('editor.visualExplain.snapshotSearchPlaceholder')}
-                                className="h-9 w-full rounded border border-strong bg-base pl-9 pr-3 text-sm text-primary placeholder:text-muted focus:border-focus focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                className="h-9 w-full rounded border border-strong bg-base ps-9 pe-3 text-sm text-primary placeholder:text-muted focus:border-focus focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                             />
                         </div>
                     </div>
@@ -268,7 +268,9 @@ export const ExplainSnapshotsModal = memo(
                                                 {snap.executionTimeMs != null && (
                                                     <span>
                                                         {t('editor.visualExplain.time')}:{' '}
-                                                        {formatTime(snap.executionTimeMs)}
+                                                        <bdi>
+                                                            {formatTime(snap.executionTimeMs)}
+                                                        </bdi>
                                                     </span>
                                                 )}
                                             </div>

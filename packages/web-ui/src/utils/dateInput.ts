@@ -38,23 +38,9 @@ export interface ParsedDateTime {
     seconds: number;
 }
 
-const MONTH_NAMES = [
-    'January',
-    'February',
-    'March',
-    'April',
-    'May',
-    'June',
-    'July',
-    'August',
-    'September',
-    'October',
-    'November',
-    'December',
-];
-
-export function getMonthNames(): string[] {
-    return MONTH_NAMES;
+export function getMonthNames(language = 'en'): string[] {
+    const format = new Intl.DateTimeFormat(language, {month: 'long', calendar: 'gregory'});
+    return Array.from({length: 12}, (_, month) => format.format(new Date(2000, month, 1)));
 }
 
 /**

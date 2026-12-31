@@ -95,7 +95,7 @@ export function DiagramPanel({title, onClose, children, id}: DiagramPanelProps) 
                         .slice(0, controls.indexOf(event.target) + 1)
                         .reverse();
                 }}
-                className="flex w-96 max-w-full min-w-0 flex-col bg-elevated border-l border-strong shadow-2xl"
+                className="flex w-96 max-w-full min-w-0 flex-col bg-elevated border-s border-strong shadow-2xl"
             >
                 <div className="flex items-center justify-between gap-2 px-4 py-2 bg-base border-b border-default">
                     <h2 id={titleId} className="truncate font-semibold text-primary">

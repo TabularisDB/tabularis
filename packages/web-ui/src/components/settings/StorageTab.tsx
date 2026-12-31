@@ -134,7 +134,7 @@ export function StorageTab() {
                             className="font-mono text-sm text-primary break-all"
                             data-testid="storage-current-path"
                         >
-                            {info?.currentPath ?? '…'}
+                            <bdi>{info?.currentPath ?? '…'}</bdi>
                         </div>
                     </div>
 
@@ -177,7 +177,7 @@ export function StorageTab() {
                             {t('settings.storage.newFolder')}
                         </div>
                         <div className="font-mono text-sm text-primary break-all mb-3">
-                            {pending.path}
+                            <bdi>{pending.path}</bdi>
                         </div>
 
                         <div className="space-y-2">

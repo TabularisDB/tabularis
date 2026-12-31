@@ -92,6 +92,7 @@ function buildTheme(theme: Theme | undefined): JerTheme {
 }
 
 const LinkNode: React.FC<CustomNodeProps> = ({value, originalNode}) => {
+    const {t} = useTranslation();
     const platform = usePlatformCapabilities();
     const url = typeof value === 'string' ? value.trim() : '';
 
@@ -111,7 +112,7 @@ const LinkNode: React.FC<CustomNodeProps> = ({value, originalNode}) => {
                 type="button"
                 onClick={handleOpen}
                 title={url}
-                aria-label={`Open ${url}`}
+                aria-label={t('jsonViewer.openUrl', {url, defaultValue: 'Open {{url}}'})}
                 className="inline-flex items-center p-0.5 text-muted hover:text-primary transition-colors rounded focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus cursor-pointer"
             >
                 <ExternalLink size={12} className="shrink-0" />
@@ -216,7 +217,7 @@ const TreeControls = ({
                     aria-labelledby={levelLabelId}
                     className="flex items-center gap-1"
                 >
-                    <span id={levelLabelId} className="text-xs text-muted pl-1">
+                    <span id={levelLabelId} className="text-xs text-muted ps-1">
                         {t('jsonInput.expandToLevel')}
                     </span>
                     {JSON_TREE_EXPAND_LEVELS.map((level) => (
@@ -311,7 +312,10 @@ export const JsonTreeView = ({
                     )}
                     {controls}
                 </div>
-                <div className="flex-1 min-h-0 overflow-auto bg-base border border-strong rounded px-3 py-2">
+                <div
+                    dir="ltr"
+                    className="flex-1 min-h-0 overflow-auto bg-base border border-strong rounded px-3 py-2"
+                >
                     <JsonEditor
                         data={value as JsonData}
                         setData={handleSetData}
@@ -370,7 +374,10 @@ export const JsonTreeView = ({
                 )}
                 {controls}
             </div>
-            <div className="max-h-[280px] overflow-auto bg-base border border-strong rounded [overflow-wrap:anywhere] [&_*]:!max-w-full">
+            <div
+                dir="ltr"
+                className="max-h-[280px] overflow-auto bg-base border border-strong rounded [overflow-wrap:anywhere] [&_*]:!max-w-full"
+            >
                 <JsonEditor
                     data={value as JsonData}
                     setData={handleSetData}

@@ -78,7 +78,7 @@ export function MiniResultGrid({columns, rows, loading, message}: MiniResultGrid
 
     return (
         <div className="h-full flex flex-col overflow-hidden text-sm">
-            <div className="flex-1 overflow-auto" ref={parentRef}>
+            <div dir="ltr" className="flex-1 overflow-auto" ref={parentRef}>
                 <div className="w-full min-w-max">
                     {/* Header */}
                     <div className="sticky top-0 z-10 bg-elevated border-b border-strong flex">
@@ -86,7 +86,7 @@ export function MiniResultGrid({columns, rows, loading, message}: MiniResultGrid
                             <button
                                 type="button"
                                 key={col}
-                                className="text-left px-3 py-2 text-xs font-semibold text-secondary flex-1 min-w-[80px] whitespace-nowrap cursor-pointer select-none hover:text-primary transition-colors flex items-center gap-1 overflow-hidden focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                                className="text-start px-3 py-2 text-xs font-semibold text-secondary flex-1 min-w-[80px] whitespace-nowrap cursor-pointer select-none hover:text-primary transition-colors flex items-center gap-1 overflow-hidden focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                                 onClick={() => handleSort(col)}
                                 title={col}
                             >
@@ -111,7 +111,7 @@ export function MiniResultGrid({columns, rows, loading, message}: MiniResultGrid
                             return (
                                 <div
                                     key={virtualRow.key}
-                                    className="flex absolute left-0 w-full border-b border-strong/30 hover:bg-surface-secondary/50 transition-colors"
+                                    className="flex absolute start-0 w-full border-b border-strong/30 hover:bg-surface-secondary/50 transition-colors"
                                     style={{
                                         height: `${virtualRow.size}px`,
                                         transform: `translateY(${virtualRow.start}px)`,

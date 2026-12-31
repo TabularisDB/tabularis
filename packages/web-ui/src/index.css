@@ -254,6 +254,68 @@ code {
     -ms-user-select: text !important;
 }
 
+/* Code, charts, diagrams and maps read left to right in every language. */
+code,
+pre,
+kbd,
+samp,
+input.font-mono,
+textarea.font-mono,
+.monaco-editor,
+.react-flow,
+.recharts-wrapper {
+    direction: ltr;
+    unicode-bidi: isolate;
+}
+
+/* Browsers centre a header cell whose row is aligned to `start`, unlike `left`. */
+@layer base {
+    .text-start th {
+        text-align: start;
+    }
+}
+
+/* A typed path, host or name keeps its own reading order in a right-to-left page. */
+@layer base {
+    :dir(rtl) > :is(input, textarea):not(.font-mono) {
+        text-align: right;
+
+        &,
+        &::placeholder {
+            unicode-bidi: plaintext;
+        }
+    }
+
+    /* Text that is cut short keeps its start: an English name in an Arabic page loses its end, not its beginning. */
+    :is(.truncate, [class*='line-clamp-']):dir(rtl) {
+        unicode-bidi: plaintext;
+        text-align: -webkit-match-parent;
+        text-align: match-parent;
+    }
+
+    /* A borderless code field in a table lines up with its column header. */
+    td:dir(rtl) > input.font-mono {
+        text-align: right;
+    }
+}
+
+/* Icons that point along the line mirror with it. An expanded chevron is rotated to point down. */
+:dir(rtl)
+    > svg:is(
+        .lucide-chevron-left,
+        .lucide-chevron-right,
+        .lucide-chevrons-left,
+        .lucide-chevrons-right,
+        .lucide-arrow-left,
+        .lucide-arrow-right,
+        .lucide-arrow-left-to-line,
+        .lucide-arrow-right-to-line,
+        .lucide-panel-left,
+        .lucide-panel-left-close
+    ):not(.rotate-90) {
+    scale: -1 1;
+}
+
 /* Keeps content out of notches, rounded corners and the home indicator. The insets are
    0 on desktop and in the Tauri window, so this only pads where the device needs it. */
 @utility safe-area-padding {
@@ -767,6 +829,17 @@ select option:active {
 }
 
 /* Sidebar slide-in animation */
+@keyframes slide-in-left {
+    from {
+        transform: translateX(-100%);
+        opacity: 0;
+    }
+    to {
+        transform: translateX(0);
+        opacity: 1;
+    }
+}
+
 @keyframes slide-in-right {
     from {
         transform: translateX(100%);
@@ -780,6 +853,10 @@ select option:active {
 
 .animate-slide-in-right {
     animation: slide-in-right 0.3s ease-out;
+}
+
+.animate-slide-in-right:dir(rtl) {
+    animation-name: slide-in-left;
 }
 
 @keyframes fade-in {

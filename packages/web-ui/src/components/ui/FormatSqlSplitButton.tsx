@@ -61,7 +61,7 @@ export function FormatSqlSplitButton({
                 type="button"
                 onClick={onFormat}
                 disabled={disabled}
-                className={clsx('flex items-center gap-2 px-2 @[640px]:px-3 rounded-l', SEGMENT)}
+                className={clsx('flex items-center gap-2 px-2 @[640px]:px-3 rounded-s', SEGMENT)}
                 title={`${t('editor.formatSql')} (${formatShortcut})`}
             >
                 <WrapText size={16} />
@@ -73,7 +73,7 @@ export function FormatSqlSplitButton({
             <ActionsMenu
                 label={t('editor.sqlActions')}
                 disabled={disabled}
-                triggerClassName={clsx('px-1.5 rounded-r', SEGMENT)}
+                triggerClassName={clsx('px-1.5 rounded-e', SEGMENT)}
                 items={SQL_ACTION_ITEMS.map(({id, labelKey, icon}) => ({
                     label: t(labelKey),
                     icon,

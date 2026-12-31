@@ -2009,7 +2009,7 @@ describe('plugin workspace editor isolation', () => {
                 ]}
             />,
         );
-        expect(screen.queryByTitle('Show Results Panel')).not.toBeInTheDocument();
+        expect(screen.queryByTitle('editor.showResults')).not.toBeInTheDocument();
         expect(screen.queryByTestId('grid')).not.toBeInTheDocument();
         expect(capturedRunToolbarQuery).toBeUndefined();
         await act(async () => {

@@ -125,11 +125,11 @@ export function ShortcutsTab() {
             <SettingSection
                 title={t('settings.shortcuts.title')}
                 icon={<Keyboard size={14} className="text-muted" />}
-                description={
-                    isMac
-                        ? 'Use \u2318 (Cmd) as the main modifier. Shortcuts with a lock icon are built-in and cannot be changed.'
-                        : 'Use Ctrl as the main modifier. Shortcuts with a lock icon are built-in and cannot be changed.'
-                }
+                description={t('settings.shortcuts.modifierHint', {
+                    modifier: isMac ? '\u2318 (Cmd)' : 'Ctrl',
+                    defaultValue:
+                        'Use {{modifier}} as the main modifier. Shortcuts with a lock icon are built-in and cannot be changed.',
+                })}
             >
                 <div className="space-y-4 pt-3">
                     <div className="flex flex-wrap items-center gap-3">

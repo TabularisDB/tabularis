@@ -336,7 +336,7 @@ export const Sidebar = () => {
     return (
         <div className="flex h-full">
             {/* Primary Navigation Bar (Narrow) */}
-            <aside className="w-16 bg-elevated border-r border-default flex flex-col items-center py-4 z-20">
+            <aside className="w-16 bg-elevated border-e border-default flex flex-col items-center py-4 z-20">
                 <div className="relative mb-8">
                     <img
                         src={webPath('/logo.svg')}
@@ -416,11 +416,11 @@ export const Sidebar = () => {
                             onClick={() => void platform.openExternalUrl(DISCORD_URL)}
                             className="flex items-center justify-center w-12 h-12 rounded-lg transition-colors relative group text-secondary hover:bg-surface-secondary hover:text-accent"
                         >
-                            <RailIndicator isActive={false} className="-left-2" />
+                            <RailIndicator isActive={false} className="-start-2" />
                             <div className="relative">
                                 <DiscordIcon size={24} />
                             </div>
-                            <span className="absolute left-14 bg-surface-secondary text-primary text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-30 pointer-events-none">
+                            <span className="absolute start-14 bg-surface-secondary text-primary text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-30 pointer-events-none">
                                 Discord
                             </span>
                         </button>
@@ -442,7 +442,7 @@ export const Sidebar = () => {
                             <UpdateBadge
                                 count={updates.totalCount}
                                 tooltip={updates.summary}
-                                className="absolute -right-1 -top-1"
+                                className="absolute -end-1 -top-1"
                             />
                         }
                     />
@@ -481,14 +481,14 @@ export const Sidebar = () => {
 
             {/* Collapsed Explorer (Icon strip) */}
             {shouldShowExplorer && isExplorerCollapsed && (
-                <div className="w-12 bg-base border-r border-default flex flex-col items-center py-2 gap-1">
+                <div className="w-12 bg-base border-e border-default flex flex-col items-center py-2 gap-1">
                     <button
                         onClick={() => setIsExplorerCollapsed(false)}
                         className="text-muted hover:text-secondary hover:bg-surface-secondary rounded-lg p-2 transition-colors group relative"
                         title={t('sidebar.expandExplorer')}
                     >
                         <PanelLeft size={18} />
-                        <span className="absolute left-14 top-1/2 -translate-y-1/2 bg-surface-secondary text-primary text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-30 pointer-events-none">
+                        <span className="absolute start-14 top-1/2 -translate-y-1/2 bg-surface-secondary text-primary text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-30 pointer-events-none">
                             {t('sidebar.expandExplorer')}
                         </span>
                     </button>
@@ -534,7 +534,7 @@ export const Sidebar = () => {
                             title={tab.label}
                         >
                             <tab.icon size={16} />
-                            <span className="absolute left-14 top-1/2 -translate-y-1/2 bg-surface-secondary text-primary text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-30 pointer-events-none">
+                            <span className="absolute start-14 top-1/2 -translate-y-1/2 bg-surface-secondary text-primary text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-30 pointer-events-none">
                                 {tab.label}
                             </span>
                         </button>

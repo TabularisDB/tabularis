@@ -100,7 +100,7 @@ export function ExplainDiagramView({
 
     return (
         <div className="flex h-full">
-            <div className="flex-1 min-w-0 flex flex-col border-r border-default">
+            <div className="flex-1 min-w-0 flex flex-col border-e border-default">
                 {availableKinds.length > 0 && (
                     <div className="flex items-center gap-2 border-b border-default bg-base/50 px-4 py-2">
                         <span className="text-[11px] uppercase tracking-wide text-muted font-semibold">
@@ -161,7 +161,7 @@ export function ExplainDiagramView({
                                             <td className="px-1 py-1.5 align-top">
                                                 <div
                                                     style={{
-                                                        paddingLeft: `${nodeMetrics.depth * 12}px`,
+                                                        paddingInlineStart: `${nodeMetrics.depth * 12}px`,
                                                     }}
                                                     className="min-w-0"
                                                 >
@@ -202,10 +202,12 @@ export function ExplainDiagramView({
                                                     />
                                                 </div>
                                             </td>
-                                            <td className="w-24 whitespace-nowrap px-3 py-1.5 text-right align-middle font-mono text-secondary">
-                                                {value != null
-                                                    ? formatMetricValue(value, metricKind)
-                                                    : '-'}
+                                            <td className="w-24 whitespace-nowrap px-3 py-1.5 text-end align-middle font-mono text-secondary">
+                                                <bdi>
+                                                    {value != null
+                                                        ? formatMetricValue(value, metricKind)
+                                                        : '-'}
+                                                </bdi>
                                             </td>
                                         </tr>
                                     );

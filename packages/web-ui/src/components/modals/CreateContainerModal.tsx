@@ -131,7 +131,11 @@ const ContainerForm = ({kind, database, onClose, onSuccess}: FormProps) => {
                             className="w-full px-3 py-2 bg-base border border-strong rounded-lg text-primary placeholder:text-muted font-mono focus:border-focus focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
                         />
                         {sql ? (
-                            <p id={sqlId} className="mt-2 text-xs text-muted font-mono break-all">
+                            <p
+                                id={sqlId}
+                                dir="ltr"
+                                className="mt-2 text-xs text-muted font-mono break-all"
+                            >
                                 {sql}
                             </p>
                         ) : null}

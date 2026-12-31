@@ -199,7 +199,7 @@ export function NotebooksSection({
                 <div className="relative flex-1">
                     <Search
                         size={12}
-                        className="absolute left-2 top-1/2 -translate-y-1/2 text-muted"
+                        className="absolute start-2 top-1/2 -translate-y-1/2 text-muted"
                     />
                     <input
                         autoCorrect="off"
@@ -210,7 +210,7 @@ export function NotebooksSection({
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
                         placeholder={t('sidebar.notebooks.search')}
-                        className="w-full pl-6 pr-2 py-1 text-xs bg-surface-secondary border border-default rounded text-primary placeholder:text-muted focus:outline-none focus:border-focus/50"
+                        className="w-full ps-6 pe-2 py-1 text-xs bg-surface-secondary border border-default rounded text-primary placeholder:text-muted focus:outline-none focus:border-focus/50"
                     />
                 </div>
                 <button
@@ -251,7 +251,7 @@ export function NotebooksSection({
                             e.preventDefault();
                             setContextMenu({x: e.clientX, y: e.clientY, nb});
                         }}
-                        className="pl-3 pr-2 py-1.5 cursor-pointer group transition-colors border-b border-default/30 hover:bg-surface-secondary"
+                        className="ps-3 pe-2 py-1.5 cursor-pointer group transition-colors border-b border-default/30 hover:bg-surface-secondary"
                         title={nb.title}
                     >
                         {editingId === nb.id ? (
@@ -285,9 +285,9 @@ export function NotebooksSection({
                                     )}
                                 </div>
                                 {nb.updatedAt && (
-                                    <span className="text-[10px] text-muted shrink-0">
+                                    <bdi className="text-[10px] text-muted shrink-0">
                                         {formatHistoryTime(nb.updatedAt, settings.displayTimezone)}
-                                    </span>
+                                    </bdi>
                                 )}
                             </div>
                         )}

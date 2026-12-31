@@ -4376,6 +4376,7 @@
     "showLog": "Mostra log"
   },
   "themePackages": {
+    "refreshFailed": "Impossibile aggiornare i temi",
     "import": "Importa tema",
     "registryMismatch": "Il pacchetto appartiene a un altro registro. Modifica esplicitamente il registro configurato prima di aggiornarlo.",
     "importedTheme": "Tema importato",

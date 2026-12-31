@@ -3880,8 +3880,12 @@ describe('NewConnectionModal plugin-owned setup', () => {
         ).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', {name: /appearance/i}));
         fireEvent.click(screen.getByRole('tab', {name: /image/i}));
-        fireEvent.click(screen.getByRole('button', {name: 'choose image'}));
-        fireEvent.click(await screen.findByRole('button', {name: 'remove image'}));
+        fireEvent.click(
+            screen.getByRole('button', {name: 'connectionAppearance.a11y.chooseImage'}),
+        );
+        fireEvent.click(
+            await screen.findByRole('button', {name: 'connectionAppearance.a11y.removeImage'}),
+        );
         fireEvent.click(screen.getByRole('button', {name: 'newConnection.general'}));
         fireEvent.click(screen.getByRole('button', {name: 'Import Analytics'}));
         await waitFor(() => expect(onClose).toHaveBeenCalledOnce());

@@ -4437,6 +4437,7 @@
     "showLog": "Mostrar log"
   },
   "themePackages": {
+    "refreshFailed": "Não foi possível atualizar os temas",
     "import": "Importar tema",
     "registryMismatch": "Este pacote pertence a outro registro. Altere explicitamente o registro configurado antes de atualizá-lo.",
     "importedTheme": "Tema importado",

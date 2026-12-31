@@ -268,18 +268,24 @@ export const ColumnUsageModal = ({
                         <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
                             <div className="flex gap-1">
                                 <dt className="text-muted">{t('columnUsage.scopeConnection')}</dt>
-                                <dd className="text-primary font-mono">{connectionName}</dd>
+                                <dd className="text-primary font-mono">
+                                    <bdi>{connectionName}</bdi>
+                                </dd>
                             </div>
                             {database && (
                                 <div className="flex gap-1">
                                     <dt className="text-muted">{t('columnUsage.scopeDatabase')}</dt>
-                                    <dd className="text-primary font-mono">{database}</dd>
+                                    <dd className="text-primary font-mono">
+                                        <bdi>{database}</bdi>
+                                    </dd>
                                 </div>
                             )}
                             {schema && (
                                 <div className="flex gap-1">
                                     <dt className="text-muted">{t('columnUsage.scopeSchema')}</dt>
-                                    <dd className="text-primary font-mono">{schema}</dd>
+                                    <dd className="text-primary font-mono">
+                                        <bdi>{schema}</bdi>
+                                    </dd>
                                 </div>
                             )}
                         </dl>
@@ -309,7 +315,7 @@ export const ColumnUsageModal = ({
                                         </span>
                                         <span
                                             className={clsx(
-                                                'text-xs text-right flex items-center gap-1',
+                                                'text-xs text-end flex items-center gap-1',
                                                 STATUS_TONE[source.status],
                                             )}
                                             title={source.message}
@@ -373,14 +379,17 @@ export const ColumnUsageModal = ({
                                                             </span>
                                                         )}
                                                         {isFailedRun(item) && (
-                                                            <span className="ml-2 px-1.5 py-0.5 text-[10px] uppercase font-semibold rounded bg-accent-error/15 text-accent-error">
+                                                            <span className="ms-2 px-1.5 py-0.5 text-[10px] uppercase font-semibold rounded bg-accent-error/15 text-accent-error">
                                                                 {t('columnUsage.failedRun')}
                                                             </span>
                                                         )}
                                                     </div>
                                                     {isFailedRun(item) &&
                                                         item.historyEntry?.error && (
-                                                            <div className="text-xs text-accent-error font-mono break-all line-clamp-3">
+                                                            <div
+                                                                dir="auto"
+                                                                className="text-xs text-accent-error font-mono break-all line-clamp-3"
+                                                            >
                                                                 {item.historyEntry.error}
                                                             </div>
                                                         )}

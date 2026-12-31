@@ -32,9 +32,11 @@ export function resolveRecentTabId(
 export function getTabScrollState(
     element: Pick<HTMLElement, 'scrollLeft' | 'clientWidth' | 'scrollWidth'>,
 ): ScrollState {
+    // In a right-to-left strip "left" is the start side and scrollLeft runs from 0 down to negative values.
+    const scrolled = Math.abs(element.scrollLeft);
     return {
-        canScrollLeft: element.scrollLeft > 0,
-        canScrollRight: element.scrollLeft + element.clientWidth < element.scrollWidth - 1,
+        canScrollLeft: scrolled > 0,
+        canScrollRight: scrolled + element.clientWidth < element.scrollWidth - 1,
     };
 }
 

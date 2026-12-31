@@ -6,6 +6,7 @@ import {
     calculateSubmenuOffsetY,
     type ViewportConstraints,
 } from '@/utils/contextMenu';
+import {backwardArrowKey, distanceFromStart, forwardArrowKey, isRtl} from '@/utils/direction';
 
 export interface ContextMenuItem {
     label?: string;
@@ -107,8 +108,8 @@ const MenuRow = ({
             disabled={item.disabled}
             aria-pressed={item.checked}
             className={`
-        w-full text-left pr-3 py-2 text-sm flex items-center gap-2
-        ${depth === 0 ? 'pl-3' : 'pl-0'}
+        w-full text-start pe-3 py-2 text-sm flex items-center gap-2
+        ${depth === 0 ? 'ps-3' : 'ps-0'}
         ${
             item.disabled
                 ? 'text-muted/50 cursor-not-allowed'
@@ -118,16 +119,16 @@ const MenuRow = ({
         >
             {/* Tree guides — one rail per nesting level */}
             {depth > 0 && (
-                <span className="self-stretch shrink-0 flex pl-3">
+                <span className="self-stretch shrink-0 flex ps-3">
                     {Array.from({length: depth}).map((_, level) => (
                         <span
                             key={level}
                             className="relative self-stretch shrink-0"
                             style={{width: '0.85rem'}}
                         >
-                            <span className="absolute inset-y-0 left-1/2 w-px bg-default/70" />
+                            <span className="absolute inset-y-0 start-1/2 w-px bg-default/70" />
                             {level === depth - 1 && (
-                                <span className="absolute left-1/2 top-1/2 h-px w-1/2 bg-default/70" />
+                                <span className="absolute start-1/2 top-1/2 h-px w-1/2 bg-default/70" />
                             )}
                         </span>
                     ))}
@@ -155,12 +156,12 @@ const MenuRow = ({
 const SubmenuRow = ({
     item,
     onClose,
-    openLeft,
+    openToStart,
     compact,
 }: {
     item: ContextMenuItem;
     onClose: () => void;
-    openLeft: boolean;
+    openToStart: boolean;
     compact: boolean;
 }) => {
     const [open, setOpen] = useState(false);
@@ -200,7 +201,7 @@ const SubmenuRow = ({
     };
     const handleSubmenuKeyDown: React.KeyboardEventHandler<HTMLButtonElement> = (event) => {
         pointerFocus.current = false;
-        if (event.key === 'ArrowLeft' || event.key === 'Escape') {
+        if (event.key === backwardArrowKey() || event.key === 'Escape') {
             event.preventDefault();
             event.stopPropagation();
             suppressFocusOpen.current = true;
@@ -271,21 +272,24 @@ const SubmenuRow = ({
                 }}
                 onKeyDown={(event) => {
                     pointerFocus.current = false;
-                    if (event.key === 'ArrowRight') {
+                    if (event.key === forwardArrowKey()) {
                         event.preventDefault();
                         if (open) focusFirstItem();
                         else {
                             focusFirstOnOpen.current = true;
                             setOpen(true);
                         }
-                    } else if ((event.key === 'ArrowLeft' || event.key === 'Escape') && open) {
+                    } else if (
+                        (event.key === backwardArrowKey() || event.key === 'Escape') &&
+                        open
+                    ) {
                         event.preventDefault();
                         event.stopPropagation();
                         closeSubmenu();
                     }
                 }}
                 className={`
-          w-full text-left pl-3 pr-2 py-2 text-sm flex items-center gap-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus
+          w-full text-start ps-3 pe-2 py-2 text-sm flex items-center gap-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus
           ${
               item.disabled
                   ? 'text-muted/50 cursor-not-allowed'
@@ -312,12 +316,12 @@ const SubmenuRow = ({
                     style={{top: offsetY}}
                     className={
                         compact
-                            ? 'border-l border-default ml-4'
+                            ? 'border-s border-default ms-4'
                             : `
             absolute z-50 min-w-[180px] max-h-[60vh] overflow-y-auto
             bg-surface-secondary border border-strong rounded-lg shadow-xl py-1
             animate-in fade-in zoom-in-95 duration-100
-            ${openLeft ? 'right-full mr-1 origin-top-right' : 'left-full ml-1 origin-top-left'}
+            ${openToStart ? 'end-full me-1 origin-top-right' : 'start-full ms-1 origin-top-left'}
           `
                     }
                 >
@@ -392,9 +396,12 @@ export const ContextMenu = ({
         };
     }, [compact, hasChildren]);
 
+    // `left` is the distance from the start edge of the window: a right-to-left menu is
+    // placed from the right and opens to the left of the click.
     const position = useMemo(() => {
+        const clickX = distanceFromStart(x);
         if (!menuSize) {
-            return {top: y, left: x};
+            return {top: y, left: clickX};
         }
 
         const constraints: ViewportConstraints = {
@@ -402,7 +409,7 @@ export const ContextMenu = ({
             viewportHeight: window.innerHeight,
             menuWidth: menuSize.width,
             menuHeight: menuSize.height,
-            clickX: x,
+            clickX,
             clickY: y,
             margin: 10,
             boundaryRight,
@@ -411,9 +418,9 @@ export const ContextMenu = ({
         return calculateContextMenuPosition(constraints);
     }, [x, y, menuSize, boundaryRight]);
 
-    // Flyout submenus open to the right by default, flipping left when there
+    // Flyout submenus open to the end side (right) by default, flipping when there
     // isn't enough room (estimated 200px submenu width).
-    const openSubmenuLeft = useMemo(() => {
+    const openSubmenuToStart = useMemo(() => {
         const width = menuSize?.width ?? 180;
         return position.left + width + 200 > window.innerWidth;
     }, [position.left, menuSize]);
@@ -453,7 +460,7 @@ export const ContextMenu = ({
     // Adjust position to keep within viewport
     const style: React.CSSProperties = {
         top: position.top,
-        left: position.left,
+        [isRtl() ? 'right' : 'left']: position.left,
         ...(menuSize?.maxHeight !== undefined && {
             maxHeight: menuSize.maxHeight,
             overflowY: 'auto',
@@ -463,6 +470,8 @@ export const ContextMenu = ({
     const menu = (
         <div
             ref={menuRef}
+            // The data grid around a cell menu stays left-to-right; the menu does not.
+            dir={isRtl() ? 'rtl' : undefined}
             onMouseDownCapture={(event) => {
                 // React capture also reaches menu-owned dialogs portaled outside the menu DOM.
                 ownedMouseDown.current = event.nativeEvent;
@@ -485,7 +494,7 @@ export const ContextMenu = ({
                         key={key}
                         item={item}
                         onClose={onClose}
-                        openLeft={openSubmenuLeft}
+                        openToStart={openSubmenuToStart}
                         compact={compact || menuSize?.maxHeight !== undefined}
                     />
                 ) : (

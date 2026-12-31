@@ -65,7 +65,7 @@ export function EngineCard({group, onSelect}: EngineCardProps) {
             onClick={() => onSelect(group)}
             style={{'--accent': accent} as CSSProperties}
             className={clsx(
-                'group relative flex cursor-pointer flex-col gap-2 overflow-hidden rounded-xl border p-3 text-left',
+                'group relative flex cursor-pointer flex-col gap-2 overflow-hidden rounded-xl border p-3 text-start',
                 'border-default bg-surface-secondary transition-all duration-150',
                 'hover:-translate-y-px hover:border-[var(--accent)] hover:bg-surface hover:shadow-md hover:shadow-black/5',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/50',
@@ -74,7 +74,7 @@ export function EngineCard({group, onSelect}: EngineCardProps) {
             {/* accent rail */}
             <span
                 aria-hidden
-                className="absolute inset-y-0 left-0 w-0.5 opacity-0 transition-opacity group-hover:opacity-100"
+                className="absolute inset-y-0 start-0 w-0.5 opacity-0 transition-opacity group-hover:opacity-100"
                 style={{backgroundColor: accent}}
             />
 
@@ -99,7 +99,7 @@ export function EngineCard({group, onSelect}: EngineCardProps) {
                     {group.displayName}
                     {group.verified && (
                         <span
-                            className="ml-1.5 inline-flex translate-y-px items-center align-baseline text-accent"
+                            className="mx-1.5 inline-flex translate-y-px items-center align-baseline text-accent"
                             title={t('connectionCatalogue.verified', {defaultValue: 'Verified'})}
                         >
                             <ShieldCheck size={13} aria-hidden />
@@ -110,7 +110,7 @@ export function EngineCard({group, onSelect}: EngineCardProps) {
                     )}
                     {rep.deprecated && (
                         <span
-                            className="ml-1.5 inline-flex items-center align-baseline text-[10px] font-semibold text-accent-warning"
+                            className="ms-1.5 inline-flex items-center align-baseline text-[10px] font-semibold text-accent-warning"
                             title={t('connectionCatalogue.deprecatedTooltip', {
                                 defaultValue: 'This built-in driver is being replaced by a plugin',
                             })}
