@@ -151,10 +151,13 @@ export function combineFilterClauses(
  * `=` / `<>` would copy the real value into the WHERE input, and offering the
  * same pair for NULL and non-NULL cells keeps the menu from hinting which one
  * the masked cell holds.
+ *
+ * `isText: false` is for a value that is not text in a column that mostly holds text, such as an
+ * ObjectId in a MongoDB field: text matches (`$regex`) never find it.
  */
 export function getCellValueFilterOperators(
     value: unknown,
-    options: {masked?: boolean; columnType?: string} = {},
+    options: {masked?: boolean; columnType?: string; isText?: boolean} = {},
 ): CellValueFilterOperator[] {
     if (options.masked || value === null || value === undefined) {
         return ['IS NULL', 'IS NOT NULL'];
@@ -163,7 +166,7 @@ export function getCellValueFilterOperators(
     if (isComparableColumnType(columnType)) {
         return ['=', '<>', '>', '>=', '<', '<='];
     }
-    if (isTextColumn(columnType) && String(value) !== '') {
+    if (options.isText !== false && isTextColumn(columnType) && String(value) !== '') {
         return ['=', '<>', 'contains', 'not contains', 'starts with', 'ends with'];
     }
     return ['=', '<>'];

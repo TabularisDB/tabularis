@@ -3326,6 +3326,7 @@
       "viewLabel": "عرض النتيجة",
       "viewGrid": "شبكة",
       "viewChart": "مخطط بياني",
+      "viewDocuments": "المستندات",
       "chartType": "نوع المخطط البياني",
       "typeBar": "أعمدة",
       "typeLine": "خطي",
@@ -4914,6 +4915,18 @@
       "insufficientPrivilegesNotice": "بيانات سلسلة الحظر غير متاحة بالصلاحيات الحالية لقاعدة البيانات.",
       "unavailableNotice": "بيانات سلسلة الحظر غير متاحة حالياً على هذا الخادم."
     }
+  },
+  "documentView": {
+    "label": "المستندات",
+    "expand": "توسيع {{name}}",
+    "collapse": "طي {{name}}",
+    "object": "كائن",
+    "array": "مصفوفة ({{size}})",
+    "empty": "فارغة",
+    "noDocuments": "لا توجد مستندات",
+    "showMore": "عرض المزيد (المتبقي: {{count}})",
+    "showFull": "عرض القيمة كاملة",
+    "showPreview": "عرض أقل"
   },
   "testRows": {
     "contextMenuLabel": "إنشاء صفوف اختبار…",

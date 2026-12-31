@@ -3228,6 +3228,7 @@
       "viewLabel": "Tampilan hasil",
       "viewGrid": "Grid",
       "viewChart": "Grafik",
+      "viewDocuments": "Dokumen",
       "chartType": "Tipe grafik",
       "typeBar": "Batang",
       "typeLine": "Garis",
@@ -4776,6 +4777,18 @@
       "insufficientPrivilegesNotice": "Metadata rantai pemblokiran tidak tersedia dengan hak akses basis data saat ini.",
       "unavailableNotice": "Metadata rantai pemblokiran saat ini tidak tersedia di server ini."
     }
+  },
+  "documentView": {
+    "label": "Dokumen",
+    "expand": "Bentangkan {{name}}",
+    "collapse": "Ciutkan {{name}}",
+    "object": "Objek",
+    "array": "Array ({{size}})",
+    "empty": "kosong",
+    "noDocuments": "Tidak ada dokumen",
+    "showMore": "Tampilkan lebih banyak ({{count}} tersisa)",
+    "showFull": "Tampilkan nilai lengkap",
+    "showPreview": "Tampilkan lebih sedikit"
   },
   "testRows": {
     "contextMenuLabel": "Buat baris uji…",

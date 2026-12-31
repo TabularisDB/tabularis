@@ -12,7 +12,6 @@ import {
     canRenameTab,
     getTabDisplayTitle,
     getTabFullTitle,
-    normalizeSmartQuotes,
     reconstructTableQuery,
     resolveTabPageSize,
 } from '@/utils/editor';
@@ -103,6 +102,7 @@ import {
     isReadonly,
     speaksGenericSql,
     supportsExplain,
+    usesQueryDocuments,
 } from '@/utils/driverCapabilities';
 import {canShowPreviewAction, supportsDmlPreview} from '@/utils/dmlPreview';
 import type {DmlPreview} from '@/api/contract';
@@ -187,6 +187,7 @@ import {batchSnapshotLimit, isSnapshotResult, snapshotPage} from '@/utils/batchS
 import {ResultViewToggle} from '@/components/ui/ResultViewToggle';
 import {LazyResultMap} from '@/components/ui/LazyResultMap';
 import {useRevealRow} from '@/hooks/useRevealRow';
+import type {ResultView} from '@/utils/resultChart';
 import {TransposeIcon} from '@/components/icons/TransposeIcon';
 import {HiddenColumnsIndicator} from '@/components/ui/HiddenColumnsIndicator';
 import {NewRowModal} from '@/components/modals/NewRowModal';
@@ -235,6 +236,8 @@ import {extractQueryParams, interpolateQueryParams} from '@/utils/queryParameter
 import {formatDuration, formatTimingTooltip} from '@/utils/formatTime';
 import {useTimingLabels} from '@/hooks/useTimingLabels';
 import {useResultChartState} from '@/hooks/useResultChartState';
+import {isDocumentParadigm} from '@/utils/documentView';
+import {DocumentView} from '@/components/ui/DocumentView';
 import {useHiddenColumns} from '@/hooks/useHiddenColumns';
 import {useColumnOrder} from '@/hooks/useColumnOrder';
 import {useDateTimeColumns} from '@/hooks/useDateTimeColumns';
@@ -326,6 +329,12 @@ import {
     type CellValueFilterOperator,
 } from '@/utils/cellValueFilter';
 import {
+    buildDocumentFilter,
+    combineDocumentFilters,
+    resolveTypedValue,
+} from '@/utils/documentFilter';
+import {normalizeClauseQuotes} from '@/utils/smartQuotes';
+import {
     getColumnStatsSource,
     loadColumnStats,
     loadPluginColumnStats,
@@ -380,6 +389,7 @@ import {
     tableLayoutScope,
     updateTableLayout,
 } from '@/utils/tableLayout';
+import {restoreDocumentSort} from '@/utils/documentSort';
 import {filterPresetsLocation} from '@/utils/filterPresets';
 import {NO_HIDDEN_COLUMNS} from '@/utils/hiddenColumns';
 import {buildStructuredFilterClause, type FilterCombinator} from '@/utils/filterBar';
@@ -900,11 +910,27 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // Grid | Chart toggle for a query tab's single result (table tabs keep the grid).
     const resultChartEnabled =
         !!activeTab && !isTableTab && (activeTab.result?.columns.length ?? 0) > 0;
-    const resultChart = useResultChartState(resultChartEnabled ? activeTab.id : null);
+    // Document databases also get a read-only Documents view, which is their default.
+    const isDocumentDriver = isDocumentParadigm(
+        allDrivers.find((driver) => driver.id === activeDriver)?.paradigms,
+    );
+    const queryDocuments = usesQueryDocuments(activeCapabilities);
+    const documentViewEnabled = isDocumentDriver && (activeTab?.result?.columns.length ?? 0) > 0;
+    const resultViewEnabled = resultChartEnabled || documentViewEnabled;
+    const resultViews: ResultView[] = [
+        'grid',
+        ...(documentViewEnabled ? (['documents'] as const) : []),
+        ...(resultChartEnabled ? (['chart', 'map'] as const) : []),
+    ];
+    const resultChart = useResultChartState(
+        resultViewEnabled ? (activeTab?.id ?? null) : null,
+        documentViewEnabled ? 'documents' : 'grid',
+    );
     const showResultChart = resultChartEnabled && resultChart.view === 'chart';
     const showResultMap = resultChartEnabled && resultChart.view === 'map';
-    // Chart and Map replace the grid, so the grid's own toolbars step aside for both.
-    const showNonGridResult = showResultChart || showResultMap;
+    const showDocumentView = documentViewEnabled && resultChart.view === 'documents';
+    // Chart, Map and Documents replace the grid, so the grid's own toolbars step aside.
+    const showNonGridResult = showResultChart || showResultMap || showDocumentView;
     const {request: revealRow, reveal: revealGridRow, clear: clearRevealRow} = useRevealRow();
     // Columns hidden in the active tab's grid (#1299).
     const resultHiddenColumns = useHiddenColumns(
@@ -2166,8 +2192,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 if (!mayRun) return true;
                 if (backgroundRefresh && !canApplyRefresh(targetTab)) return false;
 
-                // Check for parameters
-                const params = extractQueryParams(textToRun, activeDialect);
+                // Check for parameters. A query document has none: `:word` is text in a value.
+                const isDocumentQuery = queryDocuments && targetTab?.type === 'table';
+                const params = isDocumentQuery ? [] : extractQueryParams(textToRun, activeDialect);
                 if (params.length > 0) {
                     const storedParams = paramsOverride || targetTab.queryParams || {};
                     const missingParams = params.filter(
@@ -2562,6 +2589,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             activeConnectionId,
             updateTab,
             settings.resultPageSize,
+            queryDocuments,
             settings.notifyLongQueries,
             settings.notifyLongQueriesThresholdSec,
             fetchPkColumn,
@@ -2963,15 +2991,21 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 return;
                             }
                             const colNames = cols.map((c) => c.name);
-                            const reconciled = reconcileStructuredFilters(
-                                saved.structuredFilters ?? [],
-                                colNames,
-                            );
+                            // Structured filters build SQL conditions, and the document toolbar
+                            // has no way to show or remove them.
+                            const reconciled = queryDocuments
+                                ? {
+                                      filters: [],
+                                      changed: (saved.structuredFilters?.length ?? 0) > 0,
+                                  }
+                                : reconcileStructuredFilters(
+                                      saved.structuredFilters ?? [],
+                                      colNames,
+                                  );
                             const combinator: FilterCombinator = saved.filterCombinator ?? 'AND';
-                            const sanitizedSort = sanitizeSortClauseForColumns(
-                                saved.sortClause,
-                                colNames,
-                            );
+                            const sanitizedSort = queryDocuments
+                                ? restoreDocumentSort(saved.sortClause)
+                                : sanitizeSortClauseForColumns(saved.sortClause, colNames);
                             const filterClause = buildStructuredFilterClause(
                                 reconciled.filters,
                                 activeCapabilities ?? activeDriver,
@@ -3059,6 +3093,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             bumpTabLayoutVersion,
             client,
             isMultiDb,
+            queryDocuments,
             rememberTableLayout,
             runAutoQuery,
             runQuery,
@@ -4611,6 +4646,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             operator: CellValueFilterOperator,
             value: unknown,
             columnType?: string,
+            cell?: {storedValue: unknown},
         ) => {
             const currentTab = tabsRef.current.find((tb) => tb.id === activeTabIdRef.current);
             if (!currentTab) return;
@@ -4623,19 +4659,28 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
             const sourceType =
                 columnType || currentTab.columnMetadata?.find((c) => c.name === column)?.data_type;
-            const added = buildCellValueFilterClause(
-                column,
-                operator,
-                value,
-                activeCapabilities ?? activeDriver ?? null,
-                sourceType,
-            );
-            handleToolbarUpdate(
-                combineFilterClauses(
+            let filter: string;
+            if (queryDocuments) {
+                const rows = currentTab.result?.rows ?? [];
+                const index = currentTab.result?.columns.indexOf(column) ?? -1;
+                const typed = (text: unknown) => resolveTypedValue(rows, index, text, sourceType);
+                let operand: unknown;
+                if (cell) operand = cell.storedValue;
+                else operand = Array.isArray(value) ? value.map(typed) : typed(value);
+                filter = combineDocumentFilters(
                     currentTab.filterClause,
-                    added,
-                    activeCapabilities ?? activeDriver ?? null,
-                ),
+                    buildDocumentFilter(column, operator, operand),
+                );
+            } else {
+                const driver = activeCapabilities ?? activeDriver ?? null;
+                filter = combineFilterClauses(
+                    currentTab.filterClause,
+                    buildCellValueFilterClause(column, operator, value, driver, sourceType),
+                    driver,
+                );
+            }
+            handleToolbarUpdate(
+                filter,
                 currentTab.sortClause || '',
                 currentTab.limitClause,
                 undefined,
@@ -4645,7 +4690,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 },
             );
         },
-        [activeDriver, activeCapabilities, handleToolbarUpdate],
+        [activeDriver, activeCapabilities, queryDocuments, handleToolbarUpdate],
     );
 
     const activeResult = activeTab?.result;
@@ -4706,7 +4751,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 table: currentTab.activeTable,
                 schema: activeCapabilities?.schemas === true ? currentTab.schema : undefined,
                 column,
-                where: filter ? normalizeSmartQuotes(filter) : undefined,
+                where: filter ? normalizeClauseQuotes(filter, activeCapabilities) : undefined,
                 support,
             };
             if (columnStatsSource === 'plugin') {
@@ -8276,6 +8321,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             resetToken={toolbarResetTokens[activeTab?.id ?? ''] ?? 0}
                             placeholderColumn={placeholders.column}
                             placeholderSort={placeholders.sort}
+                            queryStyle={queryDocuments ? 'document' : 'sql'}
                             defaultLimit={settings.resultPageSize || 100}
                             columnMetadata={activeTab?.columnMetadata}
                             tableName={activeTab?.activeTable}
@@ -8668,11 +8714,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             </button>
                                         )}
 
-                                        {resultChartEnabled && (
+                                        {resultViewEnabled && (
                                             <ResultViewToggle
                                                 className={
                                                     showNonGridResult ? 'ml-auto' : undefined
                                                 }
+                                                views={resultViews}
                                                 view={resultChart.view}
                                                 onChange={resultChart.setView}
                                             />
@@ -9070,6 +9117,17 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             tableName={activeTab.activeTable}
                                             connectionId={activeConnectionId}
                                         />
+                                    ) : showDocumentView && activeTab.result ? (
+                                        <div className="flex-1 min-h-0 overflow-hidden">
+                                            <DocumentView
+                                                key={activeTab.id}
+                                                columns={activeTab.result.columns}
+                                                rows={activeTab.result.rows}
+                                                keyColumns={rowIdentity?.columns}
+                                                tableName={activeTab.activeTable}
+                                                connectionId={activeConnectionId}
+                                            />
+                                        </div>
                                     ) : (
                                         <div className="flex-1 min-h-0 overflow-hidden">
                                             <OrderedDataGrid
@@ -9079,6 +9137,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 key={`${activeTab.id}-${activeTab.sortClause || 'none'}-${activeTab.filterClause || 'none'}-${activeTab.type === 'table' ? 'table' : activeTab.result?.rows.length || 0}`}
                                                 columns={gridColumnNames || []}
                                                 data={activeTab.result?.rows || []}
+                                                extendedJson={isDocumentDriver}
                                                 tableName={activeTab.activeTable}
                                                 columnLocks={joinColumnLocks}
                                                 joinEdit={joinEditBinding ?? undefined}

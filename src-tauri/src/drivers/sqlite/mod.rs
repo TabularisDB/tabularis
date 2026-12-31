@@ -1560,6 +1560,7 @@ impl SqliteDriver {
                     serial_type: String::new(),
                     inline_pk: true,
                     table_query_templates: false,
+                    query_documents: false,
                     column_comments: false,
                     drop_table_sql: false,
                     column_stats: false,

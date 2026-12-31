@@ -269,6 +269,10 @@ pub struct DriverCapabilities {
     /// Omitted/false preserves the host's existing template generation.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub table_query_templates: bool,
+    /// The filter and sort of a table are query documents
+    /// (`{ field: 'value' }`), not SQL conditions. Omitted/false keeps SQL.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub query_documents: bool,
     /// The DDL builders honour `ColumnDefinition::comment`, so the column
     /// editor shows a description field. Omitted/false hides it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

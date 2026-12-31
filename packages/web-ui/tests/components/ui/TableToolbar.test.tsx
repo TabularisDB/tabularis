@@ -792,6 +792,87 @@ describe('TableToolbar', () => {
         },
     );
 
+    describe('queryStyle="document"', () => {
+        const columnMetadata = [
+            {
+                name: 'status',
+                data_type: 'String',
+                is_pk: false,
+                is_nullable: true,
+                is_auto_increment: false,
+            },
+        ];
+
+        it('labels the fields Filter and Sort, with query documents as placeholders', () => {
+            render(<TableToolbar {...defaultProps} queryStyle="document" />);
+
+            expect(screen.getByText('FILTER')).toBeInTheDocument();
+            expect(screen.getByText('SORT')).toBeInTheDocument();
+            expect(screen.queryByText('WHERE')).not.toBeInTheDocument();
+            expect(screen.queryByText('ORDER BY')).not.toBeInTheDocument();
+            expect(screen.getByPlaceholderText("{ field: 'value' }")).toBeInTheDocument();
+            expect(screen.getByPlaceholderText('{ created_at: -1 }')).toHaveAccessibleName('SORT');
+        });
+
+        it('sends the filter and the sort document exactly as typed', () => {
+            render(<TableToolbar {...defaultProps} queryStyle="document" />);
+
+            fireEvent.change(screen.getByPlaceholderText("{ field: 'value' }"), {
+                target: {value: "{ status: 'active' }"},
+            });
+            fireEvent.change(screen.getByPlaceholderText('{ created_at: -1 }'), {
+                target: {value: '{ _id: -1 }'},
+            });
+            fireEvent.keyDown(screen.getByPlaceholderText('{ created_at: -1 }'), {key: 'Enter'});
+
+            expect(mockOnUpdate).toHaveBeenCalledWith(
+                "{ status: 'active' }",
+                '{ _id: -1 }',
+                undefined,
+                {filters: [], combinator: 'AND'},
+            );
+        });
+
+        it('leaves a pasted document alone, even with text that reads as a SQL comment', () => {
+            const clipboardData = {getData: () => "{ note: 'a' -- b\n}"};
+            const {rerender} = render(<TableToolbar {...defaultProps} queryStyle="document" />);
+            const pasteIsNative = (placeholder: string) =>
+                fireEvent.paste(screen.getByPlaceholderText(placeholder), {clipboardData});
+            expect(pasteIsNative("{ field: 'value' }")).toBe(true);
+
+            rerender(<TableToolbar {...defaultProps} />);
+            expect(pasteIsNative("id > 5 AND status = 'active'")).toBe(false);
+        });
+
+        it('does not offer the SQL filter builder or column autocomplete', () => {
+            render(
+                <TableToolbar
+                    {...defaultProps}
+                    queryStyle="document"
+                    columnMetadata={columnMetadata}
+                />,
+            );
+
+            expect(
+                screen.queryByRole('button', {name: 'toolbar.toggleFilterPanel'}),
+            ).not.toBeInTheDocument();
+            fireEvent.change(screen.getByPlaceholderText("{ field: 'value' }"), {
+                target: {value: 'sta'},
+            });
+            expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+        });
+
+        it('keeps the SQL labels and the filter builder by default', () => {
+            render(<TableToolbar {...defaultProps} columnMetadata={columnMetadata} />);
+
+            expect(screen.getByText('WHERE')).toBeInTheDocument();
+            expect(screen.getByText('ORDER BY')).toBeInTheDocument();
+            expect(
+                screen.getByRole('button', {name: 'toolbar.toggleFilterPanel'}),
+            ).toBeInTheDocument();
+        });
+    });
+
     it('calls onUpdate when pressing Enter in limit input', () => {
         render(<TableToolbar {...defaultProps} />);
 
