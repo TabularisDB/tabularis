@@ -20,11 +20,13 @@ export type RunTarget =
 /** Editor state the run target is derived from, as reported by the editor. */
 export interface RunContext {
     hasSelection: boolean;
+    /** A non-empty selection without any additional cursors. */
+    hasSingleSelection: boolean;
     statementCount: number;
 }
 
 export function resolveRunTarget(
-    options: RunContext & {
+    options: Pick<RunContext, 'hasSelection' | 'statementCount'> & {
         runStatementUnderCursor: boolean;
     },
 ): RunTarget {

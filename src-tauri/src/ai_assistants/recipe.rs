@@ -220,7 +220,7 @@ pub fn response_text(value: &Value, response: &ResponseRecipe) -> Result<String,
         Some(Value::Array(blocks)) => text_blocks(blocks)?,
         _ => return Err("AI assistant response is not text".into()),
     };
-    Ok(plain_text(&text))
+    Ok(text)
 }
 
 /// Trims a reply and unwraps it when it is a fenced code block.
