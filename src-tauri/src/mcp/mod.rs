@@ -24,6 +24,7 @@ mod cooldown;
 mod database_scope;
 pub mod install;
 mod keychain;
+mod object_browser;
 mod open_in_editor;
 mod output;
 pub mod preflight;
@@ -39,6 +40,8 @@ use protocol::*;
 use query_call::{approve_query, prepare_query, ActivityLog, QueryCall};
 use result_pages::Paging;
 
+#[cfg(test)]
+mod access_switch_tests;
 #[cfg(test)]
 mod connection_access_tests;
 #[cfg(test)]
@@ -754,22 +757,16 @@ async fn handle_request(req: JsonRpcRequest) -> Option<JsonRpcResponse> {
     let id = req.id.clone();
     let result = match req.method.as_str() {
         "initialize" => handle_initialize(req.params),
-        "resources/list" => match config::load_trusted_config_from_disk() {
+        "resources/list" => match connection_access::load_enabled_config() {
             Ok(cfg) => handle_list_resources(&cfg).await,
-            Err(message) => Err(JsonRpcError {
-                code: -32000,
-                message,
-                data: None,
-            }),
+            Err(error) => Err(error),
         },
-        "resources/read" => match config::load_trusted_config_from_disk() {
+        "resources/read" => match connection_access::load_enabled_config() {
             Ok(cfg) => handle_read_resource(req.params, &cfg).await,
-            Err(message) => Err(JsonRpcError {
-                code: -32000,
-                message,
-                data: None,
-            }),
+            Err(error) => Err(error),
         },
+        // Answered while MCP access is off: it names no connection, and a client that
+        // starts now would otherwise need a restart to get the tools back.
         "tools/list" => handle_list_tools(&config::load_config_from_disk()),
         "tools/call" => handle_call_tool(req.params).await,
         _ => Err(JsonRpcError {
@@ -992,6 +989,7 @@ fn handle_list_tools(config: &AppConfig) -> Result<Value, JsonRpcError> {
         },
     ];
     tools.extend(background_queries::tools(default_output_format));
+    tools.extend(object_browser::tools(default_output_format));
     tools.extend(result_pages::tools(default_output_format));
     // Without the desktop app there is nothing to open the query in.
     if cfg!(feature = "desktop") {
@@ -1035,7 +1033,10 @@ async fn handle_call_tool(params: Option<Value>) -> Result<Value, JsonRpcError> 
 
     let mut audit = CallAudit::for_tool(&name);
     let result = match trusted_config {
-        Ok(ref cfg) => dispatch_tool(&name, args.as_ref(), cfg, &session_id, &mut audit).await,
+        Ok(ref cfg) => match connection_access::ensure_mcp_enabled(cfg) {
+            Ok(()) => dispatch_tool(&name, args.as_ref(), cfg, &session_id, &mut audit).await,
+            Err(error) => Err(error),
+        },
         Err(message) => Err(JsonRpcError {
             code: -32000,
             message,
@@ -1072,6 +1073,16 @@ async fn dispatch_tool(
             let args = require_args(args)?;
             let format = requested_output_format(Some(args), config)?;
             tool_list_tables(args, config, audit, format).await
+        }
+        object_browser::SCHEMAS_TOOL => {
+            let args = require_args(args)?;
+            let format = requested_output_format(Some(args), config)?;
+            object_browser::tool_list_schemas(args, config, audit, format).await
+        }
+        object_browser::OBJECTS_TOOL => {
+            let args = require_args(args)?;
+            let format = requested_output_format(Some(args), config)?;
+            object_browser::tool_list_objects(args, config, audit, format).await
         }
         "describe_table" => {
             let args = require_args(args)?;

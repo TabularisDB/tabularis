@@ -565,7 +565,7 @@
   },
   "mcp": {
     "title": "MCP Server Integration",
-    "subtitle": "Connect Tabularis to Claude Desktop, Cursor, and more",
+    "subtitle": "Connect Tabularis to Claude Desktop, Grok Build, and more",
     "description": "The Model Context Protocol (MCP) allows AI assistants (like Claude) to connect to your local tools. Tabularis exposes an MCP server that lets AI read your database schema and execute queries safely.",
     "checking": "Checking configuration...",
     "configPath": "Config File",
@@ -591,6 +591,9 @@
       "formatDescription": "Used when an MCP tool call does not specify output_format. JSON preserves compatibility; TOON can reduce token usage."
     },
     "safety": {
+      "accessTitle": "MCP access",
+      "accessEnabled": "Enable MCP access",
+      "accessEnabledDesc": "Turn this off to pause every MCP client. Your client setup, connection lists and approval rules are kept and apply again when you turn it back on. This is not the approval mode, which only decides when Tabularis asks you first, or the default below, which only covers connections without their own rule. Statements already sent to a database are not canceled.",
       "connectionAccessTitle": "Connection access",
       "connectionAccessDefault": "Disable all connections for MCP by default",
       "connectionAccessDefaultDesc": "Hide and block all saved connections from MCP tools and resources unless explicitly enabled below.",
@@ -798,6 +801,7 @@
     }
   },
   "settings": {
+    "searchSettings": "Search settings",
     "title": "Settings",
     "general": "General",
     "snippets": {
@@ -1482,6 +1486,7 @@
       "editorZoomOut": "Editor: decrease font size",
       "editorZoomReset": "Editor: reset font size",
       "formatSql": "Format SQL",
+      "renameAlias": "Rename alias",
       "refreshTable": "Refresh table",
       "extendCellRange": "Extend cell range",
       "jumpToEdge": "Jump to grid edge",
@@ -2184,6 +2189,7 @@
     "selectColumn": "Select Column",
     "deselectColumn": "Deselect Column",
     "freezeThroughColumn": "Freeze up to this column",
+    "showAsDateTime": "Show as date/time",
     "unfreezeColumns": "Unfreeze columns",
     "freezeThroughRow": "Freeze up to this row",
     "unfreezeRows": "Unfreeze rows",
@@ -2599,6 +2605,13 @@
       "fixAddWhere": "Add WHERE clause"
     },
     "sqlActions": "More SQL actions",
+    "qualifyObjectNames": "Qualify object names",
+    "qualifyObjectNamesNothing": "No column names to qualify with known columns",
+    "renameAlias": "Rename alias",
+    "renameAliasNotAlias": "Place the cursor on a table alias, a column alias or a CTE name.",
+    "renameAliasUnsafe": "Renaming this name here could change what the query means.",
+    "renameAliasNameTaken": "This query already uses that name.",
+    "renameAliasInvalidName": "Enter a valid name.",
     "selectCurrentStatement": "Select current statement",
     "statementOutline": {
       "title": "Statements",
@@ -3156,6 +3169,7 @@
       "includedInReport": "Included in Report",
       "excludedFromReport": "Excluded from Report",
       "reportOutdated": "Outdated",
+      "refreshOutdatedResult": "Run this cell again to use the current inputs.",
       "reportNoOutput": "No output yet. Run the notebook to load results.",
       "reportEmpty": "No cells are included in this report.",
       "scalarRef": {
@@ -3257,6 +3271,7 @@
       "viewLabel": "Result view",
       "viewGrid": "Grid",
       "viewChart": "Chart",
+      "viewDocuments": "Documents",
       "chartType": "Chart type",
       "typeBar": "Bar",
       "typeLine": "Line",
@@ -4745,6 +4760,18 @@
     "searchActions": "Search Actions",
     "toggleSidebar": "Toggle Sidebar",
     "toggleRightSidebar": "Toggle Right Sidebar"
+  },
+  "documentView": {
+    "label": "Documents",
+    "expand": "Expand {{name}}",
+    "collapse": "Collapse {{name}}",
+    "object": "Object",
+    "array": "Array ({{size}})",
+    "empty": "empty",
+    "noDocuments": "No documents",
+    "showMore": "Show more ({{count}} left)",
+    "showFull": "Show full value",
+    "showPreview": "Show less"
   },
   "testRows": {
     "contextMenuLabel": "Generate test rows…",

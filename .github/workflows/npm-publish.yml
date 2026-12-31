@@ -239,7 +239,7 @@ jobs:
       contents: write # release branches
       pull-requests: write
     steps:
-      - uses: googleapis/release-please-action@21a2b05a5faf3c5fea4996318c611f7d506ce848 # v5.0.1
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json

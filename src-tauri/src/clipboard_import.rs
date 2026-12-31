@@ -1,4 +1,5 @@
 use crate::application::import_row_modes::{self, Batch, RowMode};
+use crate::drivers::common::quote_identifier;
 use crate::drivers::sql_syntax::{quote_string_literal, BooleanLiterals, LiteralStyle, SqlSyntax};
 use crate::models::TableColumn;
 use crate::{drivers::driver_trait::DatabaseDriver, models::ColumnDefinition};
@@ -46,12 +47,24 @@ pub struct ClipboardImportResult {
 /// Quotes a string literal in the driver's declared literal style. A driver
 /// whose `sql_syntax` declares `string_escape: "backslash"` (no doubled-quote
 /// escape, no raw newlines in a literal) gets backslash escapes; every other
-/// driver, MySQL included, doubles the quote as before.
+/// driver doubles the quote.
+///
+/// MySQL text with a backslash or NUL becomes `_utf8mb4 X'<hex>'`, which reads
+/// the same with or without `NO_BACKSLASH_ESCAPES`, like
+/// `quoteSqlStringAnyMode` in the frontend.
 fn escape_sql_string(s: &str, style: LiteralStyle) -> String {
-    if style == LiteralStyle::Backslash {
-        return quote_string_literal(s, style);
+    match style {
+        LiteralStyle::Mysql if s.contains(['\\', '\0']) => utf8_hex_literal(s),
+        LiteralStyle::Backslash => quote_string_literal(s, style),
+        LiteralStyle::Standard | LiteralStyle::Mysql => {
+            quote_string_literal(s, LiteralStyle::Standard)
+        }
     }
-    format!("'{}'", s.replace('\'', "''"))
+}
+
+fn utf8_hex_literal(s: &str) -> String {
+    let hex: String = s.bytes().map(|b| format!("{b:02x}")).collect();
+    format!("_utf8mb4 X'{hex}'")
 }
 
 /// The SQL literal for a value the clipboard parser accepts as a boolean.
@@ -233,10 +246,6 @@ fn import_identifier_quote(drv: &dyn DatabaseDriver) -> &str {
     drv.manifest().capabilities.identifier_quote.as_str()
 }
 
-fn quote_identifier(name: &str, quote: &str) -> String {
-    format!("{quote}{}{quote}", name.replace(quote, &quote.repeat(2)))
-}
-
 fn table_ref(table_name: &str, schema: Option<&str>, quote: &str) -> String {
     match schema {
         Some(s) => format!(
@@ -269,15 +278,16 @@ pub async fn import_with_runtime(
 
     let resolved = runtime.clone();
     let connection_id = req.connection_id.clone();
-    let (_, mut params) = tokio::task::spawn_blocking(move || {
-        crate::application::connections::resolve_saved_connection_params(
-            &resolved,
-            session_id,
-            &connection_id,
-        )
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    let (_, mut params) =
+        crate::application::access_control::spawn_blocking_in_tenant_scope(move || {
+            crate::application::connections::resolve_saved_connection_params(
+                &resolved,
+                session_id,
+                &connection_id,
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())??;
     // The blocking thread does not see the window scope.
     let saved_read_only = params.read_only;
     crate::application::read_only::apply_active_unlock(runtime, &req.connection_id, &mut params);

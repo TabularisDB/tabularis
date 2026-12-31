@@ -399,6 +399,8 @@ describe('cellValueFilter', () => {
                 'timestamp(6) with time zone',
                 'timestamp without time zone',
                 'time',
+                'time without time zone',
+                'time(3) without time zone',
             ]) {
                 expect(getCellValueFilterOperators('2024-01-31', {columnType})).toEqual([
                     '=',
@@ -422,6 +424,12 @@ describe('cellValueFilter', () => {
                     'ends with',
                 ]);
             }
+        });
+
+        it('does not offer the LIKE operators for a value that is not text in a text column', () => {
+            expect(getCellValueFilterOperators('abc', {columnType: 'text', isText: false})).toEqual(
+                ['=', '<>'],
+            );
         });
 
         it('does not offer the LIKE operators for an empty string', () => {

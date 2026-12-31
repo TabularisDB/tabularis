@@ -552,7 +552,7 @@
   },
   "mcp": {
     "title": "MCP 服务器集成",
-    "subtitle": "将 Tabularis 连接到 Claude Desktop、Cursor 等",
+    "subtitle": "将 Tabularis 连接到 Claude Desktop、Grok Build 等",
     "description": "模型上下文协议 (MCP) 允许 AI 助手（如 Claude）连接到您的本地工具。Tabularis 暴露了一个 MCP 服务器，让 AI 可以安全地读取数据库模式并执行查询。",
     "checking": "检查配置中...",
     "configPath": "配置文件",
@@ -578,6 +578,9 @@
       "formatDescription": "当 MCP 工具调用未指定 output_format 时使用。JSON 保持兼容性；TOON 可以减少令牌用量。"
     },
     "safety": {
+      "accessTitle": "MCP 访问",
+      "accessEnabled": "启用 MCP 访问",
+      "accessEnabledDesc": "关闭后会暂停所有 MCP 客户端。客户端配置、连接列表和审批规则都会保留，重新开启后继续生效。它不同于审批模式（只决定 Tabularis 何时先询问你），也不同于下方的默认设置（只适用于没有单独规则的连接）。已发送到数据库的语句不会被取消。",
       "connectionAccessTitle": "连接访问",
       "connectionAccessDefault": "默认对 MCP 禁用所有连接",
       "connectionAccessDefaultDesc": "除非在下方明确启用，否则对 MCP 工具和资源隐藏并屏蔽所有已保存的连接。",
@@ -780,6 +783,7 @@
     }
   },
   "settings": {
+    "searchSettings": "搜索设置",
     "seconds": "秒",
     "title": "设置",
     "general": "通用",
@@ -1364,6 +1368,7 @@
       "editorZoomOut": "编辑器：减小字号",
       "editorZoomReset": "编辑器：重置字号",
       "formatSql": "格式化 SQL",
+      "renameAlias": "重命名别名",
       "refreshTable": "刷新表格",
       "extendCellRange": "扩展单元格范围",
       "jumpToEdge": "跳转到网格边缘",
@@ -2080,6 +2085,7 @@
     "selectColumn": "选择列",
     "deselectColumn": "取消选择列",
     "freezeThroughColumn": "冻结至此列",
+    "showAsDateTime": "显示为日期/时间",
     "unfreezeColumns": "取消冻结列",
     "freezeThroughRow": "冻结至此行",
     "unfreezeRows": "取消冻结行",
@@ -2490,6 +2496,13 @@
       "fixAddWhere": "添加 WHERE 子句"
     },
     "sqlActions": "更多 SQL 操作",
+    "qualifyObjectNames": "限定对象名称",
+    "qualifyObjectNamesNothing": "没有可按已知列限定的列名",
+    "renameAlias": "重命名别名",
+    "renameAliasNotAlias": "请将光标放在表别名、列别名或 CTE 名称上。",
+    "renameAliasUnsafe": "在此处重命名可能会改变查询的含义。",
+    "renameAliasNameTaken": "此查询已使用该名称。",
+    "renameAliasInvalidName": "请输入有效的名称。",
     "selectCurrentStatement": "选择当前语句",
     "statementOutline": {
       "title": "语句",
@@ -3045,6 +3058,7 @@
       "includedInReport": "已包含在报告中",
       "excludedFromReport": "已从报告中排除",
       "reportOutdated": "已过时",
+      "refreshOutdatedResult": "重新运行此单元格以使用当前输入。",
       "reportNoOutput": "尚无输出。请运行笔记本以加载结果。",
       "reportEmpty": "此报告中未包含任何单元格。",
       "scalarRef": {
@@ -3138,6 +3152,7 @@
       "viewLabel": "结果视图",
       "viewGrid": "表格",
       "viewChart": "图表",
+      "viewDocuments": "文档",
       "chartType": "图表类型",
       "typeBar": "柱状",
       "typeLine": "折线",
@@ -4538,6 +4553,18 @@
     "searchActions": "搜索操作",
     "toggleSidebar": "切换侧边栏",
     "toggleRightSidebar": "切换右侧边栏"
+  },
+  "documentView": {
+    "label": "文档",
+    "expand": "展开 {{name}}",
+    "collapse": "折叠 {{name}}",
+    "object": "对象",
+    "array": "数组 ({{size}})",
+    "empty": "空",
+    "noDocuments": "没有文档",
+    "showMore": "显示更多(剩余 {{count}} 条)",
+    "showFull": "显示完整值",
+    "showPreview": "收起"
   },
   "testRows": {
     "contextMenuLabel": "生成测试行…",

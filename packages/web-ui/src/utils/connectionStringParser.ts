@@ -56,15 +56,19 @@ interface ResolvedDriver {
 
 /**
  * Decodes a percent-encoded URL part. A `%` that does not start a valid escape (a
- * password such as `pa%ss` pasted as is) keeps the text the user typed instead of
- * throwing, since the URL parser passes such a part through unchanged.
+ * password such as `pa%ss` pasted as is) stays as typed instead of throwing. The rest
+ * is still decoded, because the URL parser escapes characters such as `=` and `;` in
+ * a user name or password by itself.
  */
 function decodeUriPart(value: string): string {
-    try {
-        return decodeURIComponent(value);
-    } catch {
-        return value;
-    }
+    return value.replace(/%[0-7][\da-f]|(?:%[89a-f][\da-f])+/gi, (escapes) => {
+        try {
+            return decodeURIComponent(escapes);
+        } catch {
+            // Not valid UTF-8, e.g. a lone `%E9`.
+            return escapes;
+        }
+    });
 }
 
 /**

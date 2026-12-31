@@ -143,12 +143,28 @@ fn forget_session_state(session_id: Option<&str>) {
     }
 }
 
+const MAX_PLUGIN_SESSION_STATES: usize = 4096;
+
+fn remember_session_state_in(
+    states: &mut HashMap<String, bool>,
+    id: &str,
+    in_transaction: bool,
+    max_entries: usize,
+) {
+    if states.len() >= max_entries && !states.contains_key(id) {
+        // Evict only non-transactional entries so live open transactions are
+        // never wiped and reported as closed to the editor.
+        states.retain(|_, &mut open| open);
+    }
+    states.insert(id.to_string(), in_transaction);
+}
+
 fn remember_session_state(session_id: Option<&str>, in_transaction: bool) {
     if let Some(id) = session_id {
         let mut states = plugin_session_states()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        states.insert(id.to_string(), in_transaction);
+        remember_session_state_in(&mut states, id, in_transaction, MAX_PLUGIN_SESSION_STATES);
     }
 }
 
@@ -661,6 +677,31 @@ pub struct RpcDriver {
     connection_params: Option<ConnectionParams>,
 }
 
+/// The database sent while a connection selects none ("all databases").
+///
+/// The connection's own `default_database` comes first: a flat
+/// multi-database plugin that declares `connection_fields.database`
+/// asks for it on the Databases tab (SurrealDB signs in to that
+/// `namespace/database`). Otherwise the engine's maintenance database —
+/// the same convention the built-in Postgres driver already uses for
+/// `get_databases` (`drivers/postgres/mod.rs`) — but only for engines
+/// known to have one; other engines get an empty database so their own
+/// plugin can apply whatever default makes sense for them.
+pub(crate) fn fallback_database(engine: Option<&str>, params: &ConnectionParams) -> String {
+    if let Some(database) = params
+        .default_database
+        .as_deref()
+        .map(str::trim)
+        .filter(|database| !database.is_empty())
+    {
+        return database.to_string();
+    }
+    match engine {
+        Some("postgres" | "postgresql") => "postgres".to_string(),
+        _ => String::new(),
+    }
+}
+
 impl RpcDriver {
     pub async fn new(
         manifest: PluginManifest,
@@ -759,7 +800,7 @@ impl RpcDriver {
     /// `primary()` returns `db` unchanged, so this is a no-op.
     ///
     /// When there's no selection at all (empty "all databases" / an empty
-    /// `Multiple`), fall back to [`Self::fallback_database`].
+    /// `Multiple`), fall back to [`fallback_database`].
     fn with_primary_database(&self, params: &ConnectionParams) -> ConnectionParams {
         let mut params = params.clone();
         // Approval is a host policy, not a driver connection setting.
@@ -776,42 +817,20 @@ impl RpcDriver {
             // Only resolve an empty primary to the fallback database so
             // the pool can connect; leave a non-empty Multiple intact.
             if params.database.primary().is_empty() {
-                params.database = DatabaseSelection::Single(self.fallback_database(&params));
+                params.database = DatabaseSelection::Single(fallback_database(
+                    self.manifest.engine.as_deref(),
+                    &params,
+                ));
             }
             return params;
         }
 
         let dbname = match params.database.primary() {
-            "" => self.fallback_database(&params),
+            "" => fallback_database(self.manifest.engine.as_deref(), &params),
             primary => primary.to_string(),
         };
         params.database = DatabaseSelection::Single(dbname);
         params
-    }
-
-    /// The database sent while a connection selects none ("all databases").
-    ///
-    /// The connection's own `default_database` comes first: a flat
-    /// multi-database plugin that declares `connection_fields.database`
-    /// asks for it on the Databases tab (SurrealDB signs in to that
-    /// `namespace/database`). Otherwise the engine's maintenance database —
-    /// the same convention the built-in Postgres driver already uses for
-    /// `get_databases` (`drivers/postgres/mod.rs`) — but only for engines
-    /// known to have one; other engines get an empty database so their own
-    /// plugin can apply whatever default makes sense for them.
-    fn fallback_database(&self, params: &ConnectionParams) -> String {
-        if let Some(database) = params
-            .default_database
-            .as_deref()
-            .map(str::trim)
-            .filter(|database| !database.is_empty())
-        {
-            return database.to_string();
-        }
-        match self.manifest.engine.as_deref() {
-            Some("postgres" | "postgresql") => "postgres".to_string(),
-            _ => String::new(),
-        }
     }
 
     /// Run `commit_session` or `rollback_session`. Only a driver that
@@ -910,6 +929,16 @@ impl DatabaseDriver for RpcDriver {
 
     async fn invalidate_connection_metadata(&self, connection_id: Option<&str>) {
         self.metadata_cache.invalidate(connection_id).await;
+    }
+
+    async fn invalidate_tenant_connection_metadata(
+        &self,
+        tenant_id: &str,
+        connection_id: Option<&str>,
+    ) {
+        self.metadata_cache
+            .invalidate_for_tenant(tenant_id, connection_id)
+            .await;
     }
 
     fn bind_connection_params(&self, params: &ConnectionParams) -> Option<Arc<dyn DatabaseDriver>> {
@@ -1622,10 +1651,38 @@ impl DatabaseDriver for RpcDriver {
             // `session_id` and answers with a bare array, which
             // `parse_batch_response` already accepts. Only a missing
             // `execute_query_batch` reaches the per-statement fallback, which
-            // runs outside the session: never for Manual commit.
+            // never runs for Manual commit.
             Err(e) if is_method_not_found(&e) => {
                 if session.is_some_and(|s| s.manual_commit) {
                     return Err(MANUAL_COMMIT_NEEDS_BATCH.to_string());
+                }
+                // Opted-in drivers scope properties to the session ID on
+                // individual calls, including the reads following SET/RESET.
+                let capabilities = &self.manifest.capabilities;
+                if let Some(session) = session
+                    .filter(|_| capabilities.readonly && capabilities.readonly_session_properties)
+                {
+                    let mut results = Vec::with_capacity(queries.len());
+                    for (index, query) in queries.iter().enumerate() {
+                        let start = std::time::Instant::now();
+                        let outcome = self
+                            .execute_query_in_session(
+                                params,
+                                query,
+                                limit,
+                                page,
+                                schema,
+                                Some(session),
+                            )
+                            .await
+                            .map(|(result, _)| result);
+                        let result = BatchStatementResult::from_outcome(start, outcome);
+                        if let Some(cb) = on_progress {
+                            cb(index, &result);
+                        }
+                        results.push(result);
+                    }
+                    return Ok((results, false));
                 }
                 let results = self
                     .execute_batch(params, queries, limit, page, schema, on_progress)
@@ -1937,8 +1994,16 @@ impl DatabaseDriver for RpcDriver {
                 return serde_json::from_value(res).map_err(|e| e.to_string());
             }
         }
-        self.update_record(params, table, pk_map, col_name, new_val, schema, max_blob_size)
-            .await
+        self.update_record(
+            params,
+            table,
+            pk_map,
+            col_name,
+            new_val,
+            schema,
+            max_blob_size,
+        )
+        .await
     }
 
     async fn delete_record(
@@ -3151,6 +3216,45 @@ mod tests {
             .await
             .unwrap();
         assert!(results.is_empty());
+    }
+
+    #[tokio::test]
+    async fn opted_in_batch_fallback_sends_every_statement_to_the_same_session() {
+        let mut driver = test_driver_detailed(|rpc| {
+            assert_eq!(rpc.params["session_id"], "property-tab");
+            match rpc.method.as_str() {
+                "execute_query_batch" => {
+                    Err(PluginCallError::Remote(crate::plugins::rpc::JsonRpcError {
+                        code: -32601,
+                        message: "Method not found".into(),
+                    }))
+                }
+                "execute_query" => Ok(json!({
+                    "columns": ["sql"], "rows": [[rpc.params["query"]]], "affected_rows": 0
+                })),
+                unexpected => panic!("unexpected RPC: {unexpected}"),
+            }
+        });
+        driver.manifest.capabilities.readonly = true;
+        driver.manifest.capabilities.readonly_session_properties = true;
+        let queries = ["SET SESSION x = 1".into(), "SHOW SESSION".into()];
+        let (results, in_transaction) = driver
+            .execute_batch_in_session(
+                &ConnectionParams::default(),
+                &queries,
+                None,
+                1,
+                None,
+                Some(QuerySession::auto_commit("property-tab")),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(!in_transaction);
+        assert_eq!(results.len(), queries.len());
+        for (result, query) in results.into_iter().zip(queries) {
+            assert_eq!(result.result.unwrap().rows, vec![vec![json!(query)]]);
+        }
     }
 
     // Simulate the redis-rust selection behavior: DB 0 has no keys, DB 3

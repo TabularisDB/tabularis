@@ -591,7 +591,7 @@
   },
   "mcp": {
     "title": "Integración del Servidor MCP",
-    "subtitle": "Conecta Tabularis a Claude Desktop, Cursor y más",
+    "subtitle": "Conecta Tabularis a Claude Desktop, Grok Build y más",
     "description": "El Model Context Protocol (MCP) permite a los asistentes de IA (como Claude) conectarse a tus herramientas locales. Tabularis expone un servidor MCP que permite a la IA leer el esquema de tu base de datos y ejecutar consultas de forma segura.",
     "checking": "Verificando configuración...",
     "configPath": "Archivo de Configuración",
@@ -617,6 +617,9 @@
       "formatDescription": "Se usa cuando una llamada a una herramienta MCP no especifica output_format. JSON mantiene la compatibilidad; TOON puede reducir el uso de tokens."
     },
     "safety": {
+      "accessTitle": "Acceso MCP",
+      "accessEnabled": "Activar el acceso MCP",
+      "accessEnabledDesc": "Desactívalo para pausar todos los clientes MCP. La configuración de los clientes, las listas de conexiones y las reglas de aprobación se conservan y vuelven a aplicarse al activarlo. No es el modo de aprobación, que solo decide cuándo Tabularis te pregunta antes, ni el valor por defecto de abajo, que solo afecta a las conexiones sin regla propia. Las sentencias ya enviadas a una base de datos no se cancelan.",
       "connectionAccessTitle": "Acceso a conexiones",
       "connectionAccessDefault": "Desactivar todas las conexiones para MCP por defecto",
       "connectionAccessDefaultDesc": "Oculta y bloquea todas las conexiones guardadas frente a las herramientas y recursos MCP salvo que se habiliten abajo.",
@@ -824,6 +827,7 @@
     }
   },
   "settings": {
+    "searchSettings": "Buscar en ajustes",
     "title": "Configuración",
     "general": "General",
     "snippets": {
@@ -1507,6 +1511,7 @@
       "editorZoomOut": "Editor: reducir tamaño de fuente",
       "editorZoomReset": "Editor: restablecer tamaño de fuente",
       "formatSql": "Formatear SQL",
+      "renameAlias": "Renombrar alias",
       "refreshTable": "Actualizar tabla",
       "extendCellRange": "Extender rango de celdas",
       "jumpToEdge": "Saltar al borde de la cuadrícula",
@@ -2212,6 +2217,7 @@
     "selectColumn": "Seleccionar Columna",
     "deselectColumn": "Deseleccionar Columna",
     "freezeThroughColumn": "Fijar hasta esta columna",
+    "showAsDateTime": "Mostrar como fecha/hora",
     "unfreezeColumns": "Liberar columnas",
     "freezeThroughRow": "Fijar hasta esta fila",
     "unfreezeRows": "Liberar filas",
@@ -2672,6 +2678,13 @@
       "fixAddWhere": "Añadir cláusula WHERE"
     },
     "sqlActions": "Más acciones SQL",
+    "qualifyObjectNames": "Calificar nombres de objetos",
+    "qualifyObjectNamesNothing": "No hay nombres de columna que calificar con columnas conocidas",
+    "renameAlias": "Renombrar alias",
+    "renameAliasNotAlias": "Coloque el cursor sobre un alias de tabla, un alias de columna o un nombre de CTE.",
+    "renameAliasUnsafe": "Renombrar este nombre aquí podría cambiar el significado de la consulta.",
+    "renameAliasNameTaken": "Esta consulta ya usa ese nombre.",
+    "renameAliasInvalidName": "Introduzca un nombre válido.",
     "selectCurrentStatement": "Seleccionar la instrucción actual",
     "statementOutline": {
       "title": "Instrucciones",
@@ -3229,6 +3242,7 @@
       "includedInReport": "Incluido en el informe",
       "excludedFromReport": "Excluido del informe",
       "reportOutdated": "Desactualizado",
+      "refreshOutdatedResult": "Vuelve a ejecutar esta celda para usar las entradas actuales.",
       "reportNoOutput": "Sin resultados aún. Ejecuta el cuaderno para cargarlos.",
       "reportEmpty": "No hay celdas incluidas en este informe.",
       "scalarRef": {
@@ -3330,6 +3344,7 @@
       "viewLabel": "Vista del resultado",
       "viewGrid": "Cuadrícula",
       "viewChart": "Gráfico",
+      "viewDocuments": "Documentos",
       "chartType": "Tipo de gráfico",
       "typeBar": "Barras",
       "typeLine": "Líneas",
@@ -4745,6 +4760,18 @@
     "searchActions": "Buscar acciones",
     "toggleSidebar": "Mostrar/ocultar barra lateral",
     "toggleRightSidebar": "Alternar barra lateral derecha"
+  },
+  "documentView": {
+    "label": "Documentos",
+    "expand": "Expandir {{name}}",
+    "collapse": "Contraer {{name}}",
+    "object": "Objeto",
+    "array": "Array ({{size}})",
+    "empty": "vacío",
+    "noDocuments": "Sin documentos",
+    "showMore": "Mostrar más (quedan {{count}})",
+    "showFull": "Mostrar valor completo",
+    "showPreview": "Mostrar menos"
   },
   "testRows": {
     "contextMenuLabel": "Generar filas de prueba…",

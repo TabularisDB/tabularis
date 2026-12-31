@@ -12,8 +12,13 @@ use std::io::BufRead;
 
 use serde::{Deserialize, Serialize};
 
+use crate::drivers::driver_trait::SqlDialect;
 use crate::drivers::sql_syntax::{LiteralStyle, QuoteEscape, QuoteKind, SqlSyntax};
 use crate::dump_utils::DumpDialect;
+
+mod trigger_body;
+
+use trigger_body::TriggerBody;
 
 #[cfg(test)]
 mod tests;
@@ -502,6 +507,8 @@ pub struct SqlScanRules {
     nested_block_comments: bool,
     dollar_quoting: bool,
     e_strings: bool,
+    /// `CREATE TRIGGER … BEGIN …; END;` is one statement (SQLite).
+    trigger_bodies: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -561,6 +568,7 @@ impl SqlScanRules {
             nested_block_comments: syntax.nested_block_comments,
             dollar_quoting: syntax.dollar_quoting,
             e_strings: syntax.e_strings,
+            trigger_bodies: syntax.dialect == Some(SqlDialect::Sqlite),
         }
     }
 }
@@ -580,21 +588,85 @@ enum ScanState {
 
 /// Walks SQL text one token start at a time and keeps the lexer state
 /// across calls, so it can be fed a file line by line.
-struct Scanner<'a> {
+pub(crate) struct Scanner<'a> {
     rules: &'a SqlScanRules,
     state: ScanState,
+    trigger_body: TriggerBody,
 }
 
 impl<'a> Scanner<'a> {
-    fn new(rules: &'a SqlScanRules) -> Self {
+    pub(crate) fn new(rules: &'a SqlScanRules) -> Self {
         Self {
             rules,
             state: ScanState::Code,
+            trigger_body: TriggerBody::default(),
         }
     }
 
-    fn in_code(&self) -> bool {
+    pub(crate) fn in_code(&self) -> bool {
         self.state == ScanState::Code
+    }
+
+    fn in_comment(&self) -> bool {
+        self.state == ScanState::LineComment || self.in_block_comment()
+    }
+
+    pub(crate) fn in_block_comment(&self) -> bool {
+        matches!(self.state, ScanState::BlockComment(_))
+    }
+
+    /// Whether the lines read so far stop inside a `CREATE TRIGGER` whose
+    /// body may hold more statements.
+    pub(crate) fn in_trigger(&self) -> bool {
+        self.rules.trigger_bodies && self.trigger_body.is_open()
+    }
+
+    /// Reads a whole line. Returns whether the last code character so far,
+    /// leaving out whitespace and comments, is a `;` that ends a statement.
+    /// `ends` is the answer for the lines before it, which a line without
+    /// code doesn't change.
+    pub(crate) fn line_ends_statement(&mut self, line: &str, mut ends: bool) -> bool {
+        let mut at = 0;
+        while at < line.len() {
+            let was_in_comment = self.in_comment();
+            let (len, code) = self.step(line, at);
+            match code {
+                Some(ch) => {
+                    self.trigger_body.read(ch);
+                    if !ch.is_whitespace() {
+                        ends = ch == ';';
+                    }
+                }
+                None if was_in_comment || self.in_comment() => self.trigger_body.read(' '),
+                None => {
+                    self.trigger_body.read_quoted();
+                    ends = false;
+                }
+            }
+            at += len;
+        }
+        ends && !self.in_trigger()
+    }
+
+    /// Reads up to a statement delimiter set with `DELIMITER`. Returns where
+    /// it starts, or `None` after reading the whole line. MySQL runs the text
+    /// of an executable comment (`/*!50003 … */`), so that is read as code.
+    pub(crate) fn find_delimiter(&mut self, line: &str, delimiter: &str) -> Option<usize> {
+        let mut at = 0;
+        while at < line.len() {
+            if self.in_code() {
+                let rest = &line[at..];
+                if rest.starts_with(delimiter) {
+                    return Some(at);
+                }
+                if let Some(opener) = executable_comment(rest) {
+                    at += opener.len();
+                    continue;
+                }
+            }
+            at += self.step(line, at).0;
+        }
+        None
     }
 
     /// Reads from byte `at` of `text`. Returns how many bytes it read and,
@@ -708,6 +780,31 @@ impl<'a> Scanner<'a> {
             }
         }
     }
+}
+
+/// The opener of the MySQL or MariaDB executable comment `text` starts with.
+fn executable_comment(text: &str) -> Option<&'static str> {
+    ["/*!", "/*M!"]
+        .into_iter()
+        .find(|opener| text.starts_with(opener))
+}
+
+/// Whether `text` holds nothing to run: only whitespace and comments.
+pub(crate) fn is_only_comments(text: &str, rules: &SqlScanRules) -> bool {
+    let mut scanner = Scanner::new(rules);
+    let mut at = 0;
+    while at < text.len() {
+        if scanner.in_code() && executable_comment(&text[at..]).is_some() {
+            return false;
+        }
+        let (len, code) = scanner.step(text, at);
+        let blank = scanner.in_comment() || scanner.in_code();
+        if !blank || code.is_some_and(|ch| !ch.is_whitespace()) {
+            return false;
+        }
+        at += len;
+    }
+    true
 }
 
 /// Whether the character before byte `at` is part of a word, so a `$` or

@@ -152,7 +152,7 @@ function fixture() {
                 return [
                     {
                         client_id: 'cursor',
-                        client_name: 'Cursor',
+                        client_name: 'Grok Build (Cursor)',
                         installed: false,
                         config_path: null,
                         executable_path: 'tabularis',

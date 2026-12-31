@@ -565,7 +565,7 @@
   },
   "mcp": {
     "title": "تكامل خادم MCP",
-    "subtitle": "اربط Tabularis بـ Claude Desktop وCursor وغيرهما",
+    "subtitle": "اربط Tabularis بـ Claude Desktop وGrok Build وغيرهما",
     "description": "يتيح بروتوكول سياق النموذج (MCP) لمساعدي الذكاء الاصطناعي (مثل Claude) الاتصال بأدواتك المحلية. يوفّر Tabularis خادم MCP يتيح للذكاء الاصطناعي قراءة مخطط قاعدة بياناتك وتنفيذ الاستعلامات بأمان.",
     "checking": "جارٍ التحقق من التكوين...",
     "configPath": "ملف التكوين",
@@ -591,6 +591,9 @@
       "formatDescription": "يُستخدم عندما لا يحدد استدعاء أداة MCP قيمة output_format. يحافظ JSON على التوافق؛ ويمكن لـ TOON تقليل استهلاك الرموز."
     },
     "safety": {
+      "accessTitle": "وصول MCP",
+      "accessEnabled": "تفعيل وصول MCP",
+      "accessEnabledDesc": "أوقف هذا الخيار لإيقاف جميع عملاء MCP مؤقتًا. يبقى إعداد العملاء وقوائم الاتصالات وقواعد الموافقة محفوظة وتُطبَّق مجددًا عند إعادة التفعيل. هذا ليس وضع الموافقة الذي يحدد فقط متى يسألك Tabularis أولًا، ولا الإعداد الافتراضي أدناه الذي يخص فقط الاتصالات التي ليس لها قاعدة خاصة. لا تُلغى التعليمات التي أُرسلت بالفعل إلى قاعدة البيانات.",
       "connectionAccessTitle": "الوصول إلى الاتصالات",
       "connectionAccessDefault": "تعطيل جميع الاتصالات لـ MCP افتراضيًا",
       "connectionAccessDefaultDesc": "إخفاء وحظر جميع الاتصالات المحفوظة عن أدوات وموارد MCP ما لم يتم تمكينها صراحةً أدناه.",
@@ -814,6 +817,7 @@
     }
   },
   "settings": {
+    "searchSettings": "البحث في الإعدادات",
     "title": "الإعدادات",
     "general": "عام",
     "snippets": {
@@ -1495,6 +1499,7 @@
       "editorZoomOut": "المحرر: تصغير حجم الخط",
       "editorZoomReset": "المحرر: إعادة تعيين حجم الخط",
       "formatSql": "تنسيق SQL",
+      "renameAlias": "إعادة تسمية الاسم المستعار",
       "refreshTable": "تحديث الجدول",
       "extendCellRange": "توسيع نطاق الخلايا",
       "jumpToEdge": "الانتقال إلى حافة الشبكة",
@@ -2199,6 +2204,7 @@
     "selectColumn": "تحديد العمود",
     "deselectColumn": "إلغاء تحديد العمود",
     "freezeThroughColumn": "تثبيت حتى هذا العمود",
+    "showAsDateTime": "إظهار كتاريخ/وقت",
     "unfreezeColumns": "إلغاء تثبيت الأعمدة",
     "freezeThroughRow": "تثبيت حتى هذا الصف",
     "unfreezeRows": "إلغاء تثبيت الصفوف",
@@ -2650,6 +2656,13 @@
       "fixAddWhere": "إضافة شرط WHERE"
     },
     "sqlActions": "إجراءات SQL أخرى",
+    "qualifyObjectNames": "تأهيل أسماء الكائنات",
+    "qualifyObjectNamesNothing": "لا توجد أسماء أعمدة يمكن تأهيلها بأعمدة معروفة",
+    "renameAlias": "إعادة تسمية الاسم المستعار",
+    "renameAliasNotAlias": "ضع المؤشر على اسم مستعار لجدول أو لعمود أو على اسم CTE.",
+    "renameAliasUnsafe": "قد تؤدي إعادة تسمية هذا الاسم هنا إلى تغيير معنى الاستعلام.",
+    "renameAliasNameTaken": "هذا الاسم مستخدم بالفعل في هذا الاستعلام.",
+    "renameAliasInvalidName": "أدخل اسمًا صالحًا.",
     "selectCurrentStatement": "تحديد العبارة الحالية",
     "statementOutline": {
       "title": "العبارات",
@@ -3211,6 +3224,7 @@
       "includedInReport": "مضمَّنة في التقرير",
       "excludedFromReport": "مستبعدة من التقرير",
       "reportOutdated": "قديمة",
+      "refreshOutdatedResult": "أعد تشغيل هذه الخلية لاستخدام المدخلات الحالية.",
       "reportNoOutput": "لا توجد مخرجات بعد. شغِّل الدفتر لتحميل النتائج.",
       "reportEmpty": "لا توجد خلايا مضمَّنة في هذا التقرير.",
       "scalarRef": {
@@ -3312,6 +3326,7 @@
       "viewLabel": "عرض النتيجة",
       "viewGrid": "شبكة",
       "viewChart": "مخطط بياني",
+      "viewDocuments": "المستندات",
       "chartType": "نوع المخطط البياني",
       "typeBar": "أعمدة",
       "typeLine": "خطي",
@@ -4900,6 +4915,18 @@
       "insufficientPrivilegesNotice": "بيانات سلسلة الحظر غير متاحة بالصلاحيات الحالية لقاعدة البيانات.",
       "unavailableNotice": "بيانات سلسلة الحظر غير متاحة حالياً على هذا الخادم."
     }
+  },
+  "documentView": {
+    "label": "المستندات",
+    "expand": "توسيع {{name}}",
+    "collapse": "طي {{name}}",
+    "object": "كائن",
+    "array": "مصفوفة ({{size}})",
+    "empty": "فارغة",
+    "noDocuments": "لا توجد مستندات",
+    "showMore": "عرض المزيد (المتبقي: {{count}})",
+    "showFull": "عرض القيمة كاملة",
+    "showPreview": "عرض أقل"
   },
   "testRows": {
     "contextMenuLabel": "إنشاء صفوف اختبار…",

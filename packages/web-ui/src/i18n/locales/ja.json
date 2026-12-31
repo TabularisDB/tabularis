@@ -565,7 +565,7 @@
   },
   "mcp": {
     "title": "MCP サーバー連携",
-    "subtitle": "Tabularis を Claude Desktop、Cursor などに接続",
+    "subtitle": "Tabularis を Claude Desktop、Grok Build などに接続",
     "description": "Model Context Protocol (MCP) を使うと、AI アシスタント (Claude など) がローカルツールに接続できます。Tabularis は MCP サーバーを公開しており、AI がデータベーススキーマを読み取り、クエリを安全に実行できるようにします。",
     "checking": "設定を確認中...",
     "configPath": "設定ファイル",
@@ -591,6 +591,9 @@
       "formatDescription": "MCP ツール呼び出しで output_format が指定されていない場合に使用されます。JSON は互換性を維持し、TOON はトークン使用量を削減できます。"
     },
     "safety": {
+      "accessTitle": "MCP アクセス",
+      "accessEnabled": "MCP アクセスを有効にする",
+      "accessEnabledDesc": "オフにすると、すべての MCP クライアントを一時停止します。クライアントの設定、接続リスト、承認ルールは保持され、オンに戻すと再び適用されます。これは Tabularis が事前に確認するタイミングだけを決める承認モードとも、個別のルールがない接続だけに適用される下のデフォルト設定とも異なります。すでにデータベースに送信されたステートメントはキャンセルされません。",
       "connectionAccessTitle": "接続アクセス",
       "connectionAccessDefault": "デフォルトですべての接続を MCP で無効にする",
       "connectionAccessDefaultDesc": "以下で明示的に有効化しない限り、保存されたすべての接続を MCP ツールおよびリソースから非表示にしてブロックします。",
@@ -793,6 +796,7 @@
     }
   },
   "settings": {
+    "searchSettings": "設定を検索",
     "title": "設定",
     "general": "一般",
     "snippets": {
@@ -1424,6 +1428,7 @@
       "editorZoomOut": "エディタ: フォントを縮小",
       "editorZoomReset": "エディタ: フォントサイズをリセット",
       "formatSql": "SQLをフォーマット",
+      "renameAlias": "エイリアスの名前を変更",
       "refreshTable": "テーブルを更新",
       "extendCellRange": "セル範囲を拡張",
       "jumpToEdge": "グリッドの端へ移動",
@@ -2117,6 +2122,7 @@
     "selectColumn": "列を選択",
     "deselectColumn": "列の選択を解除",
     "freezeThroughColumn": "この列まで固定",
+    "showAsDateTime": "日時として表示",
     "unfreezeColumns": "列の固定を解除",
     "freezeThroughRow": "この行まで固定",
     "unfreezeRows": "行の固定を解除",
@@ -2527,6 +2533,13 @@
       "fixAddWhere": "WHERE 句を追加"
     },
     "sqlActions": "その他の SQL 操作",
+    "qualifyObjectNames": "オブジェクト名を修飾",
+    "qualifyObjectNamesNothing": "既知の列で修飾できる列名はありません",
+    "renameAlias": "エイリアスの名前を変更",
+    "renameAliasNotAlias": "テーブルエイリアス、列エイリアス、または CTE 名にカーソルを置いてください。",
+    "renameAliasUnsafe": "ここでこの名前を変更すると、クエリの意味が変わる可能性があります。",
+    "renameAliasNameTaken": "このクエリではその名前がすでに使われています。",
+    "renameAliasInvalidName": "有効な名前を入力してください。",
     "selectCurrentStatement": "現在のステートメントを選択",
     "statementOutline": {
       "title": "ステートメント",
@@ -3083,6 +3096,7 @@
       "includedInReport": "レポートに含まれています",
       "excludedFromReport": "レポートから除外されています",
       "reportOutdated": "古い結果",
+      "refreshOutdatedResult": "現在の入力を使用するには、このセルを再実行してください。",
       "reportNoOutput": "まだ出力がありません。ノートブックを実行して結果を読み込んでください。",
       "reportEmpty": "このレポートに含まれるセルがありません。",
       "scalarRef": {
@@ -3184,6 +3198,7 @@
       "viewLabel": "結果の表示",
       "viewGrid": "グリッド",
       "viewChart": "チャート",
+      "viewDocuments": "ドキュメント",
       "chartType": "チャートの種類",
       "typeBar": "棒",
       "typeLine": "折れ線",
@@ -4621,6 +4636,18 @@
     "searchActions": "アクションを検索",
     "toggleSidebar": "サイドバーを切り替え",
     "toggleRightSidebar": "右サイドバーの切り替え"
+  },
+  "documentView": {
+    "label": "ドキュメント",
+    "expand": "{{name}} を展開",
+    "collapse": "{{name}} を折りたたむ",
+    "object": "オブジェクト",
+    "array": "配列 ({{size}})",
+    "empty": "空",
+    "noDocuments": "ドキュメントがありません",
+    "showMore": "さらに表示(残り {{count}} 件)",
+    "showFull": "値をすべて表示",
+    "showPreview": "表示を減らす"
   },
   "testRows": {
     "contextMenuLabel": "テスト行を生成…",

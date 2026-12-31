@@ -31,10 +31,147 @@ fn lists_codex_as_command_client() {
 }
 
 #[test]
+fn lists_grok_as_command_client() {
+    let clients = get_all_clients();
+    let grok = clients
+        .iter()
+        .find(|client| client.id == "grok")
+        .expect("Grok Build should be listed as an MCP client");
+
+    assert_eq!(grok.name, "Grok Build (terminal)");
+    assert_eq!(grok.client_type, "command");
+    assert!(
+        grok.config_path
+            .as_ref()
+            .is_some_and(|path| path.ends_with(".grok/config.toml")),
+        "Grok Build config path should point to ~/.grok/config.toml"
+    );
+}
+
+#[test]
+fn lists_cursor_as_grok_build_file_client() {
+    let clients = get_all_clients();
+    let cursor = clients
+        .iter()
+        .find(|client| client.id == "cursor")
+        .expect("Cursor should be listed as an MCP client");
+
+    assert_eq!(cursor.name, "Grok Build (Cursor)");
+    assert_eq!(cursor.client_type, "file");
+    assert!(
+        cursor
+            .config_path
+            .as_ref()
+            .is_some_and(|path| path.ends_with(".cursor/mcp.json")),
+        "Grok Build still reads its MCP config from ~/.cursor/mcp.json"
+    );
+}
+
+#[test]
+fn lists_windsurf_as_devin_desktop_file_client() {
+    let clients = get_all_clients();
+    let devin = clients
+        .iter()
+        .find(|client| client.id == "windsurf")
+        .expect("Devin Desktop should be listed under the windsurf id");
+
+    // Only macOS differs from the OS config directory: Devin uses the XDG one there too.
+    let base = BaseDirs::new().unwrap();
+    let config_dir = if cfg!(target_os = "macos") {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| base.home_dir().join(".config"))
+    } else {
+        base.config_dir().to_path_buf()
+    };
+
+    assert_eq!(devin.name, "Devin Desktop (Windsurf)");
+    assert_eq!(devin.client_type, "file");
+    assert_eq!(
+        devin.config_path,
+        Some(config_dir.join("devin").join("mcp_config.json"))
+    );
+}
+
+#[test]
+fn detects_when_creating_the_devin_folder_would_skip_the_windsurf_import() {
+    let app_data = tempfile::tempdir().unwrap();
+    let devin_dir = app_data.path().join("devin");
+    let config_path = devin_dir.join("mcp_config.json");
+
+    assert!(
+        !would_skip_windsurf_import(&config_path),
+        "nothing to import without Windsurf data"
+    );
+
+    fs::create_dir(app_data.path().join("Windsurf")).unwrap();
+    assert!(would_skip_windsurf_import(&config_path));
+
+    fs::create_dir(&devin_dir).unwrap();
+    assert!(
+        !would_skip_windsurf_import(&config_path),
+        "Devin Desktop has already created its folder"
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn devin_config_follows_xdg_on_linux_and_macos() {
+    let home = Path::new("/Users/demo");
+    let os_config_dir = Path::new("/Users/demo/Library/Application Support");
+    let default = PathBuf::from("/Users/demo/.config/devin/mcp_config.json");
+
+    for (xdg_config_home, expected) in [
+        (None, default.clone()),
+        (Some(""), default.clone()),
+        (Some("relative/config"), default),
+        (
+            Some("/xdg/config"),
+            PathBuf::from("/xdg/config/devin/mcp_config.json"),
+        ),
+    ] {
+        assert_eq!(
+            devin_config_path(
+                home,
+                os_config_dir,
+                xdg_config_home.map(OsString::from),
+                false
+            ),
+            expected,
+            "XDG_CONFIG_HOME={xdg_config_home:?}"
+        );
+    }
+}
+
+#[test]
+fn devin_config_uses_roaming_app_data_on_windows() {
+    let app_data = Path::new("AppData").join("Roaming");
+
+    assert_eq!(
+        devin_config_path(
+            Path::new("home"),
+            &app_data,
+            Some(OsString::from("/xdg/config")),
+            true
+        ),
+        app_data.join("devin").join("mcp_config.json")
+    );
+}
+
+#[test]
 fn builds_codex_manual_command() {
     assert_eq!(
         build_manual_command("codex", "/Applications/Tabularis.app/tabularis").as_deref(),
         Some("codex mcp add tabularis -- /Applications/Tabularis.app/tabularis --mcp")
+    );
+}
+
+#[test]
+fn builds_grok_manual_command() {
+    assert_eq!(
+        build_manual_command("grok", "/Applications/Tabularis.app/tabularis").as_deref(),
+        Some("grok mcp add tabularis -- /Applications/Tabularis.app/tabularis --mcp")
     );
 }
 
@@ -51,7 +188,7 @@ fn builds_claude_code_manual_command() {
 #[cfg(not(windows))]
 #[test]
 fn unix_manual_command_quotes_executable_for_both_clients() {
-    for client_id in ["codex", "claude_code"] {
+    for client_id in ["codex", "grok", "claude_code"] {
         for executable in [
             "/Applications/My App/tabularis",
             "/Applications/Bob's App/tabularis",
@@ -89,6 +226,32 @@ args = ["--mcp"]
     .unwrap();
 
     assert!(is_client_installed("codex", &config_path));
+}
+
+#[test]
+fn detects_and_validates_grok_toml_config() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let config_path = temp_dir.path().join("config.toml");
+
+    fs::write(
+        &config_path,
+        r#"
+[mcp_servers.tabularis]
+command = "/Applications/Tabularis.app/tabularis"
+args = ["--mcp"]
+"#,
+    )
+    .unwrap();
+    assert!(is_client_installed("grok", &config_path));
+
+    for invalid in [
+        "[mcp_servers]\nother = 'tabularis'",
+        "[mcp_servers]\ntabularis = \"/app/tabularis\"",
+        "[mcp_servers.tabularis",
+    ] {
+        fs::write(&config_path, invalid).unwrap();
+        assert!(!is_client_installed("grok", &config_path), "{invalid}");
+    }
 }
 
 #[test]
@@ -168,6 +331,7 @@ fn missing_config_files_are_not_installed() {
     let missing_path = temp_dir.path().join("missing");
 
     assert!(!is_client_installed("codex", &missing_path));
+    assert!(!is_client_installed("grok", &missing_path));
     assert!(!is_client_installed("claude_code", &missing_path));
 }
 

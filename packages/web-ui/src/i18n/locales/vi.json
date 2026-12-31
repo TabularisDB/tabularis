@@ -563,7 +563,7 @@
   },
   "mcp": {
     "title": "Tích hợp MCP Server",
-    "subtitle": "Kết nối Tabularis với Claude Desktop, Cursor và nhiều công cụ khác",
+    "subtitle": "Kết nối Tabularis với Claude Desktop, Grok Build và nhiều công cụ khác",
     "description": "Model Context Protocol (MCP) cho phép các trợ lý AI (như Claude) kết nối với công cụ trên máy của bạn. Tabularis cung cấp một MCP server để AI đọc schema cơ sở dữ liệu và chạy truy vấn một cách an toàn.",
     "checking": "Đang kiểm tra cấu hình...",
     "configPath": "Tệp cấu hình",
@@ -589,6 +589,9 @@
       "formatDescription": "Dùng khi lời gọi tool MCP không chỉ định output_format. JSON giữ tương thích; TOON có thể giảm số token sử dụng."
     },
     "safety": {
+      "accessTitle": "Quyền truy cập MCP",
+      "accessEnabled": "Bật quyền truy cập MCP",
+      "accessEnabledDesc": "Tắt để tạm dừng mọi ứng dụng khách MCP. Cấu hình ứng dụng khách, danh sách kết nối và quy tắc phê duyệt được giữ nguyên và áp dụng lại khi bạn bật lại. Đây không phải là chế độ phê duyệt, vốn chỉ quyết định khi nào Tabularis hỏi bạn trước, cũng không phải là mặc định bên dưới, vốn chỉ áp dụng cho kết nối không có quy tắc riêng. Các câu lệnh đã gửi đến cơ sở dữ liệu không bị hủy.",
       "connectionAccessTitle": "Quyền truy cập kết nối",
       "connectionAccessDefault": "Mặc định tắt mọi kết nối đối với MCP",
       "connectionAccessDefaultDesc": "Ẩn và chặn tất cả kết nối đã lưu khỏi các công cụ và tài nguyên MCP trừ khi được bật rõ ràng bên dưới.",
@@ -789,6 +792,7 @@
     }
   },
   "settings": {
+    "searchSettings": "Tìm trong cài đặt",
     "title": "Cài đặt",
     "general": "Chung",
     "snippets": {
@@ -1462,6 +1466,7 @@
       "editorZoomOut": "Trình soạn thảo: giảm cỡ chữ",
       "editorZoomReset": "Trình soạn thảo: đặt lại cỡ chữ",
       "formatSql": "Định dạng SQL",
+      "renameAlias": "Đổi tên bí danh",
       "refreshTable": "Làm mới bảng",
       "extendCellRange": "Mở rộng vùng chọn ô",
       "jumpToEdge": "Nhảy tới mép lưới",
@@ -2158,6 +2163,7 @@
     "selectColumn": "Chọn cột",
     "deselectColumn": "Bỏ chọn cột",
     "freezeThroughColumn": "Cố định đến cột này",
+    "showAsDateTime": "Hiển thị dạng ngày/giờ",
     "unfreezeColumns": "Bỏ cố định các cột",
     "freezeThroughRow": "Cố định đến dòng này",
     "unfreezeRows": "Bỏ cố định các dòng",
@@ -2557,6 +2563,13 @@
       "fixAddWhere": "Thêm mệnh đề WHERE"
     },
     "sqlActions": "Thêm thao tác SQL",
+    "qualifyObjectNames": "Định danh đầy đủ tên đối tượng",
+    "qualifyObjectNamesNothing": "Không có tên cột nào để định danh bằng các cột đã biết",
+    "renameAlias": "Đổi tên bí danh",
+    "renameAliasNotAlias": "Đặt con trỏ vào bí danh bảng, bí danh cột hoặc tên CTE.",
+    "renameAliasUnsafe": "Đổi tên này tại đây có thể làm thay đổi ý nghĩa của truy vấn.",
+    "renameAliasNameTaken": "Truy vấn này đã dùng tên đó.",
+    "renameAliasInvalidName": "Hãy nhập một tên hợp lệ.",
     "selectCurrentStatement": "Chọn câu lệnh hiện tại",
     "statementOutline": {
       "title": "Câu lệnh",
@@ -3114,6 +3127,7 @@
       "includedInReport": "Đã bao gồm trong báo cáo",
       "excludedFromReport": "Đã loại khỏi báo cáo",
       "reportOutdated": "Đã cũ",
+      "refreshOutdatedResult": "Chạy lại ô này để sử dụng dữ liệu đầu vào hiện tại.",
       "reportNoOutput": "Chưa có kết quả. Chạy notebook để tải dữ liệu.",
       "reportEmpty": "Không có ô nào được bao gồm trong báo cáo này.",
       "scalarRef": {
@@ -3215,6 +3229,7 @@
       "viewLabel": "Kiểu xem kết quả",
       "viewGrid": "Lưới",
       "viewChart": "Biểu đồ",
+      "viewDocuments": "Tài liệu",
       "chartType": "Loại biểu đồ",
       "typeBar": "Cột",
       "typeLine": "Đường",
@@ -4671,6 +4686,18 @@
     "searchActions": "Tìm thao tác",
     "toggleSidebar": "Bật/tắt thanh bên",
     "toggleRightSidebar": "Bật/tắt thanh bên phải"
+  },
+  "documentView": {
+    "label": "Tài liệu",
+    "expand": "Mở rộng {{name}}",
+    "collapse": "Thu gọn {{name}}",
+    "object": "Đối tượng",
+    "array": "Mảng ({{size}})",
+    "empty": "trống",
+    "noDocuments": "Không có tài liệu",
+    "showMore": "Hiện thêm (còn {{count}})",
+    "showFull": "Hiện toàn bộ giá trị",
+    "showPreview": "Thu gọn"
   },
   "testRows": {
     "contextMenuLabel": "Tạo dòng dữ liệu thử…",

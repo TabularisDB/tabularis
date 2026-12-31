@@ -44,6 +44,7 @@ async fn cookies_and_websockets_require_gateway_auth_but_provisioning_does_not()
             max_body_bytes: 1024 * 1024,
             authorization: AuthorizationLevel::Database,
             rate_limit: Default::default(),
+            trust_proxy_groups: false,
         },
         RemoteAuthentication::proxy(PROXY_SECRET),
     )

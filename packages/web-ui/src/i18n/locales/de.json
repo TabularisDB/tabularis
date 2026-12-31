@@ -552,7 +552,7 @@
   },
   "mcp": {
     "title": "MCP-Server-Integration",
-    "subtitle": "Verbinde Tabularis mit Claude Desktop, Cursor und mehr",
+    "subtitle": "Verbinde Tabularis mit Claude Desktop, Grok Build und mehr",
     "description": "Das Model Context Protocol (MCP) ermöglicht KI-Assistenten (wie Claude), sich mit deinen lokalen Tools zu verbinden. Tabularis stellt einen MCP-Server bereit, über den KI dein Datenbankschema lesen und Abfragen sicher ausführen kann.",
     "checking": "Konfiguration wird geprüft...",
     "configPath": "Konfigurationsdatei",
@@ -578,6 +578,9 @@
       "formatDescription": "Wird verwendet, wenn ein MCP-Tool-Aufruf output_format nicht angibt. JSON bewahrt die Kompatibilität; TOON kann den Token-Verbrauch reduzieren."
     },
     "safety": {
+      "accessTitle": "MCP-Zugriff",
+      "accessEnabled": "MCP-Zugriff aktivieren",
+      "accessEnabledDesc": "Ausschalten, um alle MCP-Clients zu pausieren. Client-Einrichtung, Verbindungslisten und Freigaberegeln bleiben erhalten und gelten beim Wiedereinschalten erneut. Dies ist weder der Freigabemodus, der nur bestimmt, wann Tabularis zuerst nachfragt, noch der Standard unten, der nur für Verbindungen ohne eigene Regel gilt. Bereits an eine Datenbank gesendete Anweisungen werden nicht abgebrochen.",
       "connectionAccessTitle": "Verbindungszugriff",
       "connectionAccessDefault": "Alle Verbindungen für MCP standardmäßig deaktivieren",
       "connectionAccessDefaultDesc": "Alle gespeicherten Verbindungen vor MCP-Tools und -Ressourcen verbergen und blockieren, sofern sie unten nicht ausdrücklich aktiviert sind.",
@@ -780,6 +783,7 @@
     }
   },
   "settings": {
+    "searchSettings": "Einstellungen durchsuchen",
     "title": "Einstellungen",
     "general": "Allgemein",
     "snippets": {
@@ -1416,6 +1420,7 @@
       "editorZoomOut": "Editor: Schrift verkleinern",
       "editorZoomReset": "Editor: Schriftgröße zurücksetzen",
       "formatSql": "SQL formatieren",
+      "renameAlias": "Alias umbenennen",
       "refreshTable": "Tabelle aktualisieren",
       "extendCellRange": "Zellbereich erweitern",
       "jumpToEdge": "Zum Rand des Rasters springen",
@@ -2115,6 +2120,7 @@
     "selectColumn": "Spalte auswählen",
     "deselectColumn": "Spalte abwählen",
     "freezeThroughColumn": "Bis zu dieser Spalte fixieren",
+    "showAsDateTime": "Als Datum/Uhrzeit anzeigen",
     "unfreezeColumns": "Spaltenfixierung aufheben",
     "freezeThroughRow": "Bis zu dieser Zeile fixieren",
     "unfreezeRows": "Zeilenfixierung aufheben",
@@ -2529,6 +2535,13 @@
       "fixAddWhere": "WHERE-Klausel hinzufügen"
     },
     "sqlActions": "Weitere SQL-Aktionen",
+    "qualifyObjectNames": "Objektnamen qualifizieren",
+    "qualifyObjectNamesNothing": "Keine Spaltennamen mit bekannten Spalten zu qualifizieren",
+    "renameAlias": "Alias umbenennen",
+    "renameAliasNotAlias": "Setzen Sie den Cursor auf einen Tabellenalias, einen Spaltenalias oder einen CTE-Namen.",
+    "renameAliasUnsafe": "Eine Umbenennung an dieser Stelle könnte die Bedeutung der Abfrage ändern.",
+    "renameAliasNameTaken": "Diese Abfrage verwendet diesen Namen bereits.",
+    "renameAliasInvalidName": "Geben Sie einen gültigen Namen ein.",
     "selectCurrentStatement": "Aktuelle Anweisung auswählen",
     "statementOutline": {
       "title": "Anweisungen",
@@ -3085,6 +3098,7 @@
       "includedInReport": "Im Bericht enthalten",
       "excludedFromReport": "Vom Bericht ausgeschlossen",
       "reportOutdated": "Veraltet",
+      "refreshOutdatedResult": "Führe diese Zelle erneut aus, um die aktuellen Eingaben zu verwenden.",
       "reportNoOutput": "Noch keine Ausgabe. Führen Sie das Notebook aus, um Ergebnisse zu laden.",
       "reportEmpty": "Keine Zellen sind in diesem Bericht enthalten.",
       "scalarRef": {
@@ -3186,6 +3200,7 @@
       "viewLabel": "Ergebnisansicht",
       "viewGrid": "Tabelle",
       "viewChart": "Diagramm",
+      "viewDocuments": "Dokumente",
       "chartType": "Diagrammtyp",
       "typeBar": "Balken",
       "typeLine": "Linie",
@@ -4613,6 +4628,18 @@
     "searchActions": "Aktionen suchen",
     "toggleSidebar": "Seitenleiste umschalten",
     "toggleRightSidebar": "Rechte Seitenleiste umschalten"
+  },
+  "documentView": {
+    "label": "Dokumente",
+    "expand": "{{name}} aufklappen",
+    "collapse": "{{name}} zuklappen",
+    "object": "Objekt",
+    "array": "Array ({{size}})",
+    "empty": "leer",
+    "noDocuments": "Keine Dokumente",
+    "showMore": "Mehr anzeigen ({{count}} übrig)",
+    "showFull": "Ganzen Wert anzeigen",
+    "showPreview": "Weniger anzeigen"
   },
   "testRows": {
     "contextMenuLabel": "Testzeilen generieren…",

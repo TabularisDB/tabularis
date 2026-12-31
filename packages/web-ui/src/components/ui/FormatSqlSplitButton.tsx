@@ -1,16 +1,45 @@
 import {useTranslation} from 'react-i18next';
 import clsx from 'clsx';
-import {Asterisk, ChevronDown, ListEnd, WrapText} from 'lucide-react';
+import {
+    Asterisk,
+    ChevronDown,
+    ListEnd,
+    SquareDot,
+    TextCursorInput,
+    WrapText,
+    type LucideIcon,
+} from 'lucide-react';
 import {ActionsMenu} from './ActionsMenu';
+import {SQL_EDITOR_ACTIONS, type SqlEditorActionId} from '@/utils/sqlEditorActions';
 
 interface FormatSqlSplitButtonProps {
     disabled: boolean;
     /** Shortcut shown in the Format SQL tooltip. */
     formatShortcut: string;
     onFormat: () => void;
-    onExpandWildcards: () => void;
-    onInsertSemicolons: () => void;
+    onSqlAction: (actionId: SqlEditorActionId) => void;
 }
+
+// The menu's actions, in order, with their i18n label keys.
+const SQL_ACTION_ITEMS: ReadonlyArray<{id: SqlEditorActionId; labelKey: string; icon: LucideIcon}> =
+    [
+        {
+            id: SQL_EDITOR_ACTIONS.expandWildcards,
+            labelKey: 'editor.expandWildcards',
+            icon: Asterisk,
+        },
+        {
+            id: SQL_EDITOR_ACTIONS.insertSemicolons,
+            labelKey: 'editor.insertSemicolons',
+            icon: ListEnd,
+        },
+        {
+            id: SQL_EDITOR_ACTIONS.qualifyObjectNames,
+            labelKey: 'editor.qualifyObjectNames',
+            icon: SquareDot,
+        },
+        {id: SQL_EDITOR_ACTIONS.renameAlias, labelKey: 'editor.renameAlias', icon: TextCursorInput},
+    ];
 
 const SEGMENT = clsx(
     'py-1.5 text-primary enabled:hover:bg-surface-tertiary disabled:opacity-50 disabled:cursor-not-allowed transition-colors',
@@ -22,8 +51,7 @@ export function FormatSqlSplitButton({
     disabled,
     formatShortcut,
     onFormat,
-    onExpandWildcards,
-    onInsertSemicolons,
+    onSqlAction,
 }: FormatSqlSplitButtonProps) {
     const {t} = useTranslation();
 
@@ -46,18 +74,11 @@ export function FormatSqlSplitButton({
                 label={t('editor.sqlActions')}
                 disabled={disabled}
                 triggerClassName={clsx('px-1.5 rounded-r', SEGMENT)}
-                items={[
-                    {
-                        label: t('editor.expandWildcards'),
-                        icon: Asterisk,
-                        onSelect: onExpandWildcards,
-                    },
-                    {
-                        label: t('editor.insertSemicolons'),
-                        icon: ListEnd,
-                        onSelect: onInsertSemicolons,
-                    },
-                ]}
+                items={SQL_ACTION_ITEMS.map(({id, labelKey, icon}) => ({
+                    label: t(labelKey),
+                    icon,
+                    onSelect: () => onSqlAction(id),
+                }))}
             >
                 <ChevronDown size={14} className="opacity-70" />
             </ActionsMenu>

@@ -24,6 +24,7 @@ import {useAlert} from '@/hooks/useAlert';
 import type {AiProvider} from '@/contexts/SettingsContext';
 import type {AiKeyStatus} from '@/types/ai';
 import {AI_CONNECTION_SETTING, usesSavedConnection} from '@/utils/aiProviders';
+import {AI_PROMPT_TYPES} from '@/utils/settingsSearch';
 import {getProviderLabel} from '@/utils/settingsUI';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
@@ -42,7 +43,11 @@ import {
 import {OpenAIIcon} from '@/components/icons/ClientIcons';
 import {AiProviderIcon} from '@/components/icons/AiProviderIcon';
 
-export function AiTab() {
+interface AiTabProps {
+    onModelReady?: () => void | (() => void);
+}
+
+export function AiTab({onModelReady}: AiTabProps) {
     const {t} = useTranslation();
     const client = useTabularisClient();
     const platform = usePlatformCapabilities();
@@ -61,6 +66,10 @@ export function AiTab() {
         refresh: refreshProviders,
     } = useAiProviders();
     const selectedProvider = providers.find((provider) => provider.id === settings.aiProvider);
+    useEffect(() => {
+        if (selectedProvider) return onModelReady?.();
+    }, [selectedProvider, onModelReady]);
+
     const usesConnection = usesSavedConnection(selectedProvider);
     const requiresKey =
         selectedProvider?.ai_assistant.authentication === 'api-key' && !usesConnection;
@@ -293,6 +302,7 @@ export function AiTab() {
 
             <div className="mb-5 space-y-3">
                 <Link
+                    data-setting={t('settings.ai.manageProviders')}
                     to="?tab=plugins&kind=ai-assistant"
                     className="inline-flex items-center gap-2 text-sm text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                 >
@@ -733,7 +743,10 @@ export function AiTab() {
 
                             {/* Model selection */}
                             {settings.aiProvider !== 'chatgpt' && (
-                                <div className="border-t border-default space-y-2 py-5">
+                                <div
+                                    data-setting="settings.ai.defaultModel"
+                                    className="border-t border-default space-y-2 py-5"
+                                >
                                     <label
                                         htmlFor={`${fieldId}-model`}
                                         className="block text-sm font-medium text-primary"
@@ -871,9 +884,7 @@ export function AiTab() {
                     description={t('settings.ai.promptHelp')}
                 >
                     <div className="mt-3 divide-y divide-default rounded-xl border border-default bg-elevated overflow-hidden">
-                        {(
-                            ['system', 'explain', 'cellname', 'tabrename', 'explainplan'] as const
-                        ).map((type) => {
+                        {AI_PROMPT_TYPES.map((type) => {
                             const isOpen = promptSectionOpen === type;
                             const promptMap = {
                                 system: systemPrompt,
@@ -892,7 +903,11 @@ export function AiTab() {
                             const prompt = promptMap[type];
                             const setPrompt = setPromptMap[type];
                             return (
-                                <div key={type} className="overflow-hidden">
+                                <div
+                                    key={type}
+                                    data-setting={`settings.ai.${type}Prompt`}
+                                    className="overflow-hidden"
+                                >
                                     <button
                                         type="button"
                                         aria-expanded={isOpen}

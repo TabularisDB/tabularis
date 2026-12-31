@@ -4,6 +4,7 @@ pub mod types;
 
 mod cancel;
 mod explain;
+mod predicate;
 
 #[cfg(test)]
 mod tests;
@@ -17,6 +18,7 @@ use crate::models::{
 };
 use crate::pool_manager::get_sqlite_pool;
 use extract::extract_value;
+use predicate::{push_twin_eq, real_twin};
 use sqlx::{Column, Row};
 
 pub use explain::explain_query;
@@ -320,6 +322,7 @@ pub async fn get_indexes(
                 seq_in_index: seqno,
                 is_expression,
                 is_partial: partial > 0,
+                is_deferrable: false,
                 prefix_length: None,
             });
         }
@@ -438,6 +441,8 @@ fn sqlite_push_expected_where(
         qb.push(" AND ");
         if val.is_null() {
             qb.push(format!("\"{}\" IS NULL", escape_identifier(col)));
+        } else if let Some(real) = real_twin(val) {
+            push_twin_eq(qb, col, val, real, " COLLATE BINARY");
         } else {
             qb.push(format!("\"{}\" = ", escape_identifier(col)));
             sqlite_push_pk_val(qb, val)?;
@@ -470,6 +475,8 @@ fn sqlite_push_pk_where(
         // may legitimately carry NULLs — `= NULL` never matches, use IS NULL.
         if val.is_null() {
             qb.push(format!("\"{}\" IS NULL", escape_identifier(col)));
+        } else if let Some(real) = real_twin(val) {
+            push_twin_eq(qb, col, val, real, "");
         } else {
             qb.push(format!("\"{}\" = ", escape_identifier(col)));
             sqlite_push_pk_val(qb, val)?;
@@ -493,11 +500,15 @@ pub async fn save_blob_column_to_file(
         escape_identifier(table)
     ));
     sqlite_push_pk_where(&mut qb, pk_map)?;
+    // One read transaction, so the row read is from the snapshot checked.
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    predicate::reject_ambiguous(&mut tx, table, pk_map, None).await?;
     let row = qb
         .build()
-        .fetch_one(&pool)
+        .fetch_one(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
+    tx.commit().await.map_err(|e| e.to_string())?;
     let bytes: Vec<u8> = row.try_get(0).map_err(|e| e.to_string())?;
     std::fs::write(file_path, bytes).map_err(|e| e.to_string())
 }
@@ -515,11 +526,15 @@ pub async fn fetch_blob_column_as_data_url(
         escape_identifier(table)
     ));
     sqlite_push_pk_where(&mut qb, pk_map)?;
+    // One read transaction, so the row read is from the snapshot checked.
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    predicate::reject_ambiguous(&mut tx, table, pk_map, None).await?;
     let row = qb
         .build()
-        .fetch_one(&pool)
+        .fetch_one(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
+    tx.commit().await.map_err(|e| e.to_string())?;
     let bytes: Vec<u8> = row.try_get(0).map_err(|e| e.to_string())?;
     Ok(crate::drivers::common::encode_blob_full(&bytes))
 }
@@ -535,8 +550,7 @@ pub async fn delete_record(
         escape_identifier(table)
     ));
     sqlite_push_pk_where(&mut qb, pk_map)?;
-    let result = qb.build().execute(&pool).await.map_err(|e| e.to_string())?;
-    Ok(result.rows_affected())
+    predicate::execute_guarded(&pool, table, pk_map, None, qb).await
 }
 
 pub async fn update_record(
@@ -610,7 +624,10 @@ pub async fn update_record_with_expected(
         serde_json::Value::Null => {
             qb.push("NULL");
         }
-        _ => return Err("Unsupported Value type".into()),
+        // SQLite has no JSON type: store the text, as the MySQL driver does.
+        val @ (serde_json::Value::Object(_) | serde_json::Value::Array(_)) => {
+            qb.push_bind(val.to_string());
+        }
     }
 
     qb.push(" WHERE ");
@@ -619,8 +636,7 @@ pub async fn update_record_with_expected(
         sqlite_push_expected_where(&mut qb, pk_map, expected)?;
     }
 
-    let result = qb.build().execute(&pool).await.map_err(|e| e.to_string())?;
-    Ok(result.rows_affected())
+    predicate::execute_guarded(&pool, table, pk_map, expected_values, qb).await
 }
 
 pub async fn insert_record(
@@ -686,7 +702,10 @@ pub async fn insert_record(
                 serde_json::Value::Null => {
                     separated.push("NULL");
                 }
-                _ => return Err("Unsupported value type".into()),
+                // SQLite has no JSON type: store the text, as the MySQL driver does.
+                val @ (serde_json::Value::Object(_) | serde_json::Value::Array(_)) => {
+                    separated.push_bind(val.to_string());
+                }
             }
         }
         separated.push_unseparated(")");
@@ -720,6 +739,43 @@ pub async fn get_table_ddl(params: &ConnectionParams, table_name: &str) -> Resul
         ddl.push_str(&format!("\n{index};"));
     }
     Ok(ddl)
+}
+
+/// Column names of a statement that returned no rows. `describe` prepares it
+/// without the statement cache, which keeps the names from before an
+/// `ALTER TABLE`. It steps only read-only statements, so no write runs twice.
+async fn statement_column_names(conn: &mut sqlx::SqliteConnection, sql: &str) -> Vec<String> {
+    use sqlx::Executor;
+    match conn.describe(sql).await {
+        Ok(described) => described
+            .columns()
+            .iter()
+            .map(|c| c.name().to_string())
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The part of a dump that creates the triggers of `tables` again, or an
+/// empty string if they have none.
+pub async fn dump_triggers(params: &ConnectionParams, tables: &[String]) -> Result<String, String> {
+    let pool = get_sqlite_pool(params).await?;
+    let triggers: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT tbl_name, name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY rowid",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    // `tbl_name` is spelled as in the `CREATE TRIGGER`, not as the table is.
+    Ok(triggers
+        .into_iter()
+        .filter(|(on, _, _)| tables.iter().any(|table| table.eq_ignore_ascii_case(on)))
+        // A table renamed since the dump still has the trigger.
+        .map(|(_, name, sql)| {
+            let name = name.replace('"', "\"\"");
+            format!("DROP TRIGGER IF EXISTS \"{name}\";\n{sql};\n")
+        })
+        .collect())
 }
 
 /// Executes one statement against an already-acquired SQLite connection.
@@ -865,6 +921,10 @@ async fn exec_on_sqlite_conn(
 
     let (server_time, fetch_time) =
         crate::drivers::common::calculate_query_timing_from_start(start_instant, server_time_ms);
+
+    if columns.is_empty() {
+        columns = statement_column_names(conn, &final_query).await;
+    }
 
     // Apply LIMIT +1 result: if we got page_size+1 rows, has_more=true
     if let Some(ref mut p) = pagination {
@@ -1500,6 +1560,7 @@ impl SqliteDriver {
                     serial_type: String::new(),
                     inline_pk: true,
                     table_query_templates: false,
+                    query_documents: false,
                     column_comments: false,
                     drop_table_sql: false,
                     column_stats: false,
@@ -1513,6 +1574,7 @@ impl SqliteDriver {
                     explain: true,
                     readonly: false,
                     read_only_queries: true,
+                    readonly_session_properties: false,
                     // Comes with tab sessions for this driver (#1745).
                     manual_commit: false,
                     write_undo: false,

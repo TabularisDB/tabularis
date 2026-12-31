@@ -36,8 +36,9 @@ export function sanitizeErrorDetail(raw: string): string {
 
 const KEYCHAIN = /secure storage|keychain|keyring|secret service|org\.freedesktop\.secrets/i;
 const SSH_CONTEXT = /\bssh\b|tunnel/i;
+const SSH_TUNNEL_TIMEOUT = /timed out waiting for (?:ssh|russh) tunnel/i;
 const SSH_AUTH =
-    /auth|password|passphrase|credential|permission denied|publickey|keyboard-interactive/i;
+    /\bauth(?:entication|enticated)?\b|password|passphrase|credential|permission denied|publickey|keyboard-interactive/i;
 const SSH_UNREACHABLE =
     /timed?\s?out|timeout|refused|unreachable|resolve|resolution|failed to connect|exited prematurely|failed to launch|handshake|host key/i;
 const SSM_CONTEXT = /aws ssm|ssm session|session[- ]manager|aws output:|aws cli/i;
@@ -71,6 +72,10 @@ export function classifyConnectionError(
         detail,
     });
 
+    // Tunnel-establish timeouts may include captured SSH stderr (login banners
+    // or `-v` debug lines mentioning `keyring`, `publickey`, or `password`), so
+    // classify them as unreachable before scanning for keychain or auth terms.
+    if (SSH_TUNNEL_TIMEOUT.test(raw)) return build('ssh-unreachable');
     if (KEYCHAIN.test(raw)) return build('keychain');
     if (SSH_CONTEXT.test(raw)) {
         if (SSH_AUTH.test(raw)) return build('ssh-auth');

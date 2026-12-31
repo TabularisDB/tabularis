@@ -1,7 +1,7 @@
 use super::{
     access_control::{
-        AccessGrant, AccessGrantKey, AccessGrantStore, AuthenticatedPrincipal, GrantCommitOutcome,
-        GrantFilter,
+        AccessGrant, AccessGrantKey, AccessGrantStore, AccessGrantSubject, AuthenticatedPrincipal,
+        GrantCommitOutcome, GrantFilter,
     },
     ai, connection_files, connections, database_objects, database_transfers, generic_exports,
     host_settings, mcp_host, metadata, notebooks, operations, persistence, plugins, productivity,
@@ -85,12 +85,13 @@ pub trait ApplicationApi: Send + Sync {
         Err(ApplicationError::new("provisioning_unavailable"))
     }
 
-    /// Provision a connection and return any principals whose grants were
-    /// cascade-deleted (non-empty only on `DELETE` when grants existed).
+    /// Provision a connection and return any grant subjects (user or group)
+    /// whose grants were cascade-deleted (non-empty only on `DELETE` when
+    /// grants existed).
     async fn provision_connection_with_affected(
         &self,
         command: super::provisioning::ProvisionCommand,
-    ) -> Result<(Value, Vec<AuthenticatedPrincipal>), ApplicationError> {
+    ) -> Result<(Value, Vec<AccessGrantSubject>), ApplicationError> {
         let value = self.provision_connection(command).await?;
         Ok((value, Vec::new()))
     }
@@ -133,10 +134,11 @@ pub trait ApplicationApi: Send + Sync {
 
     async fn teardown_tenant_connection(
         &self,
+        _tenant_id: &str,
         _session_ids: &[Uuid],
+        _fully_revoked_session_ids: &[Uuid],
         _connection_id: &str,
         _committed_epoch: u64,
-        _full_revoke: bool,
     ) {
     }
 
@@ -337,7 +339,7 @@ impl ApplicationApi for RuntimeApplicationApi {
     async fn provision_connection_with_affected(
         &self,
         command: super::provisioning::ProvisionCommand,
-    ) -> Result<(Value, Vec<AuthenticatedPrincipal>), ApplicationError> {
+    ) -> Result<(Value, Vec<AccessGrantSubject>), ApplicationError> {
         connections::provisioning::execute_with_affected(&self.runtime, &self.state, command)
             .await
             .map_err(ApplicationError::new)
@@ -405,10 +407,11 @@ impl ApplicationApi for RuntimeApplicationApi {
 
     async fn teardown_tenant_connection(
         &self,
+        tenant_id: &str,
         session_ids: &[Uuid],
+        fully_revoked_session_ids: &[Uuid],
         connection_id: &str,
         committed_epoch: u64,
-        full_revoke: bool,
     ) {
         for &session_id in session_ids {
             super::routine_debug::release(Some(session_id), Some(connection_id)).await;
@@ -420,14 +423,32 @@ impl ApplicationApi for RuntimeApplicationApi {
             committed_epoch,
         )
         .await;
-        if full_revoke {
+        // Clean up tenant-partitioned caches and pools for `(tenant_id, connection_id)`
+        // without touching any other tenant's cached metadata, selections, or pools.
+        super::missing_database::clear_live_selection_for_tenant(
+            &self.runtime,
+            tenant_id,
+            connection_id,
+        );
+        if let Ok(driver_id) = connections::saved_connection_driver(&self.runtime, connection_id) {
+            if let Some(driver) = crate::drivers::registry::get_driver(&driver_id).await {
+                driver
+                    .invalidate_tenant_connection_metadata(tenant_id, Some(connection_id))
+                    .await;
+            }
+        }
+        crate::pool_manager::detach_all_pools_for_tenant_connection(tenant_id, connection_id).await;
+        if !fully_revoked_session_ids.is_empty() {
+            for &session_id in fully_revoked_session_ids {
+                crate::rds_iam_auth::global_cache().remove(Some(session_id), connection_id);
+            }
             {
                 let mut active = self
                     .state
                     .web_active_connections
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
-                for session_id in session_ids {
+                for session_id in fully_revoked_session_ids {
                     if let Some(set) = active.get_mut(session_id) {
                         set.remove(connection_id);
                     }
@@ -439,7 +460,7 @@ impl ApplicationApi for RuntimeApplicationApi {
                     .web_approval_owners
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
-                owners.retain(|_, owner| !session_ids.contains(owner));
+                owners.retain(|_, owner| !fully_revoked_session_ids.contains(owner));
             }
         }
     }
@@ -457,11 +478,39 @@ impl ApplicationApi for RuntimeApplicationApi {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .remove(&session_id);
-        self.state
-            .web_active_connections
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .remove(&session_id);
+        {
+            let mut active = self
+                .state
+                .web_active_connections
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let mut tenants = self
+                .state
+                .web_session_tenants
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let removed_connections = active.remove(&session_id).unwrap_or_default();
+            let removed_tenant = tenants.remove(&session_id);
+            let mut still_owned = std::collections::HashSet::new();
+            if let Some(ref tenant_id) = removed_tenant {
+                for (other_sid, conns) in active.iter() {
+                    if tenants.get(other_sid).map(String::as_str) == Some(tenant_id.as_str()) {
+                        still_owned.extend(conns.iter().cloned());
+                    }
+                }
+            }
+            let orphaned: Vec<String> = removed_connections
+                .into_iter()
+                .filter(|cid| !still_owned.contains(cid))
+                .collect();
+            super::missing_database::clear_live_selections_for_session(
+                &self.runtime,
+                session_id,
+                removed_tenant.as_deref(),
+                &orphaned,
+                &still_owned,
+            );
+        }
         self.state
             .web_approval_owners
             .lock()
@@ -500,17 +549,30 @@ impl ApplicationApi for RuntimeApplicationApi {
 
     async fn connection_params_for_authorization(
         &self,
-        _context: ApplicationRequestContext,
+        context: ApplicationRequestContext,
         connection_id: &str,
     ) -> Result<Option<crate::models::ConnectionParams>, ApplicationError> {
+        let runtime = self.runtime.clone();
         let path = self.runtime.paths.connections_file();
         let target_id = connection_id.to_string();
+        let tenant_scope = context.principal.map(|principal| principal.tenant_id);
         tokio::task::spawn_blocking(move || {
-            Ok::<_, String>(
-                connections::load_redacted_connections(&path)?
-                    .into_iter()
-                    .find(|connection| connection.id == target_id)
-                    .map(|connection| connection.params),
+            crate::application::access_control::with_blocking_tenant_cache_scope(
+                tenant_scope,
+                move || {
+                    let mut params = connections::load_redacted_connections(&path)?
+                        .into_iter()
+                        .find(|connection| connection.id == target_id)
+                        .map(|connection| connection.params);
+                    if let Some(params) = params.as_mut() {
+                        crate::application::missing_database::apply_live_selection_raw(
+                            &runtime,
+                            &target_id,
+                            &mut params.database,
+                        );
+                    }
+                    Ok::<_, String>(params)
+                },
             )
         })
         .await
@@ -728,7 +790,7 @@ impl ApplicationApi for RuntimeApplicationApi {
         command: productivity::ProductivityCommand,
     ) -> Result<Value, ApplicationError> {
         let dir = self.workspace_dir(&context);
-        productivity::execute(&dir, command)
+        productivity::execute_with_settings_dir(&dir, self.runtime.paths.config_dir(), command)
             .await
             .map_err(ApplicationError::new)
     }
@@ -819,14 +881,10 @@ impl ApplicationApi for RuntimeApplicationApi {
         command: ui_state::UiStateCommand,
     ) -> Result<Value, ApplicationError> {
         let dir = self.workspace_dir(&context);
-        // In tenant mode, scope ui-state://changed notifications strictly to the
-        // caller's session so UI state updates never broadcast across tenants.
-        let target_session = if context.principal.is_some() {
-            context.session_id
-        } else {
-            None
-        };
-        ui_state::execute_in(&self.runtime, &dir, target_session, command)
+        // In tenant mode, deliver ui-state://changed only to sessions bound to
+        // the same authenticated principal so multi-browser live sync keeps
+        // working without leaking across tenants or users.
+        ui_state::execute_in(&self.runtime, &dir, context.principal, command)
             .await
             .map_err(ApplicationError::new)
     }
