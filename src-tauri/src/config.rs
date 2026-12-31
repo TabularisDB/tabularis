@@ -116,6 +116,9 @@ pub struct AppConfig {
     /// Data grid row density: `"comfortable"` (35 px rows) or `"compact"`
     /// (shorter rows that follow the font size). Default: `"comfortable"`.
     pub result_grid_density: Option<String>,
+    /// Where the toolbars of a query result sit: `"top"` (above the grid) or
+    /// `"bottom"` (below it). Default: `"top"`.
+    pub result_toolbar_position: Option<String>,
     /// Where the editor's open tabs sit: `"horizontal"` (along the top) or
     /// `"vertical"` (down the left). Default: `"horizontal"`.
     pub tab_layout: Option<String>,
