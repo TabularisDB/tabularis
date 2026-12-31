@@ -104,9 +104,12 @@ function ExplainGraphInner({
     const searchedNodes = useMemo(() => withExplainSearch(nodes, flowSearch), [nodes, flowSearch]);
 
     const fitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const unmountedRef = useRef(false);
 
     useEffect(() => {
+        unmountedRef.current = false;
         return () => {
+            unmountedRef.current = true;
             if (fitTimerRef.current) {
                 clearTimeout(fitTimerRef.current);
             }
@@ -114,6 +117,9 @@ function ExplainGraphInner({
     }, []);
 
     const handleInit = useCallback(() => {
+        // React Flow calls onInit from a timer it never cancels, so this can still
+        // run after the cleanup above, when nothing would clear a new timer.
+        if (unmountedRef.current) return;
         if (fitTimerRef.current) {
             clearTimeout(fitTimerRef.current);
         }
