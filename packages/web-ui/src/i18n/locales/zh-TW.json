@@ -3789,7 +3789,18 @@
     "collapse": "摺疊",
     "expand": "展開"
   },
+  "cellValueView": {
+    "auto": "自動",
+    "empty": "此儲存格沒有可顯示的文字。",
+    "previousRow": "上一列",
+    "nextRow": "下一列",
+    "format": "格式",
+    "text": "文字",
+    "invalidJson": "不是有效的 JSON，顯示原始文字。",
+    "invalidXml": "不是格式正確的 XML，顯示原始文字。"
+  },
   "contextMenu": {
+    "viewValue": "檢視值",
     "openSidebar": "開啟側邊欄編輯器",
     "openJsonEditor": "在 JSON 編輯器中開啟",
     "openLink": "開啟連結",

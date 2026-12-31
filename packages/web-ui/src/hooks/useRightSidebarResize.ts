@@ -23,6 +23,9 @@ export const useRightSidebarResize = () => {
     const startResize = useCallback(
         (e: React.MouseEvent) => {
             e.preventDefault();
+            // The panel's right edge: the window's for the sidebar, the grid's for a docked panel.
+            const right =
+                e.currentTarget?.parentElement?.getBoundingClientRect().right ?? window.innerWidth;
             isDragging.current = true;
             document.body.style.cursor = 'col-resize';
             document.body.style.userSelect = 'none';
@@ -30,7 +33,7 @@ export const useRightSidebarResize = () => {
             const handleMove = (ev: MouseEvent) => {
                 if (!isDragging.current) return;
                 const maxWidth = computeMaxWidth();
-                const next = window.innerWidth - ev.clientX;
+                const next = right - ev.clientX;
                 if (next < MIN_WIDTH) {
                     setWidth(MIN_WIDTH);
                 } else if (next > maxWidth) {

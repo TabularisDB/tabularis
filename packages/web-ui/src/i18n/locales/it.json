@@ -3816,7 +3816,18 @@
     "collapse": "Comprimi",
     "expand": "Espandi"
   },
+  "cellValueView": {
+    "auto": "Automatico",
+    "empty": "Questa cella non ha testo da mostrare.",
+    "previousRow": "Riga precedente",
+    "nextRow": "Riga successiva",
+    "format": "Formato",
+    "text": "Testo",
+    "invalidJson": "JSON non valido. Viene mostrato il testo originale.",
+    "invalidXml": "XML non ben formato. Viene mostrato il testo originale."
+  },
   "contextMenu": {
+    "viewValue": "Visualizza valore",
     "openSidebar": "Apri Barra Laterale",
     "openJsonEditor": "Apri nell'editor JSON",
     "openLink": "Apri link",

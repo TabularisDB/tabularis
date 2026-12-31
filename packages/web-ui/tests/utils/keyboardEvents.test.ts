@@ -108,6 +108,12 @@ describe('keyboardEvents', () => {
             expect(isTypingTarget(textarea)).toBe(true);
         });
 
+        it("returns true for Monaco's EditContext element", () => {
+            const editContext = document.createElement('div');
+            editContext.className = 'native-edit-context';
+            expect(isTypingTarget(editContext)).toBe(true);
+        });
+
         it('returns true for select elements', () => {
             const select = document.createElement('select');
             expect(isTypingTarget(select)).toBe(true);

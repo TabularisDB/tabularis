@@ -34,4 +34,22 @@ describe('useRightSidebarResize', () => {
         expect(result.current.width).toBe(500);
         expect(uiStateStore.get(KEY, 0)).toBe(500);
     });
+
+    it('measures a docked panel from its own right edge', () => {
+        const panel = document.createElement('div');
+        vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue({right: 1000} as DOMRect);
+        const handle = panel.appendChild(document.createElement('button'));
+        const {result} = renderHook(() => useRightSidebarResize());
+        act(() => {
+            result.current.startResize({
+                preventDefault: vi.fn(),
+                currentTarget: handle,
+            } as unknown as React.MouseEvent);
+        });
+        act(() => {
+            document.dispatchEvent(new MouseEvent('mousemove', {clientX: 600}));
+            document.dispatchEvent(new MouseEvent('mouseup'));
+        });
+        expect(result.current.width).toBe(400);
+    });
 });

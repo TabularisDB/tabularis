@@ -3821,7 +3821,18 @@
     "collapse": "Thu gọn thanh bên phải",
     "expand": "Mở rộng thanh bên phải"
   },
+  "cellValueView": {
+    "auto": "Tự động",
+    "empty": "Ô này không có văn bản để hiển thị.",
+    "previousRow": "Hàng trước",
+    "nextRow": "Hàng tiếp theo",
+    "format": "Định dạng",
+    "text": "Văn bản",
+    "invalidJson": "JSON không hợp lệ. Đang hiển thị văn bản gốc.",
+    "invalidXml": "XML không đúng cấu trúc. Đang hiển thị văn bản gốc."
+  },
   "contextMenu": {
+    "viewValue": "Xem giá trị",
     "openSidebar": "Mở trình sửa ở thanh bên",
     "openJsonEditor": "Mở trong trình sửa JSON",
     "openLink": "Mở liên kết",

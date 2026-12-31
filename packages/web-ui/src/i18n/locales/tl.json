@@ -3816,7 +3816,18 @@
     "collapse": "I-collapse",
     "expand": "I-expand"
   },
+  "cellValueView": {
+    "auto": "Awto",
+    "empty": "Walang tekstong maipapakita sa cell na ito.",
+    "previousRow": "Nakaraang row",
+    "nextRow": "Susunod na row",
+    "format": "Format",
+    "text": "Teksto",
+    "invalidJson": "Hindi valid na JSON. Ipinapakita ang orihinal na teksto.",
+    "invalidXml": "Hindi maayos ang pagkakabuo ng XML. Ipinapakita ang orihinal na teksto."
+  },
   "contextMenu": {
+    "viewValue": "Tingnan ang value",
     "openSidebar": "Buksan ang Sidebar Editor",
     "openJsonEditor": "Buksan sa JSON Editor",
     "openLink": "Buksan ang link",

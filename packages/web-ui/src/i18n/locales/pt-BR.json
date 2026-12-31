@@ -3851,7 +3851,18 @@
     "collapse": "Recolher barra lateral direita",
     "expand": "Expandir barra lateral direita"
   },
+  "cellValueView": {
+    "auto": "Automático",
+    "empty": "Esta célula não tem texto para exibir.",
+    "previousRow": "Linha anterior",
+    "nextRow": "Próxima linha",
+    "format": "Formato",
+    "text": "Texto",
+    "invalidJson": "JSON inválido. Exibindo o texto original.",
+    "invalidXml": "XML malformado. Exibindo o texto original."
+  },
   "contextMenu": {
+    "viewValue": "Ver valor",
     "openSidebar": "Abrir Editor na Barra Lateral",
     "openJsonEditor": "Abrir no Editor JSON",
     "openLink": "Abrir link",

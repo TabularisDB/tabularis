@@ -3733,7 +3733,18 @@
     "collapse": "접기",
     "expand": "펼치기"
   },
+  "cellValueView": {
+    "auto": "자동",
+    "empty": "이 셀에는 표시할 텍스트가 없습니다.",
+    "previousRow": "이전 행",
+    "nextRow": "다음 행",
+    "format": "형식",
+    "text": "텍스트",
+    "invalidJson": "올바른 JSON이 아닙니다. 원본 텍스트를 표시합니다.",
+    "invalidXml": "올바른 형식의 XML이 아닙니다. 원본 텍스트를 표시합니다."
+  },
   "contextMenu": {
+    "viewValue": "값 보기",
     "openSidebar": "사이드바 에디터에서 열기",
     "openJsonEditor": "JSON 에디터에서 열기",
     "openLink": "링크 열기",
