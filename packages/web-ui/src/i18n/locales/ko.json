@@ -4569,6 +4569,8 @@
     "label": "문서",
     "expand": "{{name}} 펼치기",
     "collapse": "{{name}} 접기",
+    "object": "객체",
+    "array": "배열 ({{size}})",
     "empty": "비어 있음",
     "noDocuments": "문서 없음",
     "showMore": "더 보기 ({{count}}개 남음)",

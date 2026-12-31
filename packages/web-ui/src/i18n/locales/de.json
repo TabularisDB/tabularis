@@ -4633,6 +4633,8 @@
     "label": "Dokumente",
     "expand": "{{name}} aufklappen",
     "collapse": "{{name}} zuklappen",
+    "object": "Objekt",
+    "array": "Array ({{size}})",
     "empty": "leer",
     "noDocuments": "Keine Dokumente",
     "showMore": "Mehr anzeigen ({{count}} übrig)",

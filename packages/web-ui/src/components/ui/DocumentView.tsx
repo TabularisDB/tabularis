@@ -115,9 +115,12 @@ function ScalarValue({value}: {value: unknown}) {
     return null;
 }
 
-function nestedLabel(value: Record<string, unknown> | unknown[], emptyLabel: string): string {
-    if (!Array.isArray(value)) return 'Object';
-    return value.length === 0 ? `Array (${emptyLabel})` : `Array (${value.length})`;
+function NestedSummary({value}: {value: Record<string, unknown> | unknown[]}) {
+    const {t} = useTranslation();
+    const label = Array.isArray(value)
+        ? t('documentView.array', {size: value.length || t('documentView.empty')})
+        : t('documentView.object');
+    return <span className="text-secondary">{label}</span>;
 }
 
 const ROW_CLASS =
@@ -177,9 +180,7 @@ function Field({name, path, value, isMasked}: FieldProps) {
                     />
                 </button>
                 <FieldName name={name} />
-                <span className="text-secondary">
-                    {nestedLabel(value, t('documentView.empty'))}
-                </span>
+                <NestedSummary value={value} />
             </div>
             {open && <NestedFields path={path} value={value} isMasked={isMasked} />}
         </div>
@@ -268,7 +269,7 @@ export function DocumentView({
         <div
             role="list"
             aria-label={t('documentView.label')}
-            className="h-full select-text space-y-1.5 overflow-auto bg-base p-2 font-mono text-[12px]"
+            className="h-full select-text space-y-1.5 overflow-auto bg-base p-2 font-result text-[12px]"
         >
             {shown.map((row, index) => (
                 <DocumentCard key={keys[index]} columns={columns} row={row} isMasked={isMasked} />

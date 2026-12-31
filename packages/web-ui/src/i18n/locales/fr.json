@@ -4764,6 +4764,8 @@
     "label": "Documents",
     "expand": "Développer {{name}}",
     "collapse": "Réduire {{name}}",
+    "object": "Objet",
+    "array": "Tableau ({{size}})",
     "empty": "vide",
     "noDocuments": "Aucun document",
     "showMore": "Afficher plus ({{count}} restants)",

@@ -4680,6 +4680,8 @@
     "label": "文件",
     "expand": "展開 {{name}}",
     "collapse": "收合 {{name}}",
+    "object": "物件",
+    "array": "陣列 ({{size}})",
     "empty": "空",
     "noDocuments": "沒有文件",
     "showMore": "顯示更多(剩餘 {{count}} 筆)",

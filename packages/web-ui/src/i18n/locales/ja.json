@@ -4641,6 +4641,8 @@
     "label": "ドキュメント",
     "expand": "{{name}} を展開",
     "collapse": "{{name}} を折りたたむ",
+    "object": "オブジェクト",
+    "array": "配列 ({{size}})",
     "empty": "空",
     "noDocuments": "ドキュメントがありません",
     "showMore": "さらに表示(残り {{count}} 件)",

@@ -4661,6 +4661,8 @@
     "label": "Documenti",
     "expand": "Espandi {{name}}",
     "collapse": "Comprimi {{name}}",
+    "object": "Oggetto",
+    "array": "Array ({{size}})",
     "empty": "vuoto",
     "noDocuments": "Nessun documento",
     "showMore": "Mostra altri ({{count}} rimanenti)",

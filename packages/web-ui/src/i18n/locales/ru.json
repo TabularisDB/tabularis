@@ -4679,6 +4679,8 @@
     "label": "Документы",
     "expand": "Развернуть {{name}}",
     "collapse": "Свернуть {{name}}",
+    "object": "Объект",
+    "array": "Массив ({{size}})",
     "empty": "пусто",
     "noDocuments": "Нет документов",
     "showMore": "Показать ещё (осталось {{count}})",

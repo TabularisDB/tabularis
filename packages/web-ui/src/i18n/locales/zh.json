@@ -4558,6 +4558,8 @@
     "label": "文档",
     "expand": "展开 {{name}}",
     "collapse": "折叠 {{name}}",
+    "object": "对象",
+    "array": "数组 ({{size}})",
     "empty": "空",
     "noDocuments": "没有文档",
     "showMore": "显示更多(剩余 {{count}} 条)",

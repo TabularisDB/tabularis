@@ -39,10 +39,15 @@ describe('DocumentView', () => {
 
     it('summarises objects and arrays instead of printing them', () => {
         render(<DocumentView columns={columns} rows={[row('1')]} />);
-        expect(screen.getByText('Array (3)')).toBeInTheDocument();
-        expect(screen.getByText('Object')).toBeInTheDocument();
-        expect(screen.getByText('Array (documentView.empty)')).toBeInTheDocument();
+        expect(screen.getByText('documentView.object')).toBeInTheDocument();
+        expect(screen.getAllByText('documentView.array')).toHaveLength(2);
         expect(screen.queryByText('"red"')).not.toBeInTheDocument();
+    });
+
+    it('follows the result font setting', () => {
+        render(<DocumentView columns={columns} rows={[row('1')]} />);
+        expect(screen.getByRole('list')).toHaveClass('font-result');
+        expect(screen.getByRole('list')).not.toHaveClass('font-mono');
     });
 
     it('opens and closes a nested field, one level at a time', () => {

@@ -4691,6 +4691,8 @@
     "label": "Tài liệu",
     "expand": "Mở rộng {{name}}",
     "collapse": "Thu gọn {{name}}",
+    "object": "Đối tượng",
+    "array": "Mảng ({{size}})",
     "empty": "trống",
     "noDocuments": "Không có tài liệu",
     "showMore": "Hiện thêm (còn {{count}})",
