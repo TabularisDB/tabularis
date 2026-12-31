@@ -1,14 +1,17 @@
-//! Installs the bundled `tabularis-database` agent skill into the folder a
-//! coding agent reads it from. Only `SKILL.md` is ever written, and nothing
-//! here touches MCP configuration or connection access.
+//! Installs and updates the bundled `tabularis-database` agent skill in the
+//! folder a coding agent reads it from. `SKILL.md` is the only file written
+//! there; what was installed is noted in the app's own folder. Nothing here
+//! touches MCP configuration or connection access.
 
 use crate::application::linked_folder_git::native_git_path;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 #[cfg(test)]
 mod tests;
@@ -17,6 +20,26 @@ const SKILL_DIR: &str = "tabularis-database";
 const SKILL_FILE: &str = "SKILL.md";
 /// Far above any real skill; a project can put anything behind that name.
 const MAX_SKILL_BYTES: u64 = 1024 * 1024;
+const CLIENTS: [&str; 3] = ["claude_code", "codex", "cursor"];
+static RECORDS_LOCK: Mutex<()> = Mutex::new(());
+
+/// The skill this build ships. Its revision is counted apart from the app
+/// version and goes up only when the content changes.
+#[derive(Clone, Copy, Debug)]
+pub struct BundledSkill<'a> {
+    pub content: &'a str,
+    pub revision: u32,
+}
+
+/// What Tabularis last wrote to one destination.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct SkillRecord {
+    revision: u32,
+    digest: String,
+}
+
+/// Keyed by the real path of the installed file.
+type SkillRecords = BTreeMap<String, SkillRecord>;
 
 /// Whether the skill is installed for every project or for one project folder.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
@@ -27,13 +50,26 @@ pub enum SkillScope {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum SkillState {
     Missing,
     /// Same content as the bundled skill, ignoring line endings.
     Current,
-    /// A file is there with other content: edited, or from another version.
-    Different,
+    /// Still as Tabularis installed it, and the bundled skill has moved on.
+    UpdateAvailable,
+    /// Still as installed, by an app that bundled a later revision.
+    Newer,
+    /// Changed since Tabularis installed it.
+    Modified,
+    /// Other content that Tabularis has no record of writing.
+    Unknown,
+}
+
+/// Both sides of a change, so the user approves what they were shown.
+#[derive(Clone, Debug, Serialize)]
+pub struct SkillDiff {
+    pub installed: String,
+    pub bundled: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -42,6 +78,14 @@ pub struct SkillTarget {
     /// Where the write really lands when a symlink is on the way.
     pub linked_to: Option<String>,
     pub state: SkillState,
+    /// Revision of the installed file, or of the one it was edited from.
+    /// Absent when there is no record to tell it from.
+    pub installed_revision: Option<u32>,
+    pub available_revision: u32,
+    /// Set when the existing file differs from the bundled one.
+    pub diff: Option<SkillDiff>,
+    /// Other clients whose destination in this scope is the same file.
+    pub shared_with: Vec<String>,
     /// Hash of the existing file, sent back to confirm replacing that content.
     pub existing_digest: Option<String>,
 }
@@ -75,12 +119,16 @@ pub struct SkillHome {
     pub home: PathBuf,
     /// `CLAUDE_CONFIG_DIR`, which replaces `~/.claude` when set.
     pub claude_config_dir: Option<PathBuf>,
+    /// File noting what was installed where. It belongs to the app, so a
+    /// project never receives anything but the skill.
+    pub records: PathBuf,
 }
 
 impl SkillHome {
-    pub fn from_env(home: PathBuf, claude_config_dir: Option<OsString>) -> Self {
+    pub fn from_env(home: PathBuf, claude_config_dir: Option<OsString>, records: PathBuf) -> Self {
         Self {
             home,
+            records,
             claude_config_dir: claude_config_dir
                 .map(PathBuf::from)
                 .filter(|path| path.is_absolute()),
@@ -186,6 +234,86 @@ fn without_carriage_returns(bytes: &[u8]) -> Vec<u8> {
         .collect()
 }
 
+/// Identifies skill content whatever line endings a checkout gave it.
+pub fn content_digest(bytes: &[u8]) -> String {
+    digest(&without_carriage_returns(bytes))
+}
+
+/// One spelling per real file, also when it or its folders do not exist yet.
+fn file_key(path: &Path) -> String {
+    let mut existing = path;
+    let mut rest = Vec::new();
+    loop {
+        if let Ok(mut real) = fs::canonicalize(existing) {
+            real.extend(rest.iter().rev());
+            return real.to_string_lossy().into_owned();
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name);
+                existing = parent;
+            }
+            _ => return path.to_string_lossy().into_owned(),
+        }
+    }
+}
+
+/// A missing or unreadable record only means nothing is known.
+fn read_records(path: &Path) -> SkillRecords {
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn save_record(records: &Path, installed: &Path, record: SkillRecord) -> std::io::Result<()> {
+    let _guard = RECORDS_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let parent = records
+        .parent()
+        .ok_or_else(|| std::io::Error::other("Invalid record path"))?;
+    fs::create_dir_all(parent)?;
+    let mut all = read_records(records);
+    all.insert(file_key(installed), record);
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(&serde_json::to_vec_pretty(&all)?)?;
+    file.as_file().sync_all()?;
+    file.persist(records).map_err(|error| error.error)?;
+    Ok(())
+}
+
+fn state_of(bytes: &[u8], bundled: &BundledSkill, record: Option<&SkillRecord>) -> SkillState {
+    if without_carriage_returns(bytes) == without_carriage_returns(bundled.content.as_bytes()) {
+        return SkillState::Current;
+    }
+    match record {
+        None => SkillState::Unknown,
+        Some(record) if record.digest != content_digest(bytes) => SkillState::Modified,
+        Some(record) if record.revision > bundled.revision => SkillState::Newer,
+        Some(_) => SkillState::UpdateAvailable,
+    }
+}
+
+/// The other clients that would read and write this very file.
+fn sharing_clients(home: &SkillHome, request: &SkillRequest, key: &str) -> Vec<String> {
+    CLIENTS
+        .iter()
+        .filter(|client_id| **client_id != request.client_id)
+        .filter(|client_id| {
+            let other = SkillRequest {
+                client_id,
+                scope: request.scope,
+                project_dir: request.project_dir,
+            };
+            destination(home, &other).is_ok_and(|(base, relative)| {
+                resolve_links(&base, &relative).is_ok_and(|linked| {
+                    file_key(&linked.unwrap_or_else(|| base.join(&relative))) == key
+                })
+            })
+        })
+        .map(|client_id| client_id.to_string())
+        .collect()
+}
+
 /// Refuses devices, pipes and huge files: a link in a cloned project could
 /// otherwise make inspecting it hang or exhaust memory.
 fn read_skill(path: &Path) -> std::io::Result<Vec<u8>> {
@@ -205,7 +333,7 @@ fn read_skill(path: &Path) -> std::io::Result<Vec<u8>> {
 pub fn inspect(
     home: &SkillHome,
     request: &SkillRequest,
-    bundled: &str,
+    bundled: &BundledSkill,
 ) -> Result<SkillTarget, String> {
     locate(home, request, bundled).map(|(target, _)| target)
 }
@@ -215,22 +343,30 @@ pub fn inspect(
 fn locate(
     home: &SkillHome,
     request: &SkillRequest,
-    bundled: &str,
+    bundled: &BundledSkill,
 ) -> Result<(SkillTarget, PathBuf), String> {
     let (base, relative) = destination(home, request)?;
     let path = base.join(&relative);
     let linked_to = resolve_links(&base, &relative)?;
     let real = linked_to.as_deref().unwrap_or(&path);
 
+    let key = file_key(real);
+
+    let mut installed_revision = None;
+    let mut diff = None;
     let (state, existing_digest) = match read_skill(real) {
         Ok(bytes) => {
-            let same =
-                without_carriage_returns(&bytes) == without_carriage_returns(bundled.as_bytes());
-            let state = if same {
-                SkillState::Current
+            let record = read_records(&home.records).remove(&key);
+            let state = state_of(&bytes, bundled, record.as_ref());
+            if state == SkillState::Current {
+                installed_revision = Some(bundled.revision);
             } else {
-                SkillState::Different
-            };
+                installed_revision = record.map(|record| record.revision);
+                diff = Some(SkillDiff {
+                    installed: String::from_utf8_lossy(&bytes).into_owned(),
+                    bundled: bundled.content.to_string(),
+                });
+            }
             (state, Some(digest(&bytes)))
         }
         Err(error) if error.kind() == ErrorKind::NotFound => (SkillState::Missing, None),
@@ -244,18 +380,22 @@ fn locate(
             .as_deref()
             .map(|path| native_git_path(path).to_string_lossy().into_owned()),
         state,
+        installed_revision,
+        available_revision: bundled.revision,
+        diff,
+        shared_with: sharing_clients(home, request, &key),
         existing_digest,
     };
     Ok((target, linked_to.unwrap_or(path)))
 }
 
-/// Writes the bundled skill, only to the `reviewed_path` the user was shown (a
+/// Installs or updates to the bundled skill, writing only to the `reviewed_path` the user was shown (a
 /// link may have moved since). An existing file is only replaced when
 /// `replace_digest` matches its current content.
 pub fn install(
     home: &SkillHome,
     request: &SkillRequest,
-    bundled: &str,
+    bundled: &BundledSkill,
     reviewed_path: &str,
     replace_digest: Option<&str>,
 ) -> Result<SkillInstallResult, String> {
@@ -266,7 +406,10 @@ pub fn install(
     let replace = match target.state {
         SkillState::Current => return Ok(result(SkillOutcome::Unchanged, target)),
         SkillState::Missing => None,
-        SkillState::Different => {
+        SkillState::UpdateAvailable
+        | SkillState::Newer
+        | SkillState::Modified
+        | SkillState::Unknown => {
             let Some(approved) =
                 replace_digest.filter(|digest| Some(*digest) == target.existing_digest.as_deref())
             else {
@@ -276,7 +419,7 @@ pub fn install(
         }
     };
 
-    if !write_skill(&path, bundled, replace)? {
+    if !write_skill(&path, bundled.content, replace)? {
         // Another program wrote the file after it was inspected.
         let target = inspect(home, request, bundled)?;
         return Ok(result(SkillOutcome::Conflict, target));
@@ -287,6 +430,20 @@ pub fn install(
     } else {
         SkillOutcome::Installed
     };
+    let written = read_skill(&path)
+        .map_err(|error| format!("Failed to verify {}: {error}", path.display()))?;
+    if written != bundled.content.as_bytes() {
+        return Err(format!("Failed to verify {}", path.display()));
+    }
+    let record = SkillRecord {
+        revision: bundled.revision,
+        digest: content_digest(&written),
+    };
+    // The skill is in place either way. With no new record, a later revision
+    // asks before replacing it (as unknown, or as modified after an update).
+    if let Err(error) = save_record(&home.records, &path, record) {
+        log::warn!("Could not note the installed agent skill: {error}");
+    }
     Ok(result(outcome, inspect(home, request, bundled)?))
 }
 
