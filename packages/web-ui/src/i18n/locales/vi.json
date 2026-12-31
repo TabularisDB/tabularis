@@ -3229,6 +3229,7 @@
       "viewLabel": "Kiểu xem kết quả",
       "viewGrid": "Lưới",
       "viewChart": "Biểu đồ",
+      "viewDocuments": "Tài liệu",
       "chartType": "Loại biểu đồ",
       "typeBar": "Cột",
       "typeLine": "Đường",
@@ -4685,6 +4686,18 @@
     "searchActions": "Tìm thao tác",
     "toggleSidebar": "Bật/tắt thanh bên",
     "toggleRightSidebar": "Bật/tắt thanh bên phải"
+  },
+  "documentView": {
+    "label": "Tài liệu",
+    "expand": "Mở rộng {{name}}",
+    "collapse": "Thu gọn {{name}}",
+    "object": "Đối tượng",
+    "array": "Mảng ({{size}})",
+    "empty": "trống",
+    "noDocuments": "Không có tài liệu",
+    "showMore": "Hiện thêm (còn {{count}})",
+    "showFull": "Hiện toàn bộ giá trị",
+    "showPreview": "Thu gọn"
   },
   "testRows": {
     "contextMenuLabel": "Tạo dòng dữ liệu thử…",

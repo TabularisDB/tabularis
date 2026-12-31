@@ -14,6 +14,7 @@ import {
     supportsColumnStatsRpc,
     supportsTableExport,
     supportsTableImport,
+    usesQueryDocuments,
 } from '@/utils/driverCapabilities';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 
@@ -427,5 +428,13 @@ describe('supportsColumnStatsRpc', () => {
         expect(supportsColumnStatsRpc(makeCapabilities({column_stats: false}))).toBe(false);
         expect(supportsColumnStatsRpc(makeCapabilities())).toBe(false);
         expect(supportsColumnStatsRpc(undefined)).toBe(false);
+    });
+});
+
+describe('usesQueryDocuments', () => {
+    it('is true only when the plugin opts in', () => {
+        expect(usesQueryDocuments(makeCapabilities({query_documents: true}))).toBe(true);
+        expect(usesQueryDocuments(makeCapabilities({sql_dialect: 'mysql'}))).toBe(false);
+        expect(usesQueryDocuments(undefined)).toBe(false);
     });
 });

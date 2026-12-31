@@ -3271,6 +3271,7 @@
       "viewLabel": "Result view",
       "viewGrid": "Grid",
       "viewChart": "Chart",
+      "viewDocuments": "Documents",
       "chartType": "Chart type",
       "typeBar": "Bar",
       "typeLine": "Line",
@@ -4759,6 +4760,18 @@
     "searchActions": "Search Actions",
     "toggleSidebar": "Toggle Sidebar",
     "toggleRightSidebar": "Toggle Right Sidebar"
+  },
+  "documentView": {
+    "label": "Documents",
+    "expand": "Expand {{name}}",
+    "collapse": "Collapse {{name}}",
+    "object": "Object",
+    "array": "Array ({{size}})",
+    "empty": "empty",
+    "noDocuments": "No documents",
+    "showMore": "Show more ({{count}} left)",
+    "showFull": "Show full value",
+    "showPreview": "Show less"
   },
   "testRows": {
     "contextMenuLabel": "Generate test rows…",

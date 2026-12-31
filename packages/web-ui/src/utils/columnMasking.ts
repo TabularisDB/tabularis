@@ -64,11 +64,25 @@ export function isColumnMasked(
     connectionId: string | null | undefined,
     config: ColumnMaskingConfig,
 ): boolean {
+    return isFieldMasked(colName, colName, tableName, connectionId, config);
+}
+
+/**
+ * `isColumnMasked` for a field inside a document: the patterns match the field's own `name`,
+ * the overrides its dotted `path` (`users.contact.email`).
+ */
+export function isFieldMasked(
+    name: string,
+    path: string,
+    tableName: string | null | undefined,
+    connectionId: string | null | undefined,
+    config: ColumnMaskingConfig,
+): boolean {
     if (!config.enabled) return false;
 
     const override = connectionId ? config.overrides?.[connectionId] : undefined;
     if (override && tableName) {
-        const key = `${tableName}.${colName}`.toLowerCase();
+        const key = `${tableName}.${path}`.toLowerCase();
         if (override.exclude?.some((e) => e.trim().toLowerCase() === key)) {
             return false;
         }
@@ -77,5 +91,5 @@ export function isColumnMasked(
         }
     }
 
-    return isSensitiveColumnName(colName, config.patterns);
+    return isSensitiveColumnName(name, config.patterns);
 }

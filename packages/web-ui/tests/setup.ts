@@ -194,6 +194,7 @@ vi.mock('lucide-react', () => ({
     FileText: () => null,
     NotebookPen: () => null,
     FileSpreadsheet: () => null,
+    FileJson: () => null,
     FileIcon: () => null,
     FileDown: () => null,
     FileUp: () => null,

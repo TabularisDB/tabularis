@@ -18,6 +18,7 @@ import {
     FROZEN_FIELD_BOUNDARY_CLASS,
     type ColumnDisplayInfo,
 } from '@/utils/dataGrid';
+import {storedValue} from '@/utils/extendedJson';
 import {isGeometricType} from '@/utils/geometry';
 import {isEnumType, parseEnumValues, isSetType, parseSetValues} from '@/utils/columnTypes';
 import {isBlobFieldValue, hasCellImagePreview, extractCellImagePreviewUrl} from '@/utils/blob';
@@ -796,21 +797,26 @@ export function DataGridExpansionRow({
 
     const expColName = columns[expandedCell.colIndex];
     const mergedRow = mergedRows[rowIndex];
+    // The JSON editor works on the stored value, so BSON types survive a save. The text editor
+    // works on the text the grid shows.
+    const source = <T,>(value: T): T => (expandedCell.kind === 'json' ? storedValue(value) : value);
     const pendingExpansionValue = (() => {
         if (!mergedRow) return undefined;
         if (mergedRow.type === 'existing' && pkIndexMaps.length > 0 && pkColumns) {
             const pkMapVal = buildPkMap(pkColumns, mergedRow.rowData, pkIndexMaps);
             const pkKeyStr = serializePkKey(pkMapVal);
-            const pendingVal = pendingChanges?.[pkKeyStr]?.changes?.[expColName];
+            const pendingVal = source(pendingChanges?.[pkKeyStr]?.changes)?.[expColName];
             if (pendingVal !== undefined) return pendingVal;
         }
-        return mergedRow.rowData?.[expandedCell.colIndex];
+        return source(mergedRow.rowData)?.[expandedCell.colIndex];
     })();
     // A cell a join result can't write is inspectable, not editable.
     const expansionReadOnly =
         (readonlyProp ?? false) || (joinEdit?.isCellLocked(rowIndex, expColName) ?? false);
     const expansionOriginalValue =
-        mergedRow?.type === 'existing' ? mergedRow?.rowData?.[expandedCell.colIndex] : undefined;
+        mergedRow?.type === 'existing'
+            ? source(mergedRow.rowData)?.[expandedCell.colIndex]
+            : undefined;
     const persistExpansionSave = (next: unknown) => {
         if (!mergedRow) return;
         if (mergedRow.type === 'insertion' && onPendingInsertionChange && mergedRow.tempId) {

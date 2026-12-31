@@ -30,6 +30,7 @@ Tabularis is an open-source SQL workspace for MySQL/MariaDB, SQLite and PostgreS
   <a href="https://flatpark.org/apps/dev.tabularis.Tabularis/"><img src="https://img.shields.io/badge/flatpak-tabularis-4A90D9?logo=flatpak&logoColor=white" alt="Flatpak (Flatpark)" /></a>
   <a href="https://aur.archlinux.org/packages/tabularis-bin"><img src="https://img.shields.io/badge/AUR-tabularis--bin-1793D1?logo=archlinux&logoColor=white" alt="AUR" /></a>
   <a href="https://winstall.app/apps/Debba.Tabularis"><img src="https://img.shields.io/winget/v/Debba.Tabularis?label=WinGet&logo=windows&color=0078D4" alt="WinGet" /></a>
+  <a href="https://www.tensorblock.co/mcp/servers/github-tabularisdb-tabularis-9ebf8200"><img src="https://mcp-index.tensorblock.co/v1/servers/github-tabularisdb-tabularis-9ebf8200/badge.svg" alt="Indexed on TensorBlock MCP Index" /></a>
 </p>
 
 <p align="center">
@@ -83,11 +84,11 @@ irm https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install
 
 Or grab an installer directly:
 
-- **Windows:** [![Windows](https://img.shields.io/badge/Windows-Download-blue?logo=windows)](https://github.com/TabularisDB/tabularis/releases/download/v0.38.0/tabularis_0.38.0_x64-setup.exe)
+- **Windows:** [![Windows](https://img.shields.io/badge/Windows-Download-blue?logo=windows)](https://github.com/TabularisDB/tabularis/releases/download/v0.39.0/tabularis_0.39.0_x64-setup.exe)
 
-- **macOS:** [![macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.38.0/tabularis_0.38.0_aarch64.dmg) [![macOS (Intel)](https://img.shields.io/badge/macOS-Intel-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.38.0/tabularis_0.38.0_x64.dmg)
+- **macOS:** [![macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.39.0/tabularis_0.39.0_aarch64.dmg) [![macOS (Intel)](https://img.shields.io/badge/macOS-Intel-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.39.0/tabularis_0.39.0_x64.dmg)
 
-- **Linux:** [![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-green?logo=linux)](https://github.com/TabularisDB/tabularis/releases/download/v0.38.0/tabularis_0.38.0_amd64.AppImage) [![Linux .deb](https://img.shields.io/badge/Linux-.deb-orange?logo=debian)](https://github.com/TabularisDB/tabularis/releases/download/v0.38.0/tabularis_0.38.0_amd64.deb) [![Linux .rpm](https://img.shields.io/badge/Linux-.rpm-red?logo=redhat)](https://github.com/TabularisDB/tabularis/releases/download/v0.38.0/tabularis-0.38.0-1.x86_64.rpm)
+- **Linux:** [![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-green?logo=linux)](https://github.com/TabularisDB/tabularis/releases/download/v0.39.0/tabularis_0.39.0_amd64.AppImage) [![Linux .deb](https://img.shields.io/badge/Linux-.deb-orange?logo=debian)](https://github.com/TabularisDB/tabularis/releases/download/v0.39.0/tabularis_0.39.0_amd64.deb) [![Linux .rpm](https://img.shields.io/badge/Linux-.rpm-red?logo=redhat)](https://github.com/TabularisDB/tabularis/releases/download/v0.39.0/tabularis-0.39.0-1.x86_64.rpm)
 
 The app UI is available in English, Italian, Spanish, Chinese (Simplified), Chinese (Traditional), French, German, Japanese, Russian, Korean, Tagalog, Portuguese (Brazilian), Vietnamese, Arabic and Indonesian.
 
@@ -124,6 +125,7 @@ The app UI is available in English, Italian, Spanish, Chinese (Simplified), Chin
   - [Configuration Storage](#configuration-storage)
   - [AI Features (Optional)](#ai-features-optional)
   - [MCP Server: AI Agent Integration](#mcp-server-ai-agent-integration)
+  - [CLI Output Formats](#cli-output-formats)
 - [Tech Stack](#tech-stack)
 - [Development](#development)
 - [Roadmap](#roadmap)
@@ -501,7 +503,7 @@ Tabularis includes a built-in **MCP (Model Context Protocol) server** that lets 
 tabularis --mcp
 ```
 
-**One-click setup** for Claude Desktop, Claude Code, Codex, Grok Build (formerly Cursor), Devin Desktop (formerly Windsurf) and Antigravity: open **MCP Server → Setup**, click **Install Config** next to your client, and restart it. Manual configuration is covered in the wiki.
+**One-click setup** for Claude Desktop, Claude Code, Codex, Grok Build (terminal), Grok Build (formerly Cursor), Devin Desktop (formerly Windsurf) and Antigravity: open **MCP Server → Setup**, click **Install Config** next to your client, and restart it. Manual configuration is covered in the wiki.
 
 Reads run without a prompt by default. Writes, schema changes and unrecognized statements require approval in Tabularis. Enable MCP read-only mode globally or per connection to block them.
 
@@ -515,9 +517,31 @@ npx skills add TabularisDB/tabularis --skill tabularis-database
 
 The skill guides your agent through schema inspection, queries and write previews. It grants no database access. Choose which connections to expose under **MCP Server → Safety → Connection access** and connect your client using **Install Config** above.
 
+To install both the `tabularis-database` skill and the local `tabularis --mcp` server together as a single client package, see the [official Claude Code and Codex agent plugins guide](docs/agent-plugins.md).
+
 Adapt this example to your connection and table.
 
 > On Demo SQLite, show me how many pending orders would be marked as paid. Show me the SQL and leave the data unchanged.
+
+#### Schema design skill for coding agents
+
+Install the [Tabularis schema design skill](skills/tabularis-schema-design/SKILL.md) from your project directory for Claude Code, Codex or Cursor. The command selects just this skill from the repository.
+
+```bash
+npx skills add TabularisDB/tabularis --skill tabularis-schema-design
+```
+
+The skill drafts schema reviews and DDL proposals for the target dialect, from supplied DDL or authorized schema inspection through Tabularis MCP. It never applies DDL or changes data, and it works on its own with supplied DDL or a live MCP inspection.
+
+To install both skills together and hand ordinary queries to `tabularis-database`:
+
+```bash
+npx skills add TabularisDB/tabularis --skill tabularis-database tabularis-schema-design
+```
+
+Adapt this example to your connection and tables.
+
+> On Demo Store, review the `orders` and `customers` tables. Propose a foreign key and show how to check for orphan rows. Leave the database unchanged.
 
 #### Available tools
 
@@ -554,6 +578,42 @@ For a query that takes long, `start_query` returns a `job_id` at once and the cl
 > "Write and run a query to find the top 10 customers by total order value this month"
 
 > "Check if there are any missing indexes on the `users` table"
+
+### CLI Output Formats
+
+This is the output contract that the CLI data commands will use (#2055, #2057), so scripts can tell an empty result from a failed or a cut one. stdout holds only data. Logs, the table footer and truncation notes go to stderr.
+
+No released command takes `--format` yet. Each data command takes `--format table|json|jsonl|csv` when it lands:
+
+- **`json`**: one object. Rows are arrays in column order, so two columns with the same name keep both values:
+
+  ```json
+  {"columns":[{"name":"id"},{"name":"id"}],"rows":[[1,2]],"row_count":1,"limit":100,"truncated":false}
+  ```
+
+  `limit` is the row cap, or `null`. When rows or values are missing, `truncated` is `true` and `truncated_by` gives one reason, in this priority: `limit`, `driver`, `result_sets` (the statement returned more result sets, as a MySQL `CALL` can; only the first is shown), `value` (a binary value is only its 10 KiB preview).
+- **`jsonl`**: a header line, one array per row, then an end line. If the end line is missing, the output stopped early.
+
+  ```
+  {"kind":"header","columns":[{"name":"id"},{"name":"id"}]}
+  [1,2]
+  {"kind":"end","row_count":1,"limit":100,"truncated":false}
+  ```
+- **`csv`**: the header row is always written, also for zero rows. A MySQL connection through a bastion gets no column names for zero rows, so there the header is an empty line and `json` has `"columns":[]`. Fields with a comma, a quote, CR or LF are quoted as in RFC 4180. NULL is an empty field and an empty string is `""`, so they differ only by quoting: a NULL in a one-column result is an empty line, which many readers skip. Use `json` or `jsonl` when NULL matters. Lines end with LF.
+- **`table`** (default): an aligned table for terminals. Control characters are shown as escapes such as `\n`. Bidi and zero-width characters are escaped too. The row count goes to stderr.
+
+Values are the same as in MCP results: an integer beyond ±(2^53 − 1) is a decimal string, and binary is a `BLOB:<size>:<mime>:<base64>` string.
+
+| Exit code | Meaning |
+| --------- | ------- |
+| 0 | Success, including zero rows |
+| 1 | Internal error (config, keychain, I/O) |
+| 2 | Bad input or usage |
+| 3 | Connection not found, or CLI access is off. A hidden connection looks like a missing one. |
+| 4 | Connection or query failed |
+| 5 | Incomplete output: what was written is valid, but rows or values were cut. Put a `LIMIT` in the SQL if you only want a sample. |
+| 130 | Reserved for commands that can be interrupted (SIGINT). No command uses it yet. |
+| 141 | The reader closed stdout, for example `\| head -n 1`. Tabularis stops without a message. |
 
 ## Tech Stack
 
@@ -612,6 +672,7 @@ Contributions are welcome, see [CONTRIBUTING.md](./CONTRIBUTING.md). Good places
 - <a href="https://openai.com/codex/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/openai_compact.png" height="28" alt="OpenAI" /></a> **[OpenAI](https://openai.com/codex/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Supporting Tabularis through the Codex for Open Source program.
 - <a href="https://claude.com/programs/startups?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/anthropic_compact.png" height="28" alt="Anthropic" /></a> **[Anthropic](https://claude.com/programs/startups?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Supporting Tabularis through the Claude for Startups program.
 - <a href="https://neon.com/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/neon_compact.svg" height="28" alt="Neon" /></a> **[Neon](https://neon.com/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Managed Postgres with database branching, supporting Tabularis through the Neon Open Source Program.
+- <a href="https://www.coderabbit.ai/oss?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/coderabbit_compact.svg" height="28" alt="CodeRabbit" /></a> **[CodeRabbit](https://www.coderabbit.ai/oss?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Automated code reviews for Tabularis pull requests.
 - <a href="https://www.blacksmith.sh/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/blacksmith_compact.svg" height="28" alt="Blacksmith" /></a> **[Blacksmith](https://www.blacksmith.sh/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Faster, cheaper GitHub Actions runners, powering the CI behind Tabularis.
 - <a href="https://m.do.co/c/f6ab3d158275?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/digitalocean_compact.png" height="28" alt="DigitalOcean" /></a> **[DigitalOcean](https://m.do.co/c/f6ab3d158275?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Simple, predictable cloud infrastructure for developers and growing teams.
 - <a href="https://vercel.com/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/vercel_compact.svg" height="28" alt="Vercel" /></a> **[Vercel](https://vercel.com/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — The platform for the modern web: ship, preview, and scale frontend apps with zero config.
@@ -621,6 +682,9 @@ Contributions are welcome, see [CONTRIBUTING.md](./CONTRIBUTING.md). Good places
 - <a href="https://1password.com/developers?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/1password_compact.png" height="28" alt="1Password" /></a> **[1Password](https://1password.com/developers?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — The password and secrets manager developers trust, free for open-source projects.
 - <a href="https://www.jetbrains.com/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/jetbrains_compact.png" height="28" alt="JetBrains" /></a> **[JetBrains](https://www.jetbrains.com/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Professional developer tools: IntelliJ IDEA, WebStorm, DataGrip and the rest of the All Products Pack.
 - <a href="https://signpath.io/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/signpath_compact.png" height="28" alt="SignPath" /></a> **[SignPath](https://signpath.io/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Code signing for open source: signed Windows releases without the certificate bill.
+- <a href="https://zeny.gg/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/zeny.svg" height="28" alt="Zeny" /></a> **[Zeny](https://zeny.gg/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — A multi-purpose Discord Bot — Done Right
+- <a href="https://www.nitrokey.com/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/nitrokey_compact.png" height="28" alt="Nitrokey" /></a> **[Nitrokey](https://www.nitrokey.com/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Open-source FIDO2 security keys, used to test hardware-backed SSH connections in Tabularis.
+- <a href="https://exa.ai/?utm_source=github&utm_medium=readme&utm_campaign=oss_builder_grant&utm_content=oss_80e07d4ec09ec7bdee4f4f347bfe408c" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/exa_compact.svg" height="28" alt="Exa" /></a> **[Exa](https://exa.ai/?utm_source=github&utm_medium=readme&utm_campaign=oss_builder_grant&utm_content=oss_80e07d4ec09ec7bdee4f4f347bfe408c)** — Web search for AI applications. Exa supports Tabularis with API credits through Exa for Open Source.
 
 _[Become a sponsor →](https://tabularis.dev/sponsors)_
 
