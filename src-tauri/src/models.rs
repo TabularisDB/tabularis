@@ -811,6 +811,11 @@ pub struct Index {
     /// index in PostgreSQL and SQLite).
     #[serde(default)]
     pub is_partial: bool,
+    /// The unique or primary-key constraint backing the index is deferrable
+    /// (`pg_index.indimmediate = false` in PostgreSQL), so `ON CONFLICT`
+    /// cannot infer it as an arbiter index.
+    #[serde(default)]
+    pub is_deferrable: bool,
     /// Prefix length in characters/bytes when the index covers only a
     /// leading prefix of the column (e.g. `UNIQUE (code(3))` in MySQL).
     #[serde(default, skip_serializing_if = "Option::is_none")]
