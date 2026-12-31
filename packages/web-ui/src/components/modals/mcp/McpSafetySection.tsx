@@ -95,8 +95,20 @@ export function McpSafetySection() {
         }
     };
 
-    const toggleCliConnectionAccess = (id: string) => {
-        updateSetting('cliAllowedConnections', toggleConnectionOverride(cliAllowedList, id));
+    const toggleCliConnectionAccess = async (id: string) => {
+        if (savingAccess) return;
+        const next = toggleConnectionOverride(cliAllowedList, id);
+        setSavingAccess(true);
+        try {
+            // Persist first: updateSetting catches save failures, which would
+            // leave the checkbox showing access the CLI does not actually have.
+            await client.call('save_config', {config: {cliAllowedConnections: next}});
+            await updateSetting('cliAllowedConnections', next, {alreadySaved: true});
+        } catch (error) {
+            showAlert(String(error), {kind: 'error'});
+        } finally {
+            setSavingAccess(false);
+        }
     };
 
     return (
@@ -235,6 +247,7 @@ export function McpSafetySection() {
                                         checked={cliAllowedList.includes(c.id)}
                                         onChange={() => toggleCliConnectionAccess(c.id)}
                                         aria-label={`${t('mcp.safety.cliAccessTitle')}: ${c.name}`}
+                                        disabled={savingAccess}
                                         className="accent-accent-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                     />
                                     <span className="font-mono text-xs">{c.name}</span>

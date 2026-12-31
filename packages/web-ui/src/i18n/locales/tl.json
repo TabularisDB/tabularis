@@ -597,7 +597,7 @@
       "connectionAccessTitle": "Access sa mga koneksyon",
       "cliAccessTitle": "Access ng CLI",
       "cliAccessList": "Mga koneksyong pinapayagan para sa CLI",
-      "cliAccessDesc": "Payagan ang lokal na Tabularis CLI na gamitin ang mga koneksyon na ito. Ang access ng CLI ay hiwalay sa MCP at naka-off by default; magkakabisa ang mga pagbabago sa susunod na CLI invocation. Tanging mga nakatse na koneksyon lang ang makikita ng CLI.",
+      "cliAccessDesc": "Payagan ang lokal na Tabularis CLI na gamitin ang mga koneksyon na ito. Ang access ng CLI ay hiwalay sa MCP at naka-off by default; magkakabisa ang mga pagbabago sa susunod na CLI invocation. Tanging mga naka-check na koneksyon lang ang makikita ng CLI.",
       "connectionAccessDefault": "I-disable ang lahat ng koneksyon para sa MCP bilang default",
       "connectionAccessDefaultDesc": "Itago at i-block ang lahat ng naka-save na koneksyon mula sa mga tool at resource ng MCP maliban kung tahasang i-enable sa ibaba.",
       "disabledConnectionsList": "Mga naka-disable na koneksyon",

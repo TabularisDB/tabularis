@@ -109,6 +109,9 @@ fn a_revoked_connection_maps_to_not_found_denied_exit_code() {
 
 #[tokio::test]
 async fn every_command_result_runs_cleanup_before_returning_the_code() {
+    // finish_command stops every external driver in the process-global
+    // registry; serialise with plugin/registry tests that keep fixtures.
+    let _registry = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
     let before = CLEANUP_CALLS.load(std::sync::atomic::Ordering::Relaxed);
     assert_eq!(finish_command(7).await, 7);
     assert_eq!(

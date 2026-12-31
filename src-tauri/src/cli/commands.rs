@@ -25,6 +25,11 @@ fn connection_lookup_failure(error: &CliConnectionError) -> FailureKind {
 }
 
 pub async fn run(command: &crate::cli::Command) -> i32 {
+    // Interrupts (Ctrl+C, SIGTERM/SIGHUP) must stop SSM/SSH tunnels and plugin
+    // drivers too, not just a normally returning command. On Unix this reuses
+    // the MCP termination handler; on Windows signals use the existing no-op
+    // path (windowless CLIs are controlled by the OS job object).
+    crate::mcp::termination::stop_plugins_on_termination_signal();
     let code = match command {
         crate::cli::Command::Connections(args) => run_connections(args.format).await,
         crate::cli::Command::Capabilities(args) => run_capabilities(&args.connection).await,

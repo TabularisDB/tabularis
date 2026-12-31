@@ -31,7 +31,7 @@ pub(super) fn stop_tunnels() {
 /// Stop the tunnels and kill the plugin processes, then exit, on SIGTERM,
 /// SIGHUP or SIGINT.
 #[cfg(unix)]
-pub(super) fn stop_plugins_on_termination_signal() {
+pub(crate) fn stop_plugins_on_termination_signal() {
     use tokio::signal::unix::{signal, SignalKind};
 
     for kind in [
@@ -69,4 +69,4 @@ pub(super) fn stop_plugins_on_termination_signal() {
 /// `TerminateProcess`, and the job object in `plugins::process_lifetime`
 /// stops the plugins.
 #[cfg(not(unix))]
-pub(super) fn stop_plugins_on_termination_signal() {}
+pub(crate) fn stop_plugins_on_termination_signal() {}

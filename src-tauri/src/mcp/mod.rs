@@ -31,7 +31,7 @@ pub mod preflight;
 pub mod protocol;
 mod query_call;
 mod result_pages;
-mod termination;
+pub(crate) mod termination;
 use cooldown::{DISABLE_CHECK_COOLDOWN, RELOAD_COOLDOWN};
 use database_scope::apply_database_override;
 use keychain::{read_stored_secret, StoredSecret};
@@ -562,6 +562,17 @@ async fn resolve_db_params_with_access(
         let owner = format!("connection \"{}\"", conn.name);
         if let Some(value) = read_stored_secret(uri, StoredSecret::ConnectionUri, &owner, true)? {
             conn.params.connection_uri = Some(value);
+        } else if !enforce_mcp_access && conn.params.connection_uri.is_none() {
+            // For the CLI a marker that promises a keychain URI is a required
+            // credential. Do not continue to a report that makes the
+            // connection look usable while its endpoint is missing.
+            return Err(JsonRpcError {
+                code: -32000,
+                message: format!(
+                    "The connection URI for {owner} is marked as saved in the OS keychain, but no URI was found there. Re-enter the URI in the desktop app."
+                ),
+                data: None,
+            });
         }
     }
 
