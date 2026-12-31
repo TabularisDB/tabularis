@@ -144,7 +144,8 @@ fn line_endings_alone_are_not_a_modification() {
         .join(".claude/skills/tabularis-database/SKILL.md");
     write(&path, &BUNDLED.replace('\n', "\r\n"));
 
-    let result = review_and_install(&home(&directory), &user("claude_code"), BUNDLED, None).unwrap();
+    let result =
+        review_and_install(&home(&directory), &user("claude_code"), BUNDLED, None).unwrap();
     assert_eq!(result.outcome, SkillOutcome::Unchanged);
 }
 
@@ -163,7 +164,8 @@ fn a_modified_file_is_replaced_only_with_the_digest_that_was_shown() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "my notes");
 
     write(&path, "my newer notes");
-    let stale = review_and_install(&home,
+    let stale = review_and_install(
+        &home,
         &request,
         BUNDLED,
         refused.target.existing_digest.as_deref(),
@@ -172,7 +174,8 @@ fn a_modified_file_is_replaced_only_with_the_digest_that_was_shown() {
     assert_eq!(stale.outcome, SkillOutcome::Conflict);
     assert_eq!(fs::read_to_string(&path).unwrap(), "my newer notes");
 
-    let replaced = review_and_install(&home,
+    let replaced = review_and_install(
+        &home,
         &request,
         BUNDLED,
         stale.target.existing_digest.as_deref(),
@@ -265,7 +268,8 @@ fn shows_where_a_linked_skill_folder_really_is() {
     assert_eq!(target.linked_to.as_deref(), real.to_str());
     assert_eq!(target.state, SkillState::Different);
 
-    let result = review_and_install(&home, &request, BUNDLED, target.existing_digest.as_deref()).unwrap();
+    let result =
+        review_and_install(&home, &request, BUNDLED, target.existing_digest.as_deref()).unwrap();
     assert_eq!(result.outcome, SkillOutcome::Replaced);
     assert_eq!(
         fs::read_to_string(shared.join("SKILL.md")).unwrap(),

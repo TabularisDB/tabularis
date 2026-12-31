@@ -123,11 +123,7 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
 
     const conflict = target?.state === 'different';
     const canInstall =
-        !busy &&
-        !needsProject &&
-        !!target &&
-        target.state !== 'current' &&
-        (!conflict || replace);
+        !busy && !needsProject && !!target && target.state !== 'current' && (!conflict || replace);
     const command = buildSkillCommand(skillClient.agent, scope);
     // Without an inspected target, show where the manual command writes.
     const destination =
