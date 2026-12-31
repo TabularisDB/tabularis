@@ -9,12 +9,16 @@
     "authentication": "api-key",
     "default_models": [
       "claude-fable-5",
+      "claude-opus-5-6",
+      "claude-sonnet-5-6",
+      "claude-haiku-5-5",
+      "claude-opus-5-5",
+      "claude-sonnet-5-5",
       "claude-opus-4-8",
       "claude-sonnet-4-6",
       "claude-haiku-4-5",
       "claude-opus-4-7",
       "claude-opus-4-6",
-      "claude-sonnet-4-5",
       "claude-opus-4-5"
     ],
     "api_key_env": "ANTHROPIC_API_KEY",
@@ -31,7 +35,7 @@
                 "content": "{{prompt}}"
               }
             ],
-            "max_tokens": 1024
+            "max_tokens": 16000
           },
           "append_path": "/messages",
           "headers": {

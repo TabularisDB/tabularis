@@ -197,6 +197,15 @@ fn text_blocks(blocks: &[Value]) -> Result<String, String> {
 }
 
 pub fn response_text(value: &Value, response: &ResponseRecipe) -> Result<String, String> {
+    // Anthropic counts thinking toward `max_tokens`, so a reply that hits the
+    // limit holds a cut-off answer or no text at all. Half a statement must not
+    // reach the editor as if it were complete.
+    if value["stop_reason"] == "max_tokens" {
+        return Err(
+            "The model reached its output limit before finishing the answer. Try a shorter request or another model."
+                .into(),
+        );
+    }
     let mut selected = value
         .pointer(&response.path)
         .ok_or("AI assistant response path is missing")?;
@@ -211,7 +220,7 @@ pub fn response_text(value: &Value, response: &ResponseRecipe) -> Result<String,
         Some(Value::Array(blocks)) => text_blocks(blocks)?,
         _ => return Err("AI assistant response is not text".into()),
     };
-    Ok(plain_text(&text))
+    Ok(text)
 }
 
 /// Trims a reply and unwraps it when it is a fenced code block.
