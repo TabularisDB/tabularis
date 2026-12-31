@@ -261,6 +261,62 @@ describe('notebookHtmlExport', () => {
         expect(literalMatches).toHaveLength(2);
     });
 
+    describe('code in markdown cells', () => {
+        const render = (content: string) => {
+            const html = exportNotebookToHtml('Test', [makeCell({type: 'markdown', content})]);
+            return /<div class="markdown-cell">([\s\S]*?)<\/div>/.exec(html)?.[1];
+        };
+
+        it('should keep asterisks inside inline code', () => {
+            expect(render('Compare `count(*)` with `count(DISTINCT id) * 2`')).toBe(
+                '<p>Compare <code>count(*)</code> with <code>count(DISTINCT id) * 2</code></p>',
+            );
+            expect(render('**Note:** `**kwargs` and `a ** b`')).toBe(
+                '<p><strong>Note:</strong> <code>**kwargs</code> and <code>a ** b</code></p>',
+            );
+        });
+
+        it('should render inline code delimited by several backticks', () => {
+            expect(render('MySQL quotes names: `` SELECT `id` ``')).toBe(
+                '<p>MySQL quotes names: <code>SELECT `id`</code></p>',
+            );
+        });
+
+        it.each([
+            ['backtick', '```sql', '```'],
+            ['tilde', '~~~', '~~~'],
+        ])('should render a %s fenced code block as preformatted text', (_, open, close) => {
+            const code = [
+                '# not a heading',
+                '- not a list',
+                '',
+                'SELECT a * b * c FROM t WHERE x < 1;',
+                '---',
+            ].join('\n');
+            expect(render(`Before:\n${open}\n${code}\n${close}\nAfter`)).toBe(
+                `<p>Before:</p><pre><code>${code.replace('<', '&lt;')}</code></pre><p>After</p>`,
+            );
+        });
+
+        it('should render a fenced code block with Windows line endings', () => {
+            expect(render('```sql\r\nSELECT 1;\r\nSELECT 2;\r\n```\r\n')).toBe(
+                '<pre><code>SELECT 1;\nSELECT 2;</code></pre>',
+            );
+        });
+
+        it('should not let a stray backtick swallow the text up to a code block', () => {
+            expect(render('A stray ` here, *then*\n\n```\nSELECT 1\n```')).toBe(
+                '<p>A stray ` here, <em>then</em></p><pre><code>SELECT 1</code></pre>',
+            );
+        });
+
+        it('should keep text that looks like an internal placeholder', () => {
+            expect(render('`%%TABULARISINLINE0%%` and `x`')).toBe(
+                '<p><code>%%TABULARISINLINE0%%</code> and <code>x</code></p>',
+            );
+        });
+    });
+
     describe('chart cells', () => {
         const chartResult = {
             columns: ['hour', 'value', 'lower_limit', 'upper_limit'],
