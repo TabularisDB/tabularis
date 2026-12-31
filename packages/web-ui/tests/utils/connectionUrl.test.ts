@@ -82,6 +82,18 @@ const OLAP: ConnectionStringDriver = {
         ssl_modes: HTTPS_MODES,
     }),
 };
+const ENCODED_TLS_PARAM: ConnectionStringDriver = {
+    id: 'exportqa',
+    capabilities: capabilities({
+        supports_ssl: true,
+        ssl_modes: {
+            modes: ['disable', 'require'],
+            default: 'disable',
+            url_params: [{names: ['ssl+mode']}],
+            url_export: {name: 'ssl+mode'},
+        },
+    }),
+};
 // A plugin that takes the raw URI verbatim.
 const MONGODB: ConnectionStringDriver = {
     id: 'mongodb',
@@ -100,6 +112,7 @@ const NO_URL: ConnectionStringDriver = {
 const DRIVERS: ConnectionStringDriver[] = [
     CLICKHOUSE,
     CLICKHOUSE_TLS,
+    ENCODED_TLS_PARAM,
     MONGODB,
     MYSQL,
     NO_URL,
@@ -519,6 +532,19 @@ describe('connectionUrl', () => {
             expect(parsed.params.ssl_mode).toBe(saved.ssl_mode);
             expect(parsed.params.unix_socket_path).toBe(saved.unix_socket_path);
             expect(parsed.params.password).toBeUndefined();
+        });
+
+        it('should keep the TLS mode when the parameter name needs encoding', () => {
+            const url = build({
+                driver: 'exportqa',
+                host: 'localhost',
+                port: 9494,
+                database: 'db',
+                ssl_mode: 'require',
+            });
+            expect(url).toBe('exportqa://localhost:9494/db?ssl%2Bmode=require');
+            const parsed = parseConnectionString(url, DRIVERS);
+            expect(parsed.success && parsed.params.ssl_mode).toBe('require');
         });
 
         it.each([

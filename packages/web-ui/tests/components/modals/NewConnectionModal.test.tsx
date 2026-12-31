@@ -44,7 +44,8 @@ const driverState = vi.hoisted(() => ({
     multiDatabase: false,
     uriPassthrough: false,
     setupDeclared: true,
-    catalogueDriver: 'mysql' as 'mysql' | 'sqlite' | 'cloud-provider',
+    catalogueDriver: 'mysql' as
+        'mysql' | 'sqlite' | 'cloud-provider' | 'olap-http' | 'verified-only',
     connectionFields: undefined as
         Record<string, {hidden?: boolean; label?: string; placeholder?: string}> | undefined,
 }));
@@ -309,6 +310,19 @@ vi.mock('@/hooks/useDrivers', () => ({
                     },
                 },
             },
+            {
+                id: 'verified-only',
+                name: 'Verified only',
+                version: '1.0.0',
+                default_port: 9440,
+                is_builtin: false,
+                capabilities: {
+                    file_based: false,
+                    folder_based: false,
+                    supports_ssl: true,
+                    ssl_modes: {modes: ['verify-full'], default: 'verify-full'},
+                },
+            },
         ],
         allDrivers: [],
         installedPlugins: [],
@@ -368,7 +382,7 @@ vi.mock('@/hooks/useConnectionCatalogue', () => ({
                             installed: true,
                             installedVersion: '1.0.0',
                             latestVersion: '1.0.0',
-                            isBuiltin: engine !== 'cloud-provider',
+                            isBuiltin: engine === 'mysql' || engine === 'sqlite',
                             platformSupported: true,
                             downloads: null,
                             updateAvailable: false,
@@ -2279,6 +2293,10 @@ describe('NewConnectionModal driver-declared SSL modes', () => {
         eventMocks.listen.mockResolvedValue(eventMocks.unlisten);
     });
 
+    afterEach(() => {
+        driverState.catalogueDriver = 'mysql';
+    });
+
     function sslModeSelect(): HTMLSelectElement {
         fireEvent.click(screen.getByText('SSL'));
         return screen.getByLabelText('select') as HTMLSelectElement;
@@ -2318,6 +2336,26 @@ describe('NewConnectionModal driver-declared SSL modes', () => {
         ]);
         expect(select).toHaveValue('disable');
         expect(screen.queryByText('newConnection.sslUnverifiedRemoteHint')).not.toBeInTheDocument();
+    });
+
+    it('shows the certificate fields on first open when the declared default uses TLS', () => {
+        driverState.catalogueDriver = 'verified-only';
+        renderModal();
+        pickEngineFromCatalogue();
+
+        expect(sslModeSelect()).toHaveValue('verify-full');
+        expect(screen.getByPlaceholderText('/path/to/ca-cert.pem')).toBeInTheDocument();
+        expect(screen.getByPlaceholderText('/path/to/client-cert.pem')).toBeInTheDocument();
+        expect(screen.getByPlaceholderText('/path/to/client-key.pem')).toBeInTheDocument();
+    });
+
+    it('hides the certificate fields on first open when the declared default is off', () => {
+        driverState.catalogueDriver = 'olap-http';
+        renderModal();
+        pickEngineFromCatalogue();
+
+        expect(sslModeSelect()).toHaveValue('disable');
+        expect(screen.queryByPlaceholderText('/path/to/ca-cert.pem')).not.toBeInTheDocument();
     });
 
     it('sends the declared default when no mode was picked', async () => {

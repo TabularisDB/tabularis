@@ -117,7 +117,7 @@ export function buildConnectionUrl(
 
     const query: string[] = [];
     const ssl = getSslModeUrlParam(params.ssl_mode, resolved.sslModes);
-    if (ssl) query.push(`${ssl[0]}=${encodeURIComponent(ssl[1])}`);
+    if (ssl) query.push(ssl.map(encodeURIComponent).join('='));
     const socket = params.unix_socket_path?.trim();
     if (socket && resolved.unixSocket) {
         query.push(`socket=${encodeURIComponent(socket)}`);
