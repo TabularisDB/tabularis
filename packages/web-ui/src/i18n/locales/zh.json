@@ -1651,6 +1651,9 @@
     "send": "发送请求",
     "suggestion": "建议的 SQL",
     "replaceSelection": "替换选中内容",
+    "copySql": "复制 SQL",
+    "copiedSql": "SQL 已复制到剪贴板",
+    "copySqlFailed": "无法将 SQL 复制到剪贴板。",
     "chatModel": "聊天模型",
     "modelPicker": {
       "allModels": "所有模型",

@@ -1732,6 +1732,9 @@
     "send": "Enviar solicitação",
     "suggestion": "SQL sugerido",
     "replaceSelection": "Substituir seleção",
+    "copySql": "Copiar SQL",
+    "copiedSql": "SQL copiado para a área de transferência",
+    "copySqlFailed": "Não foi possível copiar o SQL para a área de transferência.",
     "chatModel": "Modelo do chat",
     "modelPicker": {
       "allModels": "Todos os modelos",
