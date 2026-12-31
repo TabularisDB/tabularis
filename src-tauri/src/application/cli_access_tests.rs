@@ -84,11 +84,10 @@ fn ambiguous_visible_name_lists_only_visible_ids_and_points_at_id() {
     let all = vec![conn("a", "Same"), conn("b", "Same"), conn("c", "Same")];
     let config = config_enabling(&["a", "b"]);
     let error = resolve_cli_connection(&all, &config, "Same").unwrap_err();
-    let message = error.to_string();
-    assert!(message.contains("Use the connection ID"));
-    assert!(message.contains("a"));
-    assert!(message.contains("b"));
-    assert!(!message.contains("c"));
+    assert_eq!(
+        error.to_string(),
+        "Connection name \"Same\" is ambiguous. Use the connection ID instead. Matching IDs: a, b"
+    );
 }
 
 #[test]
