@@ -310,18 +310,18 @@ async fn ping_single_connection(
         // instead of treating a healthy token refresh as a link failure.
         let replacement_attempt = if crate::rds_iam_auth::is_auto_generate_enabled(&params) {
             if let Some(current_token) = params.password.as_deref() {
-                if let Some(old_token) = crate::rds_iam_auth::global_cache()
-                    .peek_rotated_from(None, connection_id, current_token)
-                {
+                if let Some(old_token) = crate::rds_iam_auth::global_cache().peek_rotated_from(
+                    None,
+                    connection_id,
+                    current_token,
+                ) {
                     let conn_id = connection_id.to_string();
                     let replacement = async {
-                        let retired_now =
-                            crate::pool_manager::close_mysql_pools_for_iam_token(
-                                &conn_id,
-                                &old_token,
-                            )
-                            .await
-                                > 0;
+                        let retired_now = crate::pool_manager::close_mysql_pools_for_iam_token(
+                            &conn_id, &old_token, None,
+                        )
+                        .await
+                            > 0;
                         let already_retired = crate::rds_iam_auth::global_cache()
                             .take_retired_old_pool(None, &conn_id, current_token);
                         if !(retired_now || already_retired)
@@ -348,7 +348,10 @@ async fn ping_single_connection(
             Some(Ok(Ok(true))) => {
                 if !ACTIVE_CONNECTIONS.read().await.contains(connection_id) {
                     close_connection_resources(app, connection_id).await;
-                    return (lease, PingOutcome::Error("No active connection pool".into()));
+                    return (
+                        lease,
+                        PingOutcome::Error("No active connection pool".into()),
+                    );
                 }
             }
             Some(Ok(Err(err))) => {

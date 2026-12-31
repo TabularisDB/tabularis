@@ -25,8 +25,14 @@ project files or switch to a direct database client.
    intended profiles in **Allowed connections for MCP**. Prefer read-only
    access for exploration. Respect existing restrictions, including a global
    pause on MCP access.
-3. Under **MCP Server → Setup**, click **Install Config** for the agent.
-   Restart the agent and check for the `tabularis` MCP tools.
+3. If you installed the Tabularis Claude Code or Codex plugin, verify that the
+   local Tabularis executable is discoverable (on `PATH`, installed via
+   Flatpak/Snap, or pointed to with `TABULARIS_EXECUTABLE`), check the plugin
+   setup guide, and restart the agent. Do not also run **Install Config** while
+   the plugin is enabled, as that creates a duplicate `tabularis` MCP server.
+   If you installed only this skill without the plugin, open **MCP Server →
+   Setup**, click **Install Config** for the agent, restart the agent, and
+   check for the `tabularis` MCP tools.
 
 ## Resolve the target and inspect the schema
 

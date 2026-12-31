@@ -1760,7 +1760,14 @@ impl RpcDispatcher {
         }
     }
 
+    pub(crate) fn access_grants(&self) -> Option<Arc<crate::application::AccessGrantStore>> {
+        self.application.access_grants()
+    }
+
     pub fn clear_session(&self, session_id: uuid::Uuid) {
+        if let Some(grant_store) = self.application.access_grants() {
+            grant_store.cancel_tasks_for_session(session_id);
+        }
         self.application.clear_session(session_id);
     }
 
@@ -1962,30 +1969,73 @@ impl RpcDispatcher {
             };
             match targets {
                 None => {
-                    let invocation = async {
-                        match caller {
-                            Some(caller) => {
-                                crate::application::read_only::scope(
-                                    caller,
-                                    self.invoke(command, context, &body, granted_authorization),
-                                )
-                                .await
-                            }
-                            None => {
-                                self.invoke(command, context, &body, granted_authorization)
-                                    .await
-                            }
+                    if let (Some(grant_store), Some(sid)) =
+                        (self.application.access_grants(), session_id)
+                    {
+                        if grant_store.is_session_invalidated(sid) {
+                            return tenant_denial(request_id.0);
                         }
-                    };
-                    tokio::time::timeout(deadline, invocation).await
+                    }
+                    let invocation =
+                        crate::application::access_control::scope_tenant_request_with_targets(
+                            session_id,
+                            principal.clone(),
+                            self.application.access_grants(),
+                            Vec::new(),
+                            async {
+                                match caller {
+                                    Some(caller) => {
+                                        crate::application::read_only::scope(
+                                            caller,
+                                            self.invoke(
+                                                command,
+                                                context,
+                                                &body,
+                                                granted_authorization,
+                                            ),
+                                        )
+                                        .await
+                                    }
+                                    None => {
+                                        self.invoke(command, context, &body, granted_authorization)
+                                            .await
+                                    }
+                                }
+                            },
+                        );
+                    let outcome = tokio::time::timeout(deadline, invocation).await;
+                    if let (Some(grant_store), Some(sid)) =
+                        (self.application.access_grants(), session_id)
+                    {
+                        #[cfg(test)]
+                        grant_store
+                            .run_test_hook(
+                                &request_id.0,
+                                crate::application::access_control::TenantHookPoint::BeforeResultCheck,
+                            )
+                            .await;
+                        if grant_store.is_session_invalidated(sid) {
+                            return tenant_denial(request_id.0);
+                        }
+                    }
+                    outcome
                 }
-                Some(targets) => {
+                Some(resolved_targets) => {
                     let Some(grant_store) = self.application.access_grants() else {
                         return tenant_denial(request_id.0);
                     };
-                    let Some(_sid) = session_id else {
+                    let Some(sid) = session_id else {
                         return tenant_denial(request_id.0);
                     };
+                    #[cfg(test)]
+                    grant_store
+                        .run_test_hook(
+                            &request_id.0,
+                            crate::application::access_control::TenantHookPoint::BeforeRegistration,
+                        )
+                        .await;
+                    let targets = resolved_targets.checks;
+                    let admitted_targets = resolved_targets.admitted;
                     let conn_ids: Vec<String> =
                         targets.iter().map(|t| t.connection_id.clone()).collect();
                     let dispatcher = self.clone();
@@ -2051,11 +2101,18 @@ impl RpcDispatcher {
                                 }
                             }
                         };
-                        let outcome = crate::application::query_sessions::scope_grant_epoch(
-                            Some(admitted_epoch),
-                            run,
-                        )
-                        .await;
+                        let outcome =
+                            crate::application::access_control::scope_tenant_request_with_targets(
+                                Some(sid),
+                                principal_for_task.clone(),
+                                Some(grant_store_for_task.clone()),
+                                admitted_targets,
+                                crate::application::query_sessions::scope_grant_epoch(
+                                    Some(admitted_epoch),
+                                    run,
+                                ),
+                            )
+                            .await;
                         #[cfg(test)]
                         grant_store_for_task
                             .run_test_hook(
@@ -2063,13 +2120,33 @@ impl RpcDispatcher {
                                 crate::application::access_control::TenantHookPoint::BeforeResultCheck,
                             )
                             .await;
-                        if !grant_store_for_task.check_result(&principal_for_task, &targets) {
+                        if !grant_store_for_task.check_result_for_task(
+                            &registration,
+                            &principal_for_task,
+                            &targets,
+                        ) {
                             return Err(InvocationError::TenantAccessDenied);
                         }
-                        outcome
+                        match outcome {
+                            Err(InvocationError::Application(ref err))
+                                if err.message
+                                    == crate::application::access_control::TENANT_ACCESS_DENIED =>
+                            {
+                                Err(InvocationError::TenantAccessDenied)
+                            }
+                            other => other,
+                        }
                     });
-                    let registration =
-                        grant_store.register_task(principal, conn_ids, join_handle.abort_handle());
+                    let Some(registration) = grant_store.register_task(
+                        sid,
+                        principal,
+                        conn_ids,
+                        join_handle.abort_handle(),
+                    ) else {
+                        join_handle.abort();
+                        drop(ready_tx);
+                        return tenant_denial(request_id.0);
+                    };
                     let _ = ready_tx.send(registration);
                     let abort_on_timeout = join_handle.abort_handle();
                     match tokio::time::timeout(deadline, join_handle).await {

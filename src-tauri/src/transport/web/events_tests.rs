@@ -276,18 +276,9 @@ async fn emit_to_principal_reaches_only_sessions_of_that_principal() {
     let mut config = test_config();
     config.max_sessions = 8;
     let bus = WebEventBus::new(config);
-    let alice = AuthenticatedPrincipal {
-        user_id: "alice".to_string(),
-        tenant_id: "acme".to_string(),
-    };
-    let bob = AuthenticatedPrincipal {
-        user_id: "bob".to_string(),
-        tenant_id: "acme".to_string(),
-    };
-    let alice_other_tenant = AuthenticatedPrincipal {
-        user_id: "alice".to_string(),
-        tenant_id: "other".to_string(),
-    };
+    let alice = AuthenticatedPrincipal::new("acme", "alice").unwrap();
+    let bob = AuthenticatedPrincipal::new("acme", "bob").unwrap();
+    let alice_other_tenant = AuthenticatedPrincipal::new("other", "alice").unwrap();
 
     let mut alice_a = bus
         .connect_for_principal(

@@ -20,7 +20,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tabularis_lib::application::database_transfers::{
-    dump_database, import_database, DumpCancellationState, DumpDestination, ImportSource,
+    cancel_job, dump_database, import_database, DumpCancellationState, DumpDestination,
+    ImportSource, JobKind,
 };
 use tabularis_lib::application::table_transfers::{
     export_table, import_table, IfTableExists, TableExportDestination, TableExportOptions,
@@ -32,7 +33,7 @@ use tabularis_lib::export::ExportCancellationState;
 use tabularis_lib::models::{
     ConnectionParams, ConnectionsFile, DatabaseSelection, SavedConnection,
 };
-use tabularis_lib::pool_manager::close_pool;
+use tabularis_lib::pool_manager::{close_pool, close_pool_with_id, get_mysql_pool};
 use tabularis_lib::runtime::events::NoopRuntimeEvents;
 use tabularis_lib::runtime::paths::FixedRuntimePaths;
 use tabularis_lib::runtime::RuntimeContext;
@@ -932,6 +933,252 @@ async fn mysqldump_file_restores_triggers_and_routines() {
     }
 }
 
+/// Two triggers of one event that fire against their alphabetical order, the
+/// first created in another `sql_mode`.
+const TRIGGER_FIXTURE: [&str; 8] = [
+    "CREATE TABLE orders (id INT PRIMARY KEY, note VARCHAR(50))",
+    "INSERT INTO orders VALUES (1, 'a')",
+    "SET sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT'",
+    "CREATE TRIGGER z_first BEFORE INSERT ON orders FOR EACH ROW \
+     BEGIN SET NEW.note = NEW.\"note\" || ' first;;'; END",
+    "SET sql_mode = DEFAULT",
+    // A case-sensitive collation: a restore that ran under the session default
+    // (a case-insensitive collation) would change how this body's literals
+    // compare, so the dump has to keep `collation_connection`.
+    "SET collation_connection = 'utf8mb4_bin'",
+    "CREATE TRIGGER a_second BEFORE INSERT ON orders FOR EACH ROW BEGIN\n\
+     -- after z_first\n\n  SET NEW.note = CONCAT(NEW.note, ' second');\nEND",
+    "SET collation_connection = DEFAULT",
+];
+
+/// A dump holds the triggers of its tables, so restoring it over the source
+/// does not remove them. They come back in the order they fire in and with the
+/// `sql_mode` they were created with, and the restored rows do not fire them.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn database_dump_restores_triggers() {
+    assert_eq!(required_env(""), "1", "set TABULARIS_TEST_MYSQL=1");
+    let host = required_env("_HOST");
+    let port: u16 = required_env("_PORT").parse().expect("valid MySQL port");
+    let username = required_env("_USER");
+    let password = required_env("_PASSWORD");
+    let options = MySqlConnectOptions::new()
+        .host(&host)
+        .port(port)
+        .username(&username)
+        .password(&password)
+        .ssl_mode(MySqlSslMode::Required);
+    let mut connection = MySqlConnection::connect_with(&options)
+        .await
+        .expect("cannot connect to the explicitly configured TLS test server");
+
+    tabularis_lib::drivers::registry::register_driver(mysql::MysqlDriver::new()).await;
+    let source = format!("tabularis_triggers_{}", uuid::Uuid::new_v4().simple());
+    let target = format!("{source}_copy");
+    let params = ConnectionParams {
+        driver: "mysql".into(),
+        host: Some(host),
+        port: Some(port),
+        username: Some(username),
+        password: Some(password),
+        database: DatabaseSelection::Single(source.clone()),
+        ssl_mode: Some("required".into()),
+        ..Default::default()
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path(), &params);
+    let path = temp.path().join("dump.sql");
+    for database in [&source, &target] {
+        let sql = format!("CREATE DATABASE {}", quoted(database));
+        execute(&mut connection, &sql).await;
+    }
+
+    let outcome = AssertUnwindSafe(async {
+        execute(&mut connection, &format!("USE {}", quoted(&source))).await;
+        for sql in TRIGGER_FIXTURE {
+            execute(&mut connection, sql).await;
+        }
+        let triggers = |database: &str| {
+            format!(
+                "SELECT TRIGGER_NAME, CAST(ACTION_STATEMENT AS CHAR), \
+                 CAST(REPLACE(SQL_MODE, 'NO_AUTO_CREATE_USER,', '') AS CHAR), \
+                 COLLATION_CONNECTION \
+                 FROM information_schema.TRIGGERS \
+                 WHERE TRIGGER_SCHEMA = '{database}' ORDER BY ACTION_ORDER"
+            )
+        };
+        let expected = text_rows(&mut connection, &triggers(&source)).await;
+        assert_eq!(expected.len(), 2);
+        // The fixture created `a_second` under a case-sensitive collation.
+        assert_eq!(expected[1][3].as_deref(), Some("utf8mb4_bin"));
+
+        dump(&runtime, &path, &["orders"]).await;
+        for database in [&source, &target] {
+            restore(&runtime, &path, database).await.expect("import");
+            assert_eq!(
+                text_rows(&mut connection, &triggers(database)).await,
+                expected
+            );
+            let orders = format!("{}.orders", quoted(database));
+            let insert = format!("INSERT INTO {orders} VALUES (2, 'b')");
+            execute(&mut connection, &insert).await;
+            let notes = format!("SELECT note FROM {orders} ORDER BY id");
+            assert_eq!(
+                text_rows(&mut connection, &notes).await,
+                [
+                    [Some("a".to_string())],
+                    [Some("b first;; second".to_string())]
+                ]
+            );
+        }
+
+        // With `lower_case_table_names` not 0 the server resolves a differently
+        // cased table name, so a dump that requests `ORDERS` must still carry
+        // the triggers of `orders`.
+        let lower_case_names: i64 = text_rows(
+            &mut connection,
+            "SELECT CAST(@@lower_case_table_names AS CHAR)",
+        )
+        .await[0][0]
+            .as_deref()
+            .unwrap_or("0")
+            .parse()
+            .unwrap_or(0);
+        if lower_case_names != 0 {
+            let upper = temp.path().join("upper.sql");
+            dump(&runtime, &upper, &["ORDERS"]).await;
+            restore(&runtime, &upper, &target)
+                .await
+                .expect("import of a dump requested by a differently cased name");
+            assert_eq!(
+                text_rows(&mut connection, &triggers(&target)).await,
+                expected
+            );
+        }
+    })
+    .catch_unwind()
+    .await;
+
+    for database in [&source, &target] {
+        close_pool(&ConnectionParams {
+            connection_id: Some("mysql".into()),
+            database: DatabaseSelection::Single(database.clone()),
+            ..params.clone()
+        })
+        .await;
+        let sql = format!("DROP DATABASE IF EXISTS {}", quoted(database));
+        execute(&mut connection, &sql).await;
+    }
+    connection.close().await.expect("close fixture connection");
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// A trigger created with the database in its name (`CREATE TRIGGER src.trg ...
+/// ON src.tbl`) restores into the database that receives the dump, not the
+/// source. MySQL 5.7 and MariaDB keep that qualifier in `SHOW CREATE TRIGGER`,
+/// so without the header rewrite the restore targets the source and the target
+/// database ends up without the trigger (or the restore fails outright).
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn database_dump_restores_a_schema_qualified_trigger_into_another_database() {
+    assert_eq!(required_env(""), "1", "set TABULARIS_TEST_MYSQL=1");
+    let host = required_env("_HOST");
+    let port: u16 = required_env("_PORT").parse().expect("valid MySQL port");
+    let username = required_env("_USER");
+    let password = required_env("_PASSWORD");
+    let options = MySqlConnectOptions::new()
+        .host(&host)
+        .port(port)
+        .username(&username)
+        .password(&password)
+        .ssl_mode(MySqlSslMode::Required);
+    let mut connection = MySqlConnection::connect_with(&options)
+        .await
+        .expect("cannot connect to the explicitly configured TLS test server");
+
+    tabularis_lib::drivers::registry::register_driver(mysql::MysqlDriver::new()).await;
+    let source = format!("tabularis_qualified_{}", uuid::Uuid::new_v4().simple());
+    let target = format!("{source}_copy");
+    let params = ConnectionParams {
+        driver: "mysql".into(),
+        host: Some(host),
+        port: Some(port),
+        username: Some(username),
+        password: Some(password),
+        database: DatabaseSelection::Single(source.clone()),
+        ssl_mode: Some("required".into()),
+        ..Default::default()
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path(), &params);
+    let path = temp.path().join("dump.sql");
+    for database in [&source, &target] {
+        let sql = format!("CREATE DATABASE {}", quoted(database));
+        execute(&mut connection, &sql).await;
+    }
+
+    let outcome = AssertUnwindSafe(async {
+        let src = quoted(&source);
+        execute(&mut connection, &format!("USE {src}")).await;
+        execute(&mut connection, "CREATE TABLE orders (id INT PRIMARY KEY)").await;
+        execute(&mut connection, "INSERT INTO orders VALUES (1)").await;
+        // Created with the database spelled into the name, as MySQL Workbench
+        // writes it. On 5.7 and MariaDB `SHOW CREATE TRIGGER` keeps it.
+        execute(
+            &mut connection,
+            &format!(
+                "CREATE TRIGGER {src}.audit AFTER INSERT ON {src}.orders \
+                 FOR EACH ROW SET @tabularis_test = 1"
+            ),
+        )
+        .await;
+
+        dump(&runtime, &path, &["orders"]).await;
+        restore(&runtime, &path, &target)
+            .await
+            .expect("restore of a schema-qualified trigger into another database");
+
+        let present = format!(
+            "SELECT CAST(COUNT(*) AS CHAR) FROM information_schema.TRIGGERS \
+             WHERE TRIGGER_SCHEMA = '{target}' AND TRIGGER_NAME = 'audit' \
+             AND EVENT_OBJECT_TABLE = 'orders'"
+        );
+        assert_eq!(
+            text_rows(&mut connection, &present).await,
+            [[Some("1".to_string())]],
+            "the trigger should belong to the target database"
+        );
+        // The source still has its own trigger, untouched.
+        let source_still = format!(
+            "SELECT CAST(COUNT(*) AS CHAR) FROM information_schema.TRIGGERS \
+             WHERE TRIGGER_SCHEMA = '{source}' AND TRIGGER_NAME = 'audit'"
+        );
+        assert_eq!(
+            text_rows(&mut connection, &source_still).await,
+            [[Some("1".to_string())]]
+        );
+    })
+    .catch_unwind()
+    .await;
+
+    for database in [&source, &target] {
+        close_pool(&ConnectionParams {
+            connection_id: Some("mysql".into()),
+            database: DatabaseSelection::Single(database.clone()),
+            ..params.clone()
+        })
+        .await;
+        let sql = format!("DROP DATABASE IF EXISTS {}", quoted(database));
+        execute(&mut connection, &sql).await;
+    }
+    connection.close().await.expect("close fixture connection");
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 /// A value whose `HEX()` is longer than `max_allowed_packet` is never written
 /// as NULL: MySQL still returns it, and the dump fails where MariaDB does not.
 #[tokio::test]
@@ -1048,6 +1295,178 @@ async fn database_dump_never_writes_a_large_value_as_null() {
     execute(
         &mut connection,
         &format!("DROP DATABASE IF EXISTS {}", quoted(&source)),
+    )
+    .await;
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// Holds every connection the pool can hand out and writes one row through
+/// each. Returns what is wrong, if anything, and then drops the pool so that
+/// the next check starts clean.
+async fn pool_leftovers(
+    params: &ConnectionParams,
+    observer: &mut MySqlConnection,
+    database: &str,
+) -> Vec<String> {
+    execute(observer, &format!("DELETE FROM {}.edits", quoted(database))).await;
+    let pool = get_mysql_pool(params).await.expect("pool");
+    let mut held = Vec::new();
+    for _ in 0..pool.options().get_max_connections() {
+        held.push(pool.acquire().await.expect("acquire"));
+    }
+    let mut leftovers = Vec::new();
+    for (id, connection) in held.iter_mut().enumerate() {
+        let flags: (i64, i64, i64, i64) = sqlx::query_as(
+            "SELECT CAST(@@autocommit AS SIGNED), CAST(@@foreign_key_checks AS SIGNED), \
+             CAST(@@unique_checks AS SIGNED), CAST(@from_file IS NULL AS SIGNED)",
+        )
+        .fetch_one(&mut **connection)
+        .await
+        .expect("read the session");
+        if flags != (1, 1, 1, 1) {
+            leftovers.push(format!(
+                "autocommit={} foreign_key_checks={} unique_checks={} file_variable_unset={}",
+                flags.0, flags.1, flags.2, flags.3
+            ));
+        }
+        sqlx::query(&format!("INSERT INTO edits VALUES ({id})"))
+            .execute(&mut **connection)
+            .await
+            .expect("insert");
+    }
+    let sql = format!(
+        "SELECT CAST(COUNT(*) AS CHAR) FROM {}.edits",
+        quoted(database)
+    );
+    let saved = text_rows(observer, &sql).await[0][0].clone().unwrap();
+    if saved != held.len().to_string() {
+        leftovers.push(format!("{saved} of {} rows saved", held.len()));
+    }
+    drop(held);
+    close_pool_with_id(params, Some("mysql")).await;
+    leftovers
+}
+
+/// "Run SQL File" changes session settings. None of them may stay on a pooled
+/// connection, whether the import fails, is cancelled or succeeds.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn database_import_leaves_no_session_state_in_the_pool() {
+    assert_eq!(required_env(""), "1", "set TABULARIS_TEST_MYSQL=1");
+    let host = required_env("_HOST");
+    let port: u16 = required_env("_PORT").parse().expect("valid MySQL port");
+    let username = required_env("_USER");
+    let password = required_env("_PASSWORD");
+    let options = MySqlConnectOptions::new()
+        .host(&host)
+        .port(port)
+        .username(&username)
+        .password(&password)
+        .ssl_mode(MySqlSslMode::Required);
+    let mut observer = MySqlConnection::connect_with(&options)
+        .await
+        .expect("cannot connect to the explicitly configured TLS test server");
+
+    tabularis_lib::drivers::registry::register_driver(mysql::MysqlDriver::new()).await;
+    let database = format!("tabularis_import_{}", uuid::Uuid::new_v4().simple());
+    execute(
+        &mut observer,
+        &format!("CREATE DATABASE {}", quoted(&database)),
+    )
+    .await;
+    let mut params = ConnectionParams {
+        driver: "mysql".into(),
+        host: Some(host),
+        port: Some(port),
+        username: Some(username),
+        password: Some(password),
+        database: DatabaseSelection::Single(database.clone()),
+        ssl_mode: Some("required".into()),
+        ..Default::default()
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path(), &params);
+    // The import keys its pool by the saved connection; so must the checks.
+    params.connection_id = Some("mysql".into());
+
+    let outcome = AssertUnwindSafe(async {
+        execute(
+            &mut observer,
+            &format!(
+                "CREATE TABLE {}.edits (id int PRIMARY KEY)",
+                quoted(&database)
+            ),
+        )
+        .await;
+        let state = DumpCancellationState::default();
+        let import = |name: &str, sql: &str| {
+            let path = temp.path().join(name);
+            std::fs::write(&path, sql).unwrap();
+            import_database(
+                &runtime,
+                &state,
+                None,
+                "mysql".to_string(),
+                ImportSource::ServerPath(path),
+                None,
+                None,
+                false,
+            )
+        };
+
+        let failed = import(
+            "failed.sql",
+            "SET @from_file = 1;\nSELECT * FROM table_that_does_not_exist;\n",
+        )
+        .await;
+        assert!(failed.is_err());
+        let after_failure = pool_leftovers(&params, &mut observer, &database).await;
+
+        let cancel = async {
+            let sql = format!(
+                "SELECT CAST(COUNT(*) AS CHAR) FROM information_schema.processlist \
+                 WHERE db = '{database}' AND info LIKE 'SELECT SLEEP%'"
+            );
+            let mut watcher = MySqlConnection::connect_with(&options)
+                .await
+                .expect("connect the watcher");
+            tokio::time::timeout(Duration::from_secs(30), async {
+                while text_rows(&mut watcher, &sql).await[0][0].as_deref() != Some("1") {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await
+            .expect("the import never reached the slow statement");
+            cancel_job(&state, None, JobKind::Import, "mysql").expect("cancel");
+        };
+        let (cancelled, ()) = tokio::join!(
+            import("cancelled.sql", "SET @from_file = 1;\nSELECT SLEEP(3);\n"),
+            cancel
+        );
+        assert_eq!(cancelled, Err("Import cancelled".to_string()));
+        let after_cancel = pool_leftovers(&params, &mut observer, &database).await;
+
+        import("ok.sql", "SET @from_file = 1;\n")
+            .await
+            .expect("import");
+        let after_success = pool_leftovers(&params, &mut observer, &database).await;
+
+        let none = Vec::<String>::new();
+        assert_eq!(
+            (after_failure, after_cancel, after_success),
+            (none.clone(), none.clone(), none),
+            "left = (after a failed, a cancelled and a successful import)"
+        );
+    })
+    .catch_unwind()
+    .await;
+
+    close_pool_with_id(&params, Some("mysql")).await;
+    execute(
+        &mut observer,
+        &format!("DROP DATABASE {}", quoted(&database)),
     )
     .await;
     if let Err(panic) = outcome {

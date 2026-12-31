@@ -398,7 +398,8 @@ pub async fn execute_batch_in_session(
     let (sender, mut receiver) = mpsc::unbounded_channel();
     // Dropped with this future, which is how the task learns of a Stop.
     let (_running, stop) = watch::channel(());
-    let task = tokio::spawn(batch.run(sender, Stop(stop)));
+    let task =
+        crate::application::access_control::spawn_in_tenant_scope(batch.run(sender, Stop(stop)));
     let mut results = Vec::with_capacity(queries.len());
     while let Some(result) = receiver.recv().await {
         if let Some(callback) = on_progress {

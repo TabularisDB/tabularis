@@ -125,6 +125,7 @@ The app UI is available in English, Italian, Spanish, Chinese (Simplified), Chin
   - [Configuration Storage](#configuration-storage)
   - [AI Features (Optional)](#ai-features-optional)
   - [MCP Server: AI Agent Integration](#mcp-server-ai-agent-integration)
+  - [CLI Output Formats](#cli-output-formats)
 - [Tech Stack](#tech-stack)
 - [Development](#development)
 - [Roadmap](#roadmap)
@@ -502,7 +503,7 @@ Tabularis includes a built-in **MCP (Model Context Protocol) server** that lets 
 tabularis --mcp
 ```
 
-**One-click setup** for Claude Desktop, Claude Code, Codex, Grok Build (formerly Cursor), Devin Desktop (formerly Windsurf) and Antigravity: open **MCP Server → Setup**, click **Install Config** next to your client, and restart it. Manual configuration is covered in the wiki.
+**One-click setup** for Claude Desktop, Claude Code, Codex, Grok Build (terminal), Grok Build (formerly Cursor), Devin Desktop (formerly Windsurf) and Antigravity: open **MCP Server → Setup**, click **Install Config** next to your client, and restart it. Manual configuration is covered in the wiki.
 
 Reads run without a prompt by default. Writes, schema changes and unrecognized statements require approval in Tabularis. Enable MCP read-only mode globally or per connection to block them.
 
@@ -516,9 +517,31 @@ npx skills add TabularisDB/tabularis --skill tabularis-database
 
 The skill guides your agent through schema inspection, queries and write previews. It grants no database access. Choose which connections to expose under **MCP Server → Safety → Connection access** and connect your client using **Install Config** above.
 
+To install both the `tabularis-database` skill and the local `tabularis --mcp` server together as a single client package, see the [official Claude Code and Codex agent plugins guide](docs/agent-plugins.md).
+
 Adapt this example to your connection and table.
 
 > On Demo SQLite, show me how many pending orders would be marked as paid. Show me the SQL and leave the data unchanged.
+
+#### Schema design skill for coding agents
+
+Install the [Tabularis schema design skill](skills/tabularis-schema-design/SKILL.md) from your project directory for Claude Code, Codex or Cursor. The command selects just this skill from the repository.
+
+```bash
+npx skills add TabularisDB/tabularis --skill tabularis-schema-design
+```
+
+The skill drafts schema reviews and DDL proposals for the target dialect, from supplied DDL or authorized schema inspection through Tabularis MCP. It never applies DDL or changes data, and it works on its own with supplied DDL or a live MCP inspection.
+
+To install both skills together and hand ordinary queries to `tabularis-database`:
+
+```bash
+npx skills add TabularisDB/tabularis --skill tabularis-database tabularis-schema-design
+```
+
+Adapt this example to your connection and tables.
+
+> On Demo Store, review the `orders` and `customers` tables. Propose a foreign key and show how to check for orphan rows. Leave the database unchanged.
 
 #### Available tools
 
@@ -555,6 +578,42 @@ For a query that takes long, `start_query` returns a `job_id` at once and the cl
 > "Write and run a query to find the top 10 customers by total order value this month"
 
 > "Check if there are any missing indexes on the `users` table"
+
+### CLI Output Formats
+
+This is the output contract that the CLI data commands will use (#2055, #2057), so scripts can tell an empty result from a failed or a cut one. stdout holds only data. Logs, the table footer and truncation notes go to stderr.
+
+No released command takes `--format` yet. Each data command takes `--format table|json|jsonl|csv` when it lands:
+
+- **`json`**: one object. Rows are arrays in column order, so two columns with the same name keep both values:
+
+  ```json
+  {"columns":[{"name":"id"},{"name":"id"}],"rows":[[1,2]],"row_count":1,"limit":100,"truncated":false}
+  ```
+
+  `limit` is the row cap, or `null`. When rows or values are missing, `truncated` is `true` and `truncated_by` gives one reason, in this priority: `limit`, `driver`, `result_sets` (the statement returned more result sets, as a MySQL `CALL` can; only the first is shown), `value` (a binary value is only its 10 KiB preview).
+- **`jsonl`**: a header line, one array per row, then an end line. If the end line is missing, the output stopped early.
+
+  ```
+  {"kind":"header","columns":[{"name":"id"},{"name":"id"}]}
+  [1,2]
+  {"kind":"end","row_count":1,"limit":100,"truncated":false}
+  ```
+- **`csv`**: the header row is always written, also for zero rows. A MySQL connection through a bastion gets no column names for zero rows, so there the header is an empty line and `json` has `"columns":[]`. Fields with a comma, a quote, CR or LF are quoted as in RFC 4180. NULL is an empty field and an empty string is `""`, so they differ only by quoting: a NULL in a one-column result is an empty line, which many readers skip. Use `json` or `jsonl` when NULL matters. Lines end with LF.
+- **`table`** (default): an aligned table for terminals. Control characters are shown as escapes such as `\n`. Bidi and zero-width characters are escaped too. The row count goes to stderr.
+
+Values are the same as in MCP results: an integer beyond ±(2^53 − 1) is a decimal string, and binary is a `BLOB:<size>:<mime>:<base64>` string.
+
+| Exit code | Meaning |
+| --------- | ------- |
+| 0 | Success, including zero rows |
+| 1 | Internal error (config, keychain, I/O) |
+| 2 | Bad input or usage |
+| 3 | Connection not found, or CLI access is off. A hidden connection looks like a missing one. |
+| 4 | Connection or query failed |
+| 5 | Incomplete output: what was written is valid, but rows or values were cut. Put a `LIMIT` in the SQL if you only want a sample. |
+| 130 | Reserved for commands that can be interrupted (SIGINT). No command uses it yet. |
+| 141 | The reader closed stdout, for example `\| head -n 1`. Tabularis stops without a message. |
 
 ## Tech Stack
 

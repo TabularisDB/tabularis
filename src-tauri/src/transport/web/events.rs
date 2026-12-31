@@ -334,7 +334,10 @@ impl WebEventBus {
                 EventTarget::Session(target_id) if target_id != *session_id => continue,
                 EventTarget::Session(_) => {}
                 EventTarget::Principal(target_principal)
-                    if session.principal.as_ref() != Some(target_principal) =>
+                    if !session
+                        .principal
+                        .as_ref()
+                        .is_some_and(|p| p.same_user(target_principal)) =>
                 {
                     continue
                 }
