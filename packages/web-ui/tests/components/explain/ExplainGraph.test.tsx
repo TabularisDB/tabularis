@@ -24,7 +24,8 @@ vi.mock('react-i18next', () => ({
 }));
 
 // React Flow measures the DOM, which jsdom cannot. The stand-in calls onInit
-// once on mount, as React Flow does when its viewport is ready.
+// from a 1 ms timer that it does not cancel on unmount, as React Flow does when
+// its viewport is ready.
 vi.mock('@xyflow/react', () => ({
     ReactFlowProvider: ({children}: {children: ReactNode}) => <>{children}</>,
     ReactFlow: ({
@@ -38,7 +39,7 @@ vi.mock('@xyflow/react', () => ({
     }) => {
         mocks.flow.nodes = nodes ?? [];
         useEffect(() => {
-            onInit?.();
+            setTimeout(() => onInit?.(), 1);
         }, [onInit]);
         return <div>{children}</div>;
     },
@@ -109,6 +110,7 @@ describe('ExplainGraph', () => {
 
     it('fits the view shortly after React Flow is ready', () => {
         renderGraph();
+        vi.advanceTimersByTime(1);
         expect(mocks.fitView).not.toHaveBeenCalled();
 
         vi.advanceTimersByTime(50);
@@ -119,9 +121,19 @@ describe('ExplainGraph', () => {
 
     it('does not fit the view after the graph has unmounted', () => {
         const {unmount} = renderGraph();
+        vi.advanceTimersByTime(1);
         unmount();
 
         vi.advanceTimersByTime(50);
+
+        expect(mocks.fitView).not.toHaveBeenCalled();
+    });
+
+    it('does not fit the view when React Flow becomes ready after the unmount', () => {
+        const {unmount} = renderGraph();
+        unmount();
+
+        vi.advanceTimersByTime(51);
 
         expect(mocks.fitView).not.toHaveBeenCalled();
     });

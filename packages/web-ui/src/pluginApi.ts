@@ -27,6 +27,8 @@ export type {UsePluginRpcReturn} from './types/pluginRpc';
 // Types
 export type {SlotComponentProps, SlotContext, SlotName} from './types/pluginSlots';
 export type {
+    ColumnDecorationContext,
+    ColumnDecorationSlotName,
     DecorationResult,
     DecorationSlotName,
     TableDecorationContext,

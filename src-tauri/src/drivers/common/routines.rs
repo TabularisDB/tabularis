@@ -4,6 +4,7 @@
 //! fallback for plugins that do not implement the optional routine-management
 //! RPC methods. Built-in drivers override them with dialect-aware variants.
 
+use super::identifiers::quote_identifier;
 use crate::models::RoutineCallArg;
 
 /// Renders one argument value as a SQL literal: `NULL` when absent, verbatim
@@ -18,16 +19,10 @@ pub fn render_sql_literal(arg: &RoutineCallArg) -> String {
     }
 }
 
-/// Quotes one identifier with the driver's quote character (doubling embedded
-/// quote characters), optionally schema-qualified.
+/// Quotes one identifier with the driver's quote character, optionally
+/// schema-qualified.
 pub fn quote_qualified(name: &str, schema: Option<&str>, quote: &str) -> String {
-    let q = |part: &str| {
-        if quote.is_empty() {
-            part.to_string()
-        } else {
-            format!("{q}{}{q}", part.replace(quote, &quote.repeat(2)), q = quote)
-        }
-    };
+    let q = |part: &str| quote_identifier(part, quote);
     match schema {
         Some(s) if !s.is_empty() => format!("{}.{}", q(s), q(name)),
         _ => q(name),

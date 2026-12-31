@@ -1,3 +1,4 @@
+import {hasReceivedEditorRequest} from '@/utils/editorRequests';
 import {restoreSession} from '@/utils/restoreSession';
 import {
     lazy,
@@ -258,15 +259,17 @@ export const Connections = () => {
         if (connections.length === 0) return;
         if (settings.autoConnectLastConnection === false) return;
         autoConnectAttempted = true;
-        // Restore only owns navigation until the first explicit user action.
-        if (connectAttempt.current !== 0) return;
+        // Restore only owns navigation until the first explicit user action, or
+        // a query sent to the editor from outside.
+        const ownsNavigation = () => connectAttempt.current === 0 && !hasReceivedEditorRequest();
+        if (!ownsNavigation()) return;
         void (async () => {
             try {
                 const [openIds, activeId] = await Promise.all([
                     client.call('get_last_open_connections', undefined),
                     client.call('get_last_active_connection', undefined),
                 ]);
-                if (connectAttempt.current !== 0) return;
+                if (!ownsNavigation()) return;
                 const toRestore = (openIds ?? []).filter(
                     (id) => connections.some((c) => c.id === id) && !isConnectionOpen(id),
                 );
@@ -277,12 +280,12 @@ export const Connections = () => {
                     activeId,
                     connect,
                     onForegroundStart: (id) => {
-                        if (connectAttempt.current !== 0) return;
+                        if (!ownsNavigation()) return;
                         foregroundId = id;
                         setConnectingId(id);
                     },
                     onForegroundReady: () => {
-                        if (connectAttempt.current !== 0) return;
+                        if (!ownsNavigation()) return;
                         setConnectingId(null);
                         if (foregroundId) navigate(buildEditorRoute(foregroundId));
                     },

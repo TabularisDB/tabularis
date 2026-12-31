@@ -924,6 +924,24 @@ describe('connection strings with a % that is not an escape', () => {
         expect(params('postgres://user:pw@localhost/50%off').database).toBe('50%off');
     });
 
+    it('keeps the other characters the URL parser escapes in the same part', () => {
+        expect(params('postgres://user:50%off=yes;1@localhost/db').password).toBe('50%off=yes;1');
+        expect(params('mysql://us%er|x:a%b^c d@localhost/db')).toMatchObject({
+            username: 'us%er|x',
+            password: 'a%b^c d',
+        });
+        expect(params('postgres://user:100%é@localhost/db').password).toBe('100%é');
+    });
+
+    it('decodes the valid escapes next to a % that is not one', () => {
+        expect(params('postgres://user:pa%ss%40x@localhost/my%20db%')).toMatchObject({
+            password: 'pa%ss@x',
+            database: 'my db%',
+        });
+        // %E9 alone is not valid UTF-8.
+        expect(params('postgres://user:caf%E9=1@localhost/db').password).toBe('caf%E9=1');
+    });
+
     it('still decodes valid escapes', () => {
         expect(params('postgres://user:p%40ss@localhost/my%20db')).toMatchObject({
             password: 'p@ss',

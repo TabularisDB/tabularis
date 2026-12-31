@@ -10,7 +10,14 @@ fn every_tool_advertises_optional_json_or_toon_output() {
     let result = handle_list_tools(&AppConfig::default()).expect("tool discovery should succeed");
     let tools = result["tools"].as_array().expect("tools must be an array");
 
-    assert_eq!(tools.len(), 7);
+    let desktop = cfg!(feature = "desktop");
+    assert_eq!(tools.len(), if desktop { 13 } else { 12 });
+    assert_eq!(
+        tools
+            .iter()
+            .any(|tool| tool["name"] == open_in_editor::TOOL),
+        desktop
+    );
     for tool in tools {
         let output_format = &tool["inputSchema"]["properties"]["output_format"];
         assert_eq!(output_format["type"], "string");
@@ -225,7 +232,13 @@ fn data_tools_advertise_an_optional_database() {
     let result = handle_list_tools(&AppConfig::default()).expect("tool discovery should succeed");
     let tools = result["tools"].as_array().expect("tools must be an array");
 
-    for name in ["list_tables", "describe_table", "run_query"] {
+    for name in [
+        "list_schemas",
+        "list_objects",
+        "list_tables",
+        "describe_table",
+        "run_query",
+    ] {
         let tool = tools
             .iter()
             .find(|tool| tool["name"] == name)
@@ -347,7 +360,7 @@ async fn database_scope_is_enforced_before_driver_access() {
                 "mysql",
                 DatabaseSelection::Multiple(vec!["sandbox".to_string(), "analytics".to_string()]),
             ),
-            ("saved-empty", "mysql", DatabaseSelection::default()),
+            ("saved-all", "mysql", DatabaseSelection::default()),
         ] {
             connections.push(json!({
                 "id": id,
@@ -356,6 +369,7 @@ async fn database_scope_is_enforced_before_driver_access() {
                     driver: driver.to_string(),
                     host: Some("127.0.0.1".to_string()),
                     port: Some(9),
+                    connect_timeout_secs: Some(1),
                     database,
                     ..Default::default()
                 }
@@ -411,18 +425,18 @@ async fn database_scope_is_enforced_before_driver_access() {
             active_external_drivers: Some(vec![]),
             ..Default::default()
         };
-        for tool in ["list_tables", "describe_table", "run_query"] {
+        for tool in ["list_objects", "list_tables", "describe_table", "run_query"] {
             for (connection_id, database) in [
                 ("saved-file", private_path.to_str().unwrap()),
                 ("saved-file", "../private.sqlite"),
                 ("saved-file", "~/private.sqlite"),
                 ("saved-single", "production"),
                 ("saved-multiple", "production"),
-                ("saved-empty", "production"),
             ] {
                 let args = json!({
                     "connection_id": connection_id,
                     "database": database,
+                    "kind": "table",
                     "table_name": "secret_records",
                     "query": "SELECT value FROM secret_records",
                 });
@@ -436,7 +450,24 @@ async fn database_scope_is_enforced_before_driver_access() {
             }
 
             let args = json!({
+                "connection_id": "saved-all",
+                "database": "production",
+                "kind": "table",
+                "table_name": "visible",
+                "query": "SELECT value FROM visible",
+            });
+            let mut audit = CallAudit::for_tool(tool);
+            let error = dispatch_tool(tool, args.as_object(), &config, "scope-test", &mut audit)
+                .await
+                .expect_err("the test server is unreachable");
+            assert_eq!(
+                error.code, -32000,
+                "All databases must reach the driver: {tool}: {error:?}"
+            );
+
+            let args = json!({
                 "connection_id": "saved-file",
+                "kind": "table",
                 "table_name": "visible",
                 "query": "SELECT value FROM visible",
             });

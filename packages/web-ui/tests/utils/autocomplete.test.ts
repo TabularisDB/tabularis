@@ -145,6 +145,19 @@ describe('autocomplete', () => {
             expect(invoke).toHaveBeenCalledTimes(2);
         });
 
+        it('marks invisible columns', async () => {
+            vi.mocked(invoke).mockResolvedValue([
+                column('id'),
+                {...column('secret'), is_invisible: true},
+            ]);
+            await expect(
+                getTableColumns(autocompleteClient, 'c1', 'invisible_cols'),
+            ).resolves.toEqual([
+                {label: 'id', detail: 'int4'},
+                {label: 'secret', detail: 'int4', isInvisible: true},
+            ]);
+        });
+
         it('re-reads an entry older than maxAgeMs and refreshes the cache', async () => {
             vi.useFakeTimers();
             vi.mocked(invoke).mockResolvedValueOnce([column('id')]);
@@ -1585,6 +1598,12 @@ describe('findOpenIdentifierQuote', () => {
         expect(findOpenIdentifierQuote('select * from [my table] ', '[')).toBe(-1);
     });
 
+    it('should treat a doubled ] as an escaped bracket inside the name', () => {
+        expect(findOpenIdentifierQuote('select * from [a]]b', '[')).toBe(14);
+        expect(findOpenIdentifierQuote('select * from [a]]b] ', '[')).toBe(-1);
+        expect(findOpenIdentifierQuote('select * from [a]]] join [b', '[')).toBe(25);
+    });
+
     describe('MySQL string literals', () => {
         const mysqlCaps = {
             schemas: false,
@@ -1805,6 +1824,16 @@ describe('quoting identifiers that need it (issue #1260)', () => {
         expect(byLabel(typed, 'order items')?.insertText).toBe('[order items]');
         expect(byLabel(typed, 'order items')?.range.startColumn).toBe(15);
         expect(byLabel(typed, 'order items')?.range.endColumn).toBe(20);
+    });
+
+    it('replaces the whole typed name after an escaped ]', async () => {
+        const brackets = pluginCapabilities({identifier_quote: '[', sql_dialect: 'mssql'});
+        const before = 'SELECT * FROM [a]]b';
+        const typed = await complete(brackets, [{name: 'a]bc'}], before, ']');
+
+        expect(byLabel(typed, 'a]bc')?.insertText).toBe('[a]]bc]');
+        expect(byLabel(typed, 'a]bc')?.range.startColumn).toBe(15);
+        expect(byLabel(typed, 'a]bc')?.range.endColumn).toBe(before.length + 2);
     });
 
     it('quotes mixed-case names on postgres only', async () => {

@@ -220,6 +220,28 @@ fn token_matches(tok: &str, kw: &str) -> bool {
     }
 }
 
+/// Whether running `query` may change the connection's current database.
+///
+/// A `USE` can also sit behind another statement of the same text, or in an
+/// executable comment (`/*!50001 USE b */`). Telling it from a word in a
+/// string would depend on the server's `sql_mode`, so in such a text any `USE`
+/// counts. A wrong guess only costs a new connection.
+pub(super) fn may_switch_database(query: &str) -> bool {
+    let head = crate::drivers::common::strip_leading_sql_comments_for(query, *HASH_COMMENTS)
+        .to_uppercase();
+    if starts_with_keywords(&head, &["USE"]) {
+        return true;
+    }
+    let hides_statements =
+        !is_single_statement(query) || query.contains("/*!") || query.contains("/*M!");
+    hides_statements
+        && query
+            .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+            // The version of an executable comment may touch the keyword.
+            .map(|word| word.trim_start_matches(|c: char| c.is_ascii_digit()))
+            .any(|word| word.eq_ignore_ascii_case("USE"))
+}
+
 /// Whether `query` has to bypass the prepared-statement protocol, which
 /// rejects it with server error 1295: transaction control, table locks, and
 /// the DDL of stored programs (procedures, functions, triggers and events).

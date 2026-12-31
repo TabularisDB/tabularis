@@ -18,6 +18,7 @@ pub mod ai_approval;
 #[cfg(test)]
 pub mod ai_approval_tests;
 pub mod ai_approval_watcher;
+pub mod editor_requests;
 pub mod ai_assistants;
 
 pub mod ai_notebook_export;
@@ -26,6 +27,7 @@ pub mod ai_notebook_export_tests;
 pub mod ai_schema_context;
 #[cfg(test)]
 pub mod ai_schema_context_tests;
+pub mod ai_undo;
 pub mod application;
 pub mod askpass;
 pub mod backup;
@@ -156,6 +158,7 @@ pub mod async_rt {
     pub use tokio::task::{spawn, spawn_blocking, JoinHandle};
 }
 pub mod drivers {
+    pub mod cancellable;
     pub mod common;
     pub mod db_error;
     pub mod driver_trait;
@@ -211,6 +214,14 @@ pub fn run() {
         std::process::exit(1);
     }
 
+    #[cfg(debug_assertions)]
+    if let Some(cli::Command::OutputFixture(fixture)) = &args.command {
+        std::process::exit(transport::cli::fixtures::run(
+            fixture.fixture,
+            fixture.format,
+        ));
+    }
+
     if let Some(cli::Command::Web(web_args)) = &args.command {
         let rt = tokio::runtime::Runtime::new().expect("Failed to create Tokio runtime");
         rt.block_on(async {
@@ -264,6 +275,7 @@ pub fn run() {
                     allow_high_risk: web_args.allow_high_risk,
                     connection_policy: web_args.connection_policy(),
                     access_scope: web_args.access_scope(),
+                    trust_proxy_groups: web_args.trust_proxy_groups,
                     server_file_browser_roots: web_args.server_file_browser_roots.clone(),
                     application: application_api,
                     events: web_events,

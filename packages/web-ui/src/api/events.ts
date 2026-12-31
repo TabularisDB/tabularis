@@ -112,6 +112,8 @@ export interface EventMap {
     'tabularis://plugin-installed': EventDefinition<{slug: string}, 'session'>;
     /** Desktop-only: files are waiting in `consume_pending_data_files`. */
     'tabularis://open-data-files': EventDefinition<null, 'local-admin'>;
+    /** Desktop-only: queries are waiting in `claim_editor_requests`. */
+    'tabularis://editor-requests': EventDefinition<null, 'local-admin'>;
     'team-share-synced': EventDefinition<TeamShareSyncReport, 'local-admin'>;
     /** `explicit` when the user asked for the shared connection (edit, export, duplicate). */
     'team-share-locked': EventDefinition<{explicit?: boolean} | null, 'local-admin'>;
@@ -171,6 +173,7 @@ export const EVENT_AUTHORIZATION = {
     'tabularis://ai-providers-changed': 'session',
     'tabularis://plugin-installed': 'session',
     'tabularis://open-data-files': 'local-admin',
+    'tabularis://editor-requests': 'local-admin',
     'team-share-synced': 'local-admin',
     'team-share-locked': 'local-admin',
     'team-share-status': 'local-admin',

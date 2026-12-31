@@ -817,6 +817,9 @@
   .mb-8 {
     margin-bottom: calc(var(--spacing) * 8);
   }
+  .-ml-1 {
+    margin-left: calc(var(--spacing) * -1);
+  }
   .ml-0\.5 {
     margin-left: calc(var(--spacing) * 0.5);
   }
@@ -840,6 +843,9 @@
   }
   .ml-6 {
     margin-left: calc(var(--spacing) * 6);
+  }
+  .ml-\[9px\] {
+    margin-left: 9px;
   }
   .ml-\[22px\] {
     margin-left: 22px;
@@ -1391,8 +1397,8 @@
   .w-\[5\.5rem\] {
     width: 5.5rem;
   }
-  .w-\[5\.25rem\] {
-    width: 5.25rem;
+  .w-\[6\.75rem\] {
+    width: 6.75rem;
   }
   .w-\[8\.5rem\] {
     width: 8.5rem;
@@ -3920,6 +3926,10 @@
     --tw-leading: 1.4;
     line-height: 1.4;
   }
+  .leading-\[18px\] {
+    --tw-leading: 18px;
+    line-height: 18px;
+  }
   .leading-none {
     --tw-leading: 1;
     line-height: 1;
@@ -5565,6 +5575,14 @@
       }
     }
   }
+  .placeholder-shown\:pr-2 {
+    &:-moz-placeholder {
+      padding-right: calc(var(--spacing) * 2);
+    }
+    &:placeholder-shown {
+      padding-right: calc(var(--spacing) * 2);
+    }
+  }
   .empty\:hidden {
     &:empty {
       display: none;
@@ -6793,6 +6811,15 @@
       }
     }
   }
+  .enabled\:hover\:bg-surface-tertiary {
+    &:enabled {
+      &:hover {
+        @media (hover: hover) {
+          background-color: var(--color-surface-tertiary);
+        }
+      }
+    }
+  }
   .enabled\:hover\:bg-surface-tertiary\/50 {
     &:enabled {
       &:hover {
@@ -7693,6 +7720,22 @@
       outline-color: var(--color-focus);
     }
   }
+  .\[\&_\[data-setting-match\]\]\:outline-2 {
+    & [data-setting-match] {
+      outline-style: var(--tw-outline-style);
+      outline-width: 2px;
+    }
+  }
+  .\[\&_\[data-setting-match\]\]\:outline-offset-2 {
+    & [data-setting-match] {
+      outline-offset: 2px;
+    }
+  }
+  .\[\&_\[data-setting-match\]\]\:outline-focus {
+    & [data-setting-match] {
+      outline-color: var(--color-focus);
+    }
+  }
   .\[\&_a\]\:cursor-pointer {
     & a {
       cursor: pointer;
@@ -8355,6 +8398,11 @@
     &::-webkit-outer-spin-button {
       -webkit-appearance: none;
               appearance: none;
+    }
+  }
+  .\[\&\:\:-webkit-search-cancel-button\]\:hidden {
+    &::-webkit-search-cancel-button {
+      display: none;
     }
   }
   .\[\&\>\*\:first-child\]\:mt-0 {

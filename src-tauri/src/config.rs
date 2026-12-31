@@ -239,6 +239,10 @@ pub struct AppConfig {
     pub autocomplete_keyword_case: Option<String>,
     /// Mark unresolved tables, columns and aliases in PostgreSQL SELECT statements. Default: false.
     pub sql_diagnostics_enabled: Option<bool>,
+    /// Mark advisory SQL smells in the editor, with quick-fixes. Default: false.
+    pub sql_smells_enabled: Option<bool>,
+    /// Smell rule ids left out while smells are on. Default (unset): `missingSemicolon`.
+    pub sql_smells_disabled_rules: Option<Vec<String>>,
     /// Connection health check interval in seconds. 0 = disabled. Default: 30.
     pub ping_interval: Option<u32>,
     /// Try one reconnect before dropping a connection that failed its health
@@ -282,6 +286,9 @@ pub struct AppConfig {
     pub mcp_readonly_connections: Option<Vec<String>>,
 
     // ----- MCP Connection Access -----
+    /// Master switch for MCP. When false every client is refused, whatever the
+    /// per-connection lists below say, and those lists are kept. Default: true.
+    pub mcp_enabled: Option<bool>,
     /// Default behaviour for MCP connection visibility: when true, every
     /// connection is excluded from MCP unless explicitly opted in. Default: false.
     pub mcp_disabled_default: Option<bool>,
@@ -299,6 +306,9 @@ pub struct AppConfig {
     pub mcp_approval_timeout_seconds: Option<u32>,
     /// Run a pre-flight EXPLAIN before opening the approval modal. Default: true.
     pub mcp_preflight_explain: Option<bool>,
+    /// Keep the rows an approved write changes in a local file, so the user can
+    /// undo it from AI Activity. Default: true.
+    pub mcp_undo_capture: Option<bool>,
     /// Bring the main window to the foreground and make it temporarily top-most
     /// while an MCP approval is pending. Default: true.
     pub mcp_approval_always_on_top: Option<bool>,
@@ -437,10 +447,12 @@ pub const DEFAULT_AI_AUDIT_MAX_ENTRIES: u32 = 5000;
 pub const DEFAULT_AI_SESSION_GAP_MINUTES: u32 = 10;
 pub const DEFAULT_MCP_OUTPUT_FORMAT: &str = "json";
 pub const DEFAULT_MCP_READONLY_DEFAULT: bool = false;
+pub const DEFAULT_MCP_ENABLED: bool = true;
 pub const DEFAULT_MCP_DISABLED_DEFAULT: bool = false;
 pub const DEFAULT_MCP_APPROVAL_MODE: &str = "writes_only";
 pub const DEFAULT_MCP_APPROVAL_TIMEOUT_SECONDS: u32 = 120;
 pub const DEFAULT_MCP_PREFLIGHT_EXPLAIN: bool = true;
+pub const DEFAULT_MCP_UNDO_CAPTURE: bool = true;
 pub const DEFAULT_MCP_APPROVAL_ALWAYS_ON_TOP: bool = true;
 pub const DEFAULT_MCP_APPROVAL_NOTIFY_SOUND: bool = true;
 
@@ -874,12 +886,14 @@ mod tests {
         assert!(config.mcp_output_format.is_none());
         assert!(config.mcp_readonly_default.is_none());
         assert!(config.mcp_readonly_connections.is_none());
+        assert!(config.mcp_enabled.is_none());
         assert!(config.mcp_disabled_default.is_none());
         assert!(config.mcp_disabled_connections.is_none());
         assert!(config.mcp_allowed_connections.is_none());
         assert!(config.mcp_approval_mode.is_none());
         assert!(config.mcp_approval_timeout_seconds.is_none());
         assert!(config.mcp_preflight_explain.is_none());
+        assert!(config.mcp_undo_capture.is_none());
         assert!(config.mcp_approval_always_on_top.is_none());
         assert!(config.mcp_approval_notify_sound.is_none());
     }
@@ -893,12 +907,14 @@ mod tests {
         config.mcp_output_format = Some("toon".into());
         config.mcp_readonly_default = Some(true);
         config.mcp_readonly_connections = Some(vec!["c1".into()]);
+        config.mcp_enabled = Some(false);
         config.mcp_disabled_default = Some(true);
         config.mcp_disabled_connections = Some(vec!["c2".into()]);
         config.mcp_allowed_connections = Some(vec!["c3".into()]);
         config.mcp_approval_mode = Some("all".into());
         config.mcp_approval_timeout_seconds = Some(60);
         config.mcp_preflight_explain = Some(false);
+        config.mcp_undo_capture = Some(false);
         config.mcp_approval_always_on_top = Some(true);
         config.mcp_approval_notify_sound = Some(true);
 
@@ -909,12 +925,14 @@ mod tests {
         assert!(json.contains("mcpOutputFormat"));
         assert!(json.contains("mcpReadonlyDefault"));
         assert!(json.contains("mcpReadonlyConnections"));
+        assert!(json.contains("mcpEnabled"));
         assert!(json.contains("mcpDisabledDefault"));
         assert!(json.contains("mcpDisabledConnections"));
         assert!(json.contains("mcpAllowedConnections"));
         assert!(json.contains("mcpApprovalMode"));
         assert!(json.contains("mcpApprovalTimeoutSeconds"));
         assert!(json.contains("mcpPreflightExplain"));
+        assert!(json.contains("mcpUndoCapture"));
         assert!(json.contains("mcpApprovalAlwaysOnTop"));
         assert!(json.contains("mcpApprovalNotifySound"));
     }
@@ -928,12 +946,14 @@ mod tests {
             "mcpOutputFormat": "toon",
             "mcpReadonlyDefault": true,
             "mcpReadonlyConnections": ["a", "b"],
+            "mcpEnabled": false,
             "mcpDisabledDefault": true,
             "mcpDisabledConnections": ["c"],
             "mcpAllowedConnections": ["d"],
             "mcpApprovalMode": "writes_only",
             "mcpApprovalTimeoutSeconds": 90,
             "mcpPreflightExplain": true,
+            "mcpUndoCapture": false,
             "mcpApprovalAlwaysOnTop": false,
             "mcpApprovalNotifySound": true
         }"#;
@@ -947,6 +967,7 @@ mod tests {
             config.mcp_readonly_connections.as_deref(),
             Some(&["a".to_string(), "b".to_string()][..])
         );
+        assert_eq!(config.mcp_enabled, Some(false));
         assert_eq!(config.mcp_disabled_default, Some(true));
         assert_eq!(
             config.mcp_disabled_connections.as_deref(),
@@ -959,6 +980,7 @@ mod tests {
         assert_eq!(config.mcp_approval_mode.as_deref(), Some("writes_only"));
         assert_eq!(config.mcp_approval_timeout_seconds, Some(90));
         assert_eq!(config.mcp_preflight_explain, Some(true));
+        assert_eq!(config.mcp_undo_capture, Some(false));
         assert_eq!(config.mcp_approval_always_on_top, Some(false));
         assert_eq!(config.mcp_approval_notify_sound, Some(true));
     }

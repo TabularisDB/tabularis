@@ -359,6 +359,7 @@ export function BackupTab() {
 
                 {target === 'local' && (
                     <SettingRow
+                        settingId="settings.backup.directory"
                         label={t('settings.backup.directory')}
                         description={
                             platform.negotiation.environment === 'browser'
@@ -623,6 +624,7 @@ export function BackupTab() {
                 )}
 
                 <SettingRow
+                    settingId="settings.backup.retention"
                     label={t('settings.backup.retention')}
                     description={t('settings.backup.retentionDesc')}
                 >
@@ -802,6 +804,7 @@ export function BackupTab() {
 
                 {/* Destination Directory */}
                 <SettingRow
+                    settingId="settings.backup.dbBackupDirectory"
                     label={t('settings.backup.dbBackupDirectory')}
                     description={
                         platform.negotiation.environment === 'browser'
@@ -873,6 +876,7 @@ export function BackupTab() {
 
                 {/* Retention Limit */}
                 <SettingRow
+                    settingId="settings.backup.dbBackupRetention"
                     label={t('settings.backup.dbBackupRetention')}
                     description={t('settings.backup.dbBackupRetentionDesc')}
                 >

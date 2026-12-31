@@ -5,6 +5,7 @@ import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
 import {render, screen, fireEvent, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {filterHistoryKey, recordFilterHistory} from '@/utils/filterHistory';
+import {combineFilterClauses} from '@/utils/cellValueFilter';
 import {TableToolbar} from '@/components/ui/TableToolbar';
 import {useDatabase} from '../../../src/hooks/useDatabase';
 import type {DriverCapabilities} from '../../../src/types/plugins';
@@ -537,6 +538,140 @@ describe('TableToolbar', () => {
         });
     });
 
+    it('drops the line comments of a multi-line paste into the filter', async () => {
+        vi.mocked(useDatabase).mockReturnValue({
+            activeDriver: 'mysql',
+        } as ReturnType<typeof useDatabase>);
+        const user = userEvent.setup();
+        render(<TableToolbar {...defaultProps} />);
+
+        const filterInput = screen.getByRole('combobox', {name: 'toolbar.filters'});
+        await user.click(filterInput);
+        await user.paste("status = 'paid' -- settled only\nAND id > 5");
+        expect(filterInput).toHaveValue("status = 'paid' AND id > 5");
+
+        fireEvent.keyDown(filterInput, {key: 'Enter'});
+        expect(mockOnUpdate).toHaveBeenCalledWith("status = 'paid' AND id > 5", '', undefined, {
+            filters: [],
+            combinator: 'AND',
+        });
+    });
+
+    it.each([
+        ['mysql', 'qty > 2 # big orders'],
+        ['mysql', 'qty > 2 -- big orders'],
+        ['sqlite', 'qty > 2 -- big orders'],
+    ])(
+        'keeps a %s "Filter by this value" clause through an edit of the box',
+        async (driver, existing) => {
+            vi.mocked(useDatabase).mockReturnValue({
+                activeDriver: driver,
+            } as ReturnType<typeof useDatabase>);
+            const combined = combineFilterClauses(existing, 'status = 1', driver);
+            const user = userEvent.setup();
+            render(<TableToolbar {...defaultProps} initialFilter={combined} />);
+
+            // The <input> drops line breaks, so its value must be the clause as it is.
+            const filterInput = screen.getByRole('combobox', {name: 'toolbar.filters'});
+            expect(filterInput).toHaveValue(combined);
+            await user.type(filterInput, ' AND id > 0');
+            fireEvent.keyDown(filterInput, {key: 'Enter'});
+            expect(mockOnUpdate).toHaveBeenCalledWith(
+                '(qty > 2) AND status = 1 AND id > 0',
+                '',
+                undefined,
+                {filters: [], combinator: 'AND'},
+            );
+        },
+    );
+
+    describe('multi-line paste into the filter', () => {
+        const pasteInto = async (driver: string, typed: string, caret: number, clip: string) => {
+            vi.mocked(useDatabase).mockReturnValue({
+                activeDriver: driver,
+            } as ReturnType<typeof useDatabase>);
+            const user = userEvent.setup();
+            render(<TableToolbar {...defaultProps} />);
+            const filterInput = screen.getByRole<HTMLInputElement>('combobox', {
+                name: 'toolbar.filters',
+            });
+            if (typed) await user.type(filterInput, typed);
+            await user.click(filterInput);
+            filterInput.setSelectionRange(caret, caret);
+            await user.paste(clip);
+            return filterInput;
+        };
+
+        it('keeps a space between the paste and the text before it', async () => {
+            const input = await pasteInto(
+                'mysql',
+                'id > 5',
+                6,
+                "\nOR name = 'ann' -- x\nOR id = 2",
+            );
+            expect(input).toHaveValue("id > 5 OR name = 'ann' OR id = 2");
+        });
+
+        it('keeps a space between the paste and the text after it', async () => {
+            const input = await pasteInto('mysql', 'AND id < 9', 0, 'id > 5 -- x\n');
+            expect(input).toHaveValue('id > 5 AND id < 9');
+        });
+
+        it('keeps a space after a paste that ends in a line comment', async () => {
+            const input = await pasteInto(
+                'mysql',
+                'AND active = 1',
+                0,
+                'id > 5\nAND id < 9 -- note',
+            );
+            expect(input).toHaveValue('id > 5 AND id < 9 AND active = 1');
+        });
+
+        it('pastes into the middle of the filter and puts the caret after the paste', async () => {
+            const input = await pasteInto('mysql', 'id > 5 AND id < 9', 7, 'OR id = 2 -- b\r\n');
+            expect(input).toHaveValue('id > 5 OR id = 2 AND id < 9');
+            expect(input.selectionStart).toBe(17);
+
+            fireEvent.keyDown(input, {key: 'Enter'});
+            expect(mockOnUpdate).toHaveBeenCalledWith(
+                'id > 5 OR id = 2 AND id < 9',
+                '',
+                undefined,
+                {
+                    filters: [],
+                    combinator: 'AND',
+                },
+            );
+        });
+
+        it('inserts the paste through the undoable insertText command', async () => {
+            const execCommand = vi.mocked(document.execCommand);
+            execCommand.mockReturnValueOnce(true);
+            await pasteInto('mysql', '', 0, "status = 'paid' -- settled\nAND id > 5");
+            expect(execCommand).toHaveBeenCalledWith(
+                'insertText',
+                false,
+                "status = 'paid' AND id > 5",
+            );
+        });
+
+        it('pastes as it is when the caret is inside a string', async () => {
+            const input = await pasteInto('mysql', "name = ''", 8, 'foo -- bar\nbaz');
+            expect(document.execCommand).not.toHaveBeenCalledWith(
+                'insertText',
+                false,
+                expect.anything(),
+            );
+            // The test DOM drops the line break of a native paste; the comment stays.
+            expect(input.value).toMatch(/^name = 'foo -- bar\s?baz'$/);
+        });
+
+        it('keeps 3--1 on a driver of unknown dialect', async () => {
+            const input = await pasteInto('acme', '', 0, 'id = 3--1 -- x\nAND id > 1');
+            expect(input).toHaveValue('id = 3--1 AND id > 1');
+        });
+    });
+
     it('leaves the structured filters out of a sort or limit change', () => {
         render(<TableToolbar {...defaultProps} />);
 
@@ -656,6 +791,87 @@ describe('TableToolbar', () => {
             expect(mockOnUpdate).toHaveBeenCalledWith('', expectedSort, undefined);
         },
     );
+
+    describe('queryStyle="document"', () => {
+        const columnMetadata = [
+            {
+                name: 'status',
+                data_type: 'String',
+                is_pk: false,
+                is_nullable: true,
+                is_auto_increment: false,
+            },
+        ];
+
+        it('labels the fields Filter and Sort, with query documents as placeholders', () => {
+            render(<TableToolbar {...defaultProps} queryStyle="document" />);
+
+            expect(screen.getByText('FILTER')).toBeInTheDocument();
+            expect(screen.getByText('SORT')).toBeInTheDocument();
+            expect(screen.queryByText('WHERE')).not.toBeInTheDocument();
+            expect(screen.queryByText('ORDER BY')).not.toBeInTheDocument();
+            expect(screen.getByPlaceholderText("{ field: 'value' }")).toBeInTheDocument();
+            expect(screen.getByPlaceholderText('{ created_at: -1 }')).toHaveAccessibleName('SORT');
+        });
+
+        it('sends the filter and the sort document exactly as typed', () => {
+            render(<TableToolbar {...defaultProps} queryStyle="document" />);
+
+            fireEvent.change(screen.getByPlaceholderText("{ field: 'value' }"), {
+                target: {value: "{ status: 'active' }"},
+            });
+            fireEvent.change(screen.getByPlaceholderText('{ created_at: -1 }'), {
+                target: {value: '{ _id: -1 }'},
+            });
+            fireEvent.keyDown(screen.getByPlaceholderText('{ created_at: -1 }'), {key: 'Enter'});
+
+            expect(mockOnUpdate).toHaveBeenCalledWith(
+                "{ status: 'active' }",
+                '{ _id: -1 }',
+                undefined,
+                {filters: [], combinator: 'AND'},
+            );
+        });
+
+        it('leaves a pasted document alone, even with text that reads as a SQL comment', () => {
+            const clipboardData = {getData: () => "{ note: 'a' -- b\n}"};
+            const {rerender} = render(<TableToolbar {...defaultProps} queryStyle="document" />);
+            const pasteIsNative = (placeholder: string) =>
+                fireEvent.paste(screen.getByPlaceholderText(placeholder), {clipboardData});
+            expect(pasteIsNative("{ field: 'value' }")).toBe(true);
+
+            rerender(<TableToolbar {...defaultProps} />);
+            expect(pasteIsNative("id > 5 AND status = 'active'")).toBe(false);
+        });
+
+        it('does not offer the SQL filter builder or column autocomplete', () => {
+            render(
+                <TableToolbar
+                    {...defaultProps}
+                    queryStyle="document"
+                    columnMetadata={columnMetadata}
+                />,
+            );
+
+            expect(
+                screen.queryByRole('button', {name: 'toolbar.toggleFilterPanel'}),
+            ).not.toBeInTheDocument();
+            fireEvent.change(screen.getByPlaceholderText("{ field: 'value' }"), {
+                target: {value: 'sta'},
+            });
+            expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+        });
+
+        it('keeps the SQL labels and the filter builder by default', () => {
+            render(<TableToolbar {...defaultProps} columnMetadata={columnMetadata} />);
+
+            expect(screen.getByText('WHERE')).toBeInTheDocument();
+            expect(screen.getByText('ORDER BY')).toBeInTheDocument();
+            expect(
+                screen.getByRole('button', {name: 'toolbar.toggleFilterPanel'}),
+            ).toBeInTheDocument();
+        });
+    });
 
     it('calls onUpdate when pressing Enter in limit input', () => {
         render(<TableToolbar {...defaultProps} />);

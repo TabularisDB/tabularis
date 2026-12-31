@@ -43,6 +43,7 @@ fn column(name: &str, is_pk: bool, is_generated: bool) -> TableColumn {
         is_nullable: !is_pk,
         is_auto_increment: false,
         is_generated,
+        is_invisible: false,
         default_value: None,
         default_sql: None,
         on_update: None,
@@ -287,7 +288,7 @@ mod select {
         );
         assert_eq!(
             export_select(&dialect("`", false), None, "t", &columns[..2], &reads[..2]),
-            "SELECT `id`, CASE WHEN `raw` IS NULL THEN NULL ELSE HEX(`raw`) END AS `raw` FROM `t`"
+            "SELECT `id`, CASE WHEN `raw` IS NULL THEN NULL ELSE IFNULL(HEX(`raw`), 'too large') END AS `raw` FROM `t`"
         );
         assert_eq!(
             export_select(&dialect("`", false), None, "t", &columns[5..], &reads[5..]),

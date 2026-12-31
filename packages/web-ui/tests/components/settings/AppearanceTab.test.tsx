@@ -1,5 +1,4 @@
 import {describe, it, expect, vi, beforeEach} from 'vitest';
-import {invoke} from '@tauri-apps/api/core';
 import {render, screen, fireEvent} from '@testing-library/react';
 import {MemoryRouter} from 'react-router-dom';
 import React from 'react';
@@ -9,8 +8,18 @@ import type {Settings} from '@/contexts/SettingsContext';
 const updateSettings = vi.fn(async () => undefined);
 const setTheme = vi.fn(async () => undefined);
 let loading = false;
-const updateSetting = vi.fn();
+const updateAppSettings = vi.fn(async () => undefined);
 let appearanceSettings: Partial<Settings> = {};
+// A saved setting re-renders its readers, as the real settings context does.
+const settingsListeners = new Set<() => void>();
+const updateSetting = vi.fn((key: keyof Settings, value: unknown) => {
+    appearanceSettings = {...appearanceSettings, [key]: value};
+    settingsListeners.forEach((listener) => listener());
+});
+const subscribeSettings = (listener: () => void) => {
+    settingsListeners.add(listener);
+    return () => settingsListeners.delete(listener);
+};
 
 const lightTheme = {
     id: 'tabularis-light',
@@ -51,10 +60,14 @@ vi.mock('react-i18next', () => ({
 }));
 
 vi.mock('@/hooks/useSettings', () => ({
-    useSettings: () => ({
-        settings: {fontFamily: 'System', fontSize: 14, ...appearanceSettings},
-        updateSetting,
-    }),
+    useSettings: () => {
+        const saved = React.useSyncExternalStore(subscribeSettings, () => appearanceSettings);
+        return {
+            settings: {fontFamily: 'System', fontSize: 14, ...saved},
+            updateSetting,
+            updateSettings: updateAppSettings,
+        };
+    },
 }));
 
 vi.mock('@/hooks/useTheme', () => ({
@@ -289,6 +302,44 @@ describe('AppearanceTab theme mode', () => {
         },
     );
 
+    it('hides the smell rules until SQL smells are on', async () => {
+        appearanceSettings = {sqlSmellsEnabled: false};
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <AppearanceTab />
+            </MemoryRouter>,
+        );
+        await user.click(screen.getByRole('button', {name: 'settings.appearance_sqlEditor'}));
+        const ruleName = {name: 'settings.smells_rule_selectStar'};
+        expect(screen.queryByRole('checkbox', ruleName)).toBeNull();
+        await user.click(screen.getByRole('checkbox', {name: 'settings.smells_enabled'}));
+        expect(updateSetting).toHaveBeenCalledWith('sqlSmellsEnabled', true);
+        expect(screen.getByRole('checkbox', ruleName)).toHaveProperty('checked', true);
+    });
+
+    it('turns single smell rules on and off', async () => {
+        // A config saved before the setting existed comes back as null.
+        appearanceSettings = {sqlSmellsEnabled: true, sqlSmellsDisabledRules: null};
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <AppearanceTab />
+            </MemoryRouter>,
+        );
+        await user.click(screen.getByRole('button', {name: 'settings.appearance_sqlEditor'}));
+        const semicolon = screen.getByRole('checkbox', {
+            name: 'settings.smells_rule_missingSemicolon',
+        });
+        expect(semicolon).toHaveProperty('checked', false);
+        await user.click(semicolon);
+        expect(updateSetting).toHaveBeenLastCalledWith('sqlSmellsDisabledRules', []);
+        expect(semicolon).toHaveProperty('checked', true);
+        await user.click(screen.getByRole('checkbox', {name: 'settings.smells_rule_selectStar'}));
+        expect(updateSetting).toHaveBeenLastCalledWith('sqlSmellsDisabledRules', ['selectStar']);
+        expect(semicolon).toHaveProperty('checked', true);
+    });
+
     it('shows filtered light/dark pickers in follow-system mode', () => {
         themeSettings = {...themeSettings, followSystemTheme: true};
         render(
@@ -348,9 +399,34 @@ describe('AppearanceTab theme mode', () => {
         await user.click(presetTrigger);
         await user.click(screen.getByRole('option', {name: 'settings.formatter_presetCompact'}));
 
-        expect(updateSetting).toHaveBeenCalledWith('formatterPreset', 'compact');
-        expect(updateSetting).toHaveBeenCalledWith('formatterDenseOperators', true);
-        expect(updateSetting).toHaveBeenCalledWith('formatterKeywordCase', 'lower');
+        expect(updateAppSettings).toHaveBeenCalledExactlyOnceWith({
+            formatterPreset: 'compact',
+            formatterKeywordCase: 'lower',
+            formatterFunctionCase: 'lower',
+            formatterIndentStyle: 'standard',
+            formatterTabWidth: 2,
+            formatterUseTabs: false,
+            formatterLinesBetweenQueries: 0,
+            formatterDenseOperators: true,
+        });
+        expect(updateSetting).not.toHaveBeenCalled();
+    });
+
+    it('reports persistence failures when selecting a SQL format preset', async () => {
+        updateAppSettings.mockRejectedValueOnce(new Error('disk full'));
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <AppearanceTab />
+            </MemoryRouter>,
+        );
+        await user.click(screen.getByRole('button', {name: 'settings.appearance_sqlEditor'}));
+        await user.click(screen.getByRole('button', {name: 'settings.formatter_preset'}));
+        await user.click(screen.getByRole('option', {name: 'settings.formatter_presetCompact'}));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'settings.formatter_styleImportError',
+        );
     });
 
     it('persists post-format semicolons in AppSettings and reflects it in the live preview', async () => {
@@ -401,7 +477,7 @@ describe('AppearanceTab theme mode', () => {
         downloadSpy.mockRestore();
     });
 
-    it('imports SQL format style via platform.chooseInputFile and reports persistence errors', async () => {
+    it('imports SQL format style via platform.chooseInputFile in a single updateSettings call', async () => {
         const platform = usePlatformCapabilities();
         const json = exportSqlFormatStyleJson({
             preset: 'compact',
@@ -418,7 +494,55 @@ describe('AppearanceTab theme mode', () => {
         const readSpy = vi
             .spyOn(platform, 'readInputFile')
             .mockResolvedValueOnce(new TextEncoder().encode(json));
-        vi.mocked(invoke).mockRejectedValueOnce(new Error('disk full'));
+
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <AppearanceTab />
+            </MemoryRouter>,
+        );
+        await user.click(screen.getByRole('button', {name: 'settings.appearance_sqlEditor'}));
+        await user.click(screen.getByRole('button', {name: 'settings.formatter_importStyle'}));
+
+        expect(await screen.findByRole('status')).toHaveTextContent(
+            'settings.formatter_styleImported',
+        );
+        expect(updateAppSettings).toHaveBeenCalledExactlyOnceWith({
+            formatterPreset: 'compact',
+            formatterKeywordCase: 'lower',
+            formatterFunctionCase: 'lower',
+            formatterIndentStyle: 'standard',
+            formatterTabWidth: 2,
+            formatterUseTabs: false,
+            formatterLinesBetweenQueries: 0,
+            formatterDenseOperators: true,
+            formatterInsertSemicolons: true,
+            formatterQualifyIdentifiers: false,
+            formatterExpandStar: true,
+        });
+        expect(updateSetting).not.toHaveBeenCalled();
+        chooseSpy.mockRestore();
+        readSpy.mockRestore();
+    });
+
+    it('reports persistence errors when importing SQL format style fails', async () => {
+        const platform = usePlatformCapabilities();
+        const json = exportSqlFormatStyleJson({
+            preset: 'compact',
+            options: SQL_FORMAT_PRESETS.compact,
+            postActions: {
+                insertSemicolons: true,
+                qualifyIdentifiers: false,
+                expandStar: true,
+            },
+        });
+        const chooseSpy = vi
+            .spyOn(platform, 'chooseInputFile')
+            .mockResolvedValueOnce({name: 'style.json', reference: 'ref-1'});
+        const readSpy = vi
+            .spyOn(platform, 'readInputFile')
+            .mockResolvedValueOnce(new TextEncoder().encode(json));
+        updateAppSettings.mockRejectedValueOnce(new Error('disk full'));
 
         const user = userEvent.setup();
         render(

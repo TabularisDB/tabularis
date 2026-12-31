@@ -1,10 +1,12 @@
-import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
+import {describe, it, expect, vi, beforeEach, afterEach, type Mock} from 'vitest';
 import {render, screen, fireEvent, act, waitFor} from '@testing-library/react';
 import {SqlEditorWrapper} from '@/components/ui/SqlEditorWrapper';
 import {flushPendingEditorChanges} from '@/utils/pendingEditorChanges';
 import {SettingsContext, DEFAULT_SETTINGS} from '@/contexts/SettingsContext';
 import {CommandPaletteDispatchContext} from '@/contexts/CommandPaletteContext';
+import {ToastContext} from '@/contexts/ToastContext';
 import type {ReactNode} from 'react';
+import type * as Monaco from 'monaco-editor';
 
 interface MonacoEditorMockProps {
     onChange?: (value: string) => void;
@@ -152,7 +154,10 @@ vi.mock('monaco-editor', () => ({
 const settingsValue = {
     settings: DEFAULT_SETTINGS,
     updateSetting: vi.fn(),
+    updateSettings: vi.fn(),
     isLoading: false,
+    isLanguageReady: true,
+    isLanguageSettled: true,
 };
 
 const wrapper = ({children}: {children: ReactNode}) => (
@@ -188,12 +193,14 @@ describe('SqlEditorWrapper', () => {
 
     const mountCapturedEditor = () => {
         const keyDownHandlers: Array<(event: MonacoKeyDownEventMock) => void> = [];
-        const addAction = vi.fn();
+        const addAction = vi.fn().mockImplementation(() => ({dispose: vi.fn()}));
+        const onDidDispose = vi.fn();
         const addCommand = vi.fn();
         const trigger = vi.fn();
         const editor = {
             addAction,
             addCommand,
+            onDidDispose,
             dispose: vi.fn(),
             getContribution: vi.fn(() => null),
             getModel: vi.fn(() => null),
@@ -210,15 +217,49 @@ describe('SqlEditorWrapper', () => {
         };
         const monaco = {
             KeyMod: {CtrlCmd: 1, Shift: 2, Alt: 4},
-            KeyCode: {KeyX: 8, KeyC: 16, KeyV: 32, Enter: 64, KeyF: 128, KeyA: 256},
+            languages: {registerRenameProvider: vi.fn(() => ({dispose: vi.fn()}))},
+            KeyCode: {KeyX: 8, KeyC: 16, KeyV: 32, Enter: 64, KeyF: 128, KeyA: 256, F2: 512},
         };
 
         act(() => {
             monacoRenderState.onMount?.(editor, monaco);
         });
 
-        return {addAction, addCommand, keyDownHandlers, trigger};
+        return {addAction, addCommand, onDidDispose, keyDownHandlers, trigger, editor, monaco};
     };
+
+    it('scopes both run shortcuts to the mounted editor and releases them on disposal', () => {
+        const onRunAll = vi.fn();
+        render(
+            <SqlEditorWrapper
+                initialValue=""
+                onChange={mockOnChange}
+                onRun={mockOnRun}
+                onRunAll={onRunAll}
+            />,
+            {wrapper},
+        );
+        const {addAction, addCommand, onDidDispose} = mountCapturedEditor();
+        const bindings = [
+            {binding: 1 | 64, label: 'sidebar.runQuery'},
+            {binding: 1 | 2 | 64, label: 'editor.runAll'},
+        ];
+        const actions = addAction.mock.calls.map(([action]) => action);
+        const indices = bindings.map(({binding, label}) => {
+            expect(addCommand.mock.calls.some(([key]) => key === binding)).toBe(false);
+            const index = actions.findIndex((action) => action.keybindings?.includes(binding));
+            expect(index).toBeGreaterThanOrEqual(0);
+            expect(actions[index].label).toBe(label);
+            actions[index].run();
+            return index;
+        });
+        expect(mockOnRun).toHaveBeenCalledTimes(1);
+        expect(onRunAll).toHaveBeenCalledTimes(1);
+        onDidDispose.mock.calls[0][0]();
+        for (const index of indices) {
+            expect(addAction.mock.results[index].value.dispose).toHaveBeenCalledOnce();
+        }
+    });
 
     describe('Select current statement', () => {
         const registerAction = (dialect = 'postgres') => {
@@ -716,6 +757,158 @@ describe('SqlEditorWrapper', () => {
         ed.executeEdits.mockClear();
         action.run(ed);
         expect(ed.executeEdits).not.toHaveBeenCalled();
+    });
+
+    it('registers the SQL actions, which say when they have nothing to do', async () => {
+        const showToast = vi.fn();
+        render(
+            <ToastContext.Provider value={{showToast}}>
+                <SqlEditorWrapper
+                    initialValue=""
+                    onChange={mockOnChange}
+                    onRun={mockOnRun}
+                    dialect="mysql"
+                />
+            </ToastContext.Provider>,
+            {wrapper},
+        );
+        const {addAction} = mountCapturedEditor();
+        const actions = addAction.mock.calls.map(
+            ([descriptor]) =>
+                descriptor as {id: string; label: string; run: (ed: unknown) => unknown},
+        );
+        const expand = actions.find((a) => a.id === 'tabularis.expandWildcards');
+        const insert = actions.find((a) => a.id === 'tabularis.insertSemicolons');
+        expect(expand?.label).toBe('editor.expandWildcards');
+        expect(insert?.label).toBe('editor.insertSemicolons');
+        if (!expand || !insert) throw new Error('SQL actions were not registered');
+
+        const sql = 'SELECT 1;\nSELECT * FROM users';
+        const executeEdits = vi.fn(() => true);
+        const ed = {
+            getModel: () => ({
+                getValue: () => sql,
+                getVersionId: () => 1,
+                getPositionAt: (offset: number) => ({lineNumber: 1, column: offset + 1}),
+            }),
+            getSelection: () => null,
+            pushUndoStop: vi.fn(),
+            executeEdits,
+        };
+        // No connection metadata: the expand action leaves the text alone.
+        await expand.run(ed);
+        expect(executeEdits).not.toHaveBeenCalled();
+        expect(showToast).toHaveBeenCalledWith('editor.expandWildcardsNothing');
+
+        insert.run(ed);
+        expect(executeEdits).toHaveBeenCalledWith('tabularis.insertSemicolons', [
+            {
+                range: {startLineNumber: 1, startColumn: 30, endLineNumber: 1, endColumn: 30},
+                text: ';',
+            },
+        ]);
+        expect(showToast).not.toHaveBeenCalledWith('editor.insertSemicolonsNothing');
+
+        const done = {...ed, getModel: () => ({...ed.getModel(), getValue: () => 'SELECT 1;'})};
+        insert.run(done);
+        expect(showToast).toHaveBeenCalledWith('editor.insertSemicolonsNothing');
+    });
+
+    it('registers qualify and rename alias, with F2 running Monaco rename on its own model', async () => {
+        const showToast = vi.fn();
+        render(
+            <ToastContext.Provider value={{showToast}}>
+                <SqlEditorWrapper
+                    initialValue=""
+                    onChange={mockOnChange}
+                    onRun={mockOnRun}
+                    dialect="mysql"
+                />
+            </ToastContext.Provider>,
+            {wrapper},
+        );
+        const {addAction, editor, monaco} = mountCapturedEditor();
+        const actions = addAction.mock.calls.map(
+            ([descriptor]) =>
+                descriptor as {
+                    id: string;
+                    label: string;
+                    keybindings?: number[];
+                    run: (ed: unknown) => unknown;
+                },
+        );
+        const qualify = actions.find((a) => a.id === 'tabularis.qualifyObjectNames');
+        const rename = actions.find((a) => a.id === 'tabularis.renameAlias');
+        expect(qualify?.label).toBe('editor.qualifyObjectNames');
+        expect(rename).toMatchObject({label: 'editor.renameAlias', keybindings: [512]});
+        if (!qualify || !rename) throw new Error('SQL actions were not registered');
+
+        // No connection metadata: qualify leaves the text alone.
+        const executeEdits = vi.fn();
+        await qualify.run({
+            getModel: () => ({getValue: () => 'SELECT id FROM users', getVersionId: () => 1}),
+            getSelection: () => null,
+            executeEdits,
+        });
+        expect(executeEdits).not.toHaveBeenCalled();
+        expect(showToast).toHaveBeenCalledWith('editor.qualifyObjectNamesNothing');
+
+        const run = vi.fn();
+        const getAction = vi.fn(() => ({run}));
+        rename.run({getAction});
+        expect(getAction).toHaveBeenCalledWith('editor.action.rename');
+        expect(run).toHaveBeenCalledOnce();
+
+        const register = monaco.languages.registerRenameProvider;
+        expect(register).toHaveBeenCalledWith('sql', expect.any(Object));
+        const disposers = editor.onDidDispose.mock.calls as unknown as Array<[() => void]>;
+        for (const [dispose] of disposers) dispose();
+        expect(register.mock.results[0].value.dispose).toHaveBeenCalledOnce();
+    });
+
+    // Standalone Monaco only logs a rejectReason from provideRenameEdits.
+    it('shows a toast when the F2 rename refuses the new name', () => {
+        const showToast = vi.fn();
+        render(
+            <ToastContext.Provider value={{showToast}}>
+                <SqlEditorWrapper
+                    initialValue=""
+                    onChange={mockOnChange}
+                    onRun={mockOnRun}
+                    dialect="mysql"
+                />
+            </ToastContext.Provider>,
+            {wrapper},
+        );
+        const {editor, monaco} = mountCapturedEditor();
+        const sql = 'SELECT o.id FROM orders o JOIN users u ON true';
+        const model = {
+            uri: {path: 'inmemory://1'},
+            getValue: () => sql,
+            getVersionId: () => 1,
+            getOffsetAt: ({column}: {column: number}) => column - 1,
+            getPositionAt: (offset: number) => ({lineNumber: 1, column: offset + 1}),
+        };
+        editor.getModel.mockReturnValue(model as never);
+        const register = monaco.languages.registerRenameProvider as unknown as Mock<
+            (language: string, provider: Monaco.languages.RenameProvider) => unknown
+        >;
+        const provider = register.mock.calls[0][1];
+        const rename = (newName: string) =>
+            provider.provideRenameEdits(
+                model as unknown as Monaco.editor.ITextModel,
+                {lineNumber: 1, column: 8} as Monaco.Position,
+                newName,
+                {} as Monaco.CancellationToken,
+            );
+
+        expect(rename('u')).toMatchObject({edits: []});
+        expect(showToast).toHaveBeenCalledWith('editor.renameAliasNameTaken');
+        rename('""');
+        expect(showToast).toHaveBeenCalledWith('editor.renameAliasInvalidName');
+        showToast.mockClear();
+        rename('ord');
+        expect(showToast).not.toHaveBeenCalled();
     });
 
     it('renders with initial value', () => {
@@ -1347,7 +1540,10 @@ describe('SqlEditorWrapper', () => {
             const ctx = {
                 settings: {...DEFAULT_SETTINGS, editorVimMode},
                 updateSetting: vi.fn(),
+                updateSettings: vi.fn(),
                 isLoading: false,
+                isLanguageReady: true,
+                isLanguageSettled: true,
             };
             const localWrapper = ({children}: {children: ReactNode}) => (
                 <SettingsContext.Provider value={ctx}>
@@ -1392,7 +1588,10 @@ describe('SqlEditorWrapper', () => {
                     value={{
                         settings: {...DEFAULT_SETTINGS, editorVimMode: false},
                         updateSetting: vi.fn(),
+                        updateSettings: vi.fn(),
                         isLoading: false,
+                        isLanguageReady: true,
+                        isLanguageSettled: true,
                     }}
                 >
                     <SqlEditorWrapper
@@ -1438,7 +1637,7 @@ describe('SqlEditorWrapper', () => {
 
             // preventDefault makes monaco-vim skip the event; propagation must
             // continue so Monaco's container-level dispatch still runs the
-            // addCommand handler that executes the query.
+            // editor action that executes the query.
             expect(runEvent.preventDefault).toHaveBeenCalledOnce();
             expect(runEvent.stopPropagation).not.toHaveBeenCalled();
 
@@ -1458,7 +1657,10 @@ describe('SqlEditorWrapper', () => {
             const ctx = {
                 settings: {...DEFAULT_SETTINGS, editorAcceptSuggestionOnEnter},
                 updateSetting: vi.fn(),
+                updateSettings: vi.fn(),
                 isLoading: false,
+                isLanguageReady: true,
+                isLanguageSettled: true,
             };
             const localWrapper = ({children}: {children: ReactNode}) => (
                 <SettingsContext.Provider value={ctx}>
@@ -1518,9 +1720,11 @@ describe('SqlEditorWrapper debounced value sync', () => {
         let value = initial;
         const editor = {
             addAction: vi.fn(),
+            onDidDispose: vi.fn(),
             addCommand: vi.fn(),
             dispose: vi.fn(),
             getContribution: vi.fn(() => null),
+            onDidDispose: vi.fn(),
             getModel: vi.fn(() => null),
             onKeyDown: vi.fn(),
             trigger: vi.fn(),
@@ -1535,6 +1739,7 @@ describe('SqlEditorWrapper debounced value sync', () => {
         };
         monacoRenderState.onMount?.(editor, {
             KeyMod: {CtrlCmd: 1, Shift: 2, Alt: 4},
+            languages: {registerRenameProvider: vi.fn(() => ({dispose: vi.fn()}))},
             KeyCode: {KeyX: 8, KeyC: 16, KeyV: 32, Enter: 64, KeyF: 128, KeyA: 256},
         });
         // Simulates the user typing: Monaco already holds the new text when it
@@ -1750,9 +1955,11 @@ describe('SqlEditorWrapper cursor status (#1396)', () => {
             });
         const editor = {
             addAction: vi.fn(),
+            onDidDispose: vi.fn(),
             addCommand: vi.fn(),
             dispose: vi.fn(),
             getContribution: vi.fn(() => null),
+            onDidDispose: vi.fn(),
             getModel: () => model,
             getPosition: () => position,
             getSelections: () =>
@@ -1772,6 +1979,7 @@ describe('SqlEditorWrapper cursor status (#1396)', () => {
         };
         const monaco = {
             KeyMod: {CtrlCmd: 1, Shift: 2, Alt: 4},
+            languages: {registerRenameProvider: vi.fn(() => ({dispose: vi.fn()}))},
             KeyCode: {KeyX: 8, KeyC: 16, KeyV: 32, Enter: 64, KeyF: 128, KeyA: 256},
         };
         act(() => {
@@ -1996,10 +2204,12 @@ describe('SqlEditorWrapper statement outline (#1867)', () => {
         };
         const editor = {
             addAction: vi.fn(),
+            onDidDispose: vi.fn(),
             addCommand: vi.fn(),
             dispose: vi.fn(),
             focus: vi.fn(),
             getContribution: vi.fn(() => null),
+            onDidDispose: vi.fn(),
             getModel: () => model,
             getPosition: () => caret,
             getSelection: () => null,
@@ -2021,6 +2231,7 @@ describe('SqlEditorWrapper statement outline (#1867)', () => {
         };
         const monaco = {
             KeyMod: {CtrlCmd: 1, Shift: 2, Alt: 4},
+            languages: {registerRenameProvider: vi.fn(() => ({dispose: vi.fn()}))},
             KeyCode: {KeyX: 8, KeyC: 16, KeyV: 32, Enter: 64, KeyF: 128, KeyA: 256},
             // Used by the current-statement highlight once a dialect is set.
             Range: vi.fn(),
@@ -2221,10 +2432,12 @@ describe('SqlEditorWrapper statement outline when the editor stops being active 
         };
         const editor = {
             addAction: vi.fn(),
+            onDidDispose: vi.fn(),
             addCommand: vi.fn(),
             dispose: vi.fn(),
             focus: vi.fn(),
             getContribution: vi.fn(() => null),
+            onDidDispose: vi.fn(),
             getModel: () => model,
             getPosition: () => ({lineNumber: 1, column: 1}),
             getSelection: () => null,
@@ -2241,6 +2454,7 @@ describe('SqlEditorWrapper statement outline when the editor stops being active 
         };
         const monaco = {
             KeyMod: {CtrlCmd: 1, Shift: 2, Alt: 4},
+            languages: {registerRenameProvider: vi.fn(() => ({dispose: vi.fn()}))},
             KeyCode: {KeyX: 8, KeyC: 16, KeyV: 32, Enter: 64, KeyF: 128, KeyA: 256},
         };
         act(() => {
@@ -2293,6 +2507,7 @@ describe('SqlEditorWrapper Format SQL with AppSettings and formatMetadata', () =
                         formatterInsertSemicolons: true,
                     },
                     updateSetting: vi.fn(),
+                    updateSettings: vi.fn(),
                     isLoading: false,
                     isLanguageReady: true,
                     isLanguageSettled: true,
@@ -2336,12 +2551,14 @@ describe('SqlEditorWrapper Format SQL with AppSettings and formatMetadata', () =
         };
         const editor = {
             addAction,
+            onDidDispose: vi.fn(),
             addCommand: vi.fn(),
             dispose: vi.fn(),
             focus: vi.fn(),
             executeEdits,
             pushUndoStop: vi.fn(),
             getContribution: vi.fn(() => null),
+            onDidDispose: vi.fn(),
             getModel: () => model,
             getPosition: () => ({lineNumber: 1, column: 1}),
             setPosition: vi.fn(),
@@ -2356,6 +2573,7 @@ describe('SqlEditorWrapper Format SQL with AppSettings and formatMetadata', () =
         };
         const monaco = {
             KeyMod: {CtrlCmd: 1, Shift: 2, Alt: 4},
+            languages: {registerRenameProvider: vi.fn(() => ({dispose: vi.fn()}))},
             KeyCode: {KeyX: 8, KeyC: 16, KeyV: 32, Enter: 64, KeyF: 128, KeyA: 256},
             Range: class {
                 constructor(
@@ -2381,5 +2599,85 @@ describe('SqlEditorWrapper Format SQL with AppSettings and formatMetadata', () =
         expect(currentValue).toContain('[First Name]');
         expect(currentValue).toContain('[order]');
         expect(currentValue.trimEnd().endsWith(';')).toBe(true);
+    });
+});
+
+describe('SqlEditorWrapper SQL smells', () => {
+    const mountWithSmells = (smells: boolean, sqlSmellsEnabled: boolean) => {
+        monacoRenderState.onMount = undefined;
+        const sql = 'SELECT * FROM users;';
+        const smellsWrapper = ({children}: {children: ReactNode}) => (
+            <SettingsContext.Provider
+                value={{...settingsValue, settings: {...DEFAULT_SETTINGS, sqlSmellsEnabled}}}
+            >
+                {children}
+            </SettingsContext.Provider>
+        );
+        render(
+            <SqlEditorWrapper
+                initialValue={sql}
+                dialect="postgres"
+                smells={smells}
+                onChange={vi.fn()}
+                onRun={vi.fn()}
+            />,
+            {wrapper: smellsWrapper},
+        );
+        const model = {
+            getValue: () => sql,
+            getVersionId: () => 1,
+            getLanguageId: () => 'sql',
+            getPositionAt: (offset: number) => ({lineNumber: 1, column: offset + 1}),
+            onDidChangeContent: vi.fn(() => ({dispose: vi.fn()})),
+            isDisposed: () => false,
+        };
+        const editor = {
+            addAction: vi.fn(),
+            addCommand: vi.fn(),
+            onDidDispose: vi.fn(),
+            dispose: vi.fn(),
+            getContribution: vi.fn(() => null),
+            getModel: () => model,
+            getPosition: () => null,
+            getSelection: () => null,
+            createDecorationsCollection: vi.fn(() => ({clear: vi.fn(), set: vi.fn()})),
+            onDidChangeCursorSelection: vi.fn(() => ({dispose: vi.fn()})),
+            onDidChangeModelContent: vi.fn(() => ({dispose: vi.fn()})),
+            onDidChangeModel: vi.fn(() => ({dispose: vi.fn()})),
+            onKeyDown: vi.fn(() => ({dispose: vi.fn()})),
+        };
+        const setModelMarkers = vi.fn();
+        const registerCodeActionProvider = vi.fn(() => ({dispose: vi.fn()}));
+        const monaco = {
+            KeyMod: {CtrlCmd: 1, Shift: 2, Alt: 4},
+            KeyCode: {KeyX: 8, KeyC: 16, KeyV: 32, Enter: 64, KeyF: 128, KeyA: 256},
+            MarkerSeverity: {Error: 8, Warning: 4, Info: 2},
+            editor: {setModelMarkers, registerCommand: vi.fn(() => ({dispose: vi.fn()}))},
+            languages: {
+                registerCodeActionProvider,
+                registerRenameProvider: vi.fn(() => ({dispose: vi.fn()})),
+            },
+        };
+        act(() => {
+            monacoRenderState.onMount?.(editor, monaco);
+        });
+        return {setModelMarkers, registerCodeActionProvider};
+    };
+
+    it('marks smells and offers quick-fixes when the prop and the setting are on', () => {
+        const {setModelMarkers, registerCodeActionProvider} = mountWithSmells(true, true);
+        expect(setModelMarkers).toHaveBeenCalledWith(expect.anything(), 'tabularis-sql-smells', [
+            expect.objectContaining({code: 'selectStar', startColumn: 8, endColumn: 9}),
+        ]);
+        expect(registerCodeActionProvider).toHaveBeenCalledWith('sql', expect.anything());
+    });
+
+    it.each([
+        [false, true],
+        [true, false],
+    ])('stays off with smells=%s and the setting %s', (smells, enabled) => {
+        const {setModelMarkers, registerCodeActionProvider} = mountWithSmells(smells, enabled);
+        expect(setModelMarkers).not.toHaveBeenCalled();
+        expect(registerCodeActionProvider).not.toHaveBeenCalled();
     });
 });

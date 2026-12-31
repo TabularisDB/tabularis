@@ -460,6 +460,8 @@ fn config_merge_keeps_plugin_timeouts_and_query_notifications() {
             notify_long_queries: Some(true),
             notify_long_queries_threshold_sec: Some(30),
             sql_diagnostics_enabled: Some(true),
+            sql_smells_enabled: Some(true),
+            sql_smells_disabled_rules: Some(vec!["selectStar".to_string()]),
             ..Default::default()
         },
     );
@@ -467,6 +469,11 @@ fn config_merge_keeps_plugin_timeouts_and_query_notifications() {
     assert_eq!(config.notify_long_queries, Some(true));
     assert_eq!(config.notify_long_queries_threshold_sec, Some(30));
     assert_eq!(config.sql_diagnostics_enabled, Some(true));
+    assert_eq!(config.sql_smells_enabled, Some(true));
+    assert_eq!(
+        config.sql_smells_disabled_rules,
+        Some(vec!["selectStar".to_string()])
+    );
 }
 
 #[test]
@@ -555,6 +562,38 @@ fn database_backup_plan_survives_unrelated_config_updates() {
     )
     .unwrap();
     assert_eq!(load_config(&runtime).database_backup_plan, Some(plan));
+}
+
+#[test]
+fn switching_mcp_off_and_on_keeps_the_access_rules() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path());
+    let rules = serde_json::json!({
+        "mcpDisabledDefault": true,
+        "mcpDisabledConnections": ["prod"],
+        "mcpAllowedConnections": ["staging"],
+        "mcpReadonlyDefault": true,
+        "mcpReadonlyConnections": ["local"],
+        "mcpApprovalMode": "all",
+    });
+    save_config(&runtime, serde_json::from_value(rules.clone()).unwrap()).unwrap();
+    assert_eq!(load_config(&runtime).mcp_enabled, None);
+
+    for enabled in [false, true] {
+        save_config(
+            &runtime,
+            AppConfig {
+                mcp_enabled: Some(enabled),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let saved = serde_json::to_value(load_config(&runtime)).unwrap();
+        assert_eq!(saved["mcpEnabled"], enabled);
+        for (key, value) in rules.as_object().unwrap() {
+            assert_eq!(&saved[key], value, "{key}");
+        }
+    }
 }
 
 #[test]

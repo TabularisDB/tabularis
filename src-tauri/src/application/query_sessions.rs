@@ -131,6 +131,12 @@ pub fn register(
     let kind = OperationKind::Run {
         manual_commit: mode,
     };
+    // A fallback batch can depend on a property set by an earlier statement.
+    // Do not let another run on this tab change it between those statements.
+    let capabilities = &session.driver.manifest().capabilities;
+    if session.runs > 0 && capabilities.readonly && capabilities.readonly_session_properties {
+        return Err(STATEMENT_RUNNING.to_string());
+    }
     let run = operation::start(&key, session, kind)?;
     session.manual_commit = mode;
     session.last_activity = Instant::now();

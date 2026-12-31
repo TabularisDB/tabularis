@@ -847,6 +847,7 @@ fn registers_ai_commands_with_explicit_authorization() {
         "list_pending_approvals",
         "decide_pending_approval",
         "preview_pending_approval",
+        "undo_ai_write",
     ] {
         let command = RpcCommand::parse(name).unwrap_or_else(|| panic!("missing {name}"));
         assert_eq!(
@@ -1864,6 +1865,10 @@ async fn routes_ai_commands_through_the_shared_application_api() {
         (
             "preview_pending_approval",
             serde_json::json!({"approvalId": "approval-1", "editedQuery": "DELETE FROM t"}),
+        ),
+        (
+            "undo_ai_write",
+            serde_json::json!({"eventId": "0f8fad5b-d9cb-469f-a165-70867728950e"}),
         ),
     ];
 
