@@ -23,6 +23,7 @@ import {
     suggestColumnGenerator,
     type ColumnGeneratorConfig,
     type GeneratorKind,
+    type RowidColumn,
     type UniqueKey,
 } from '@/utils/testRowGenerator';
 
@@ -95,7 +96,7 @@ export const GenerateTestRowsModal = ({
     const [error, setError] = useState('');
     const [uniqueKeys, setUniqueKeys] = useState<UniqueKey[]>([]);
     /** The SQLite rowid column left to SQLite, if any. */
-    const [rowidColumn, setRowidColumn] = useState<string | null>(null);
+    const [rowidColumn, setRowidColumn] = useState<RowidColumn | null>(null);
     const [repeatedKeyError, setRepeatedKeyError] = useState<{
         message: string;
         settings: unknown;
@@ -228,7 +229,8 @@ export const GenerateTestRowsModal = ({
             setSampledFkColumns(okColumns);
             const tableColumns = markSqliteRowidColumn(cols, indexes, fks, driverRef);
             // The marked rowid is the one column the call replaced.
-            const rowid = tableColumns.find((col, i) => col !== cols[i])?.name ?? null;
+            const marked = tableColumns.find((col, i) => col !== cols[i]);
+            const rowid = marked ? {name: marked.name, nullable: marked.is_nullable} : null;
             setRowidColumn(rowid);
             setUniqueKeys(findUniqueKeys(tableColumns, indexes ?? []));
             setColumnConfigs(
@@ -259,7 +261,7 @@ export const GenerateTestRowsModal = ({
     const updateConfig = useCallback(
         (columnName: string, patch: Partial<ColumnGeneratorConfig>) => {
             // Once the user edits the rowid's own generator, it stays as set.
-            const rowidEdited = columnName === rowidColumn;
+            const rowidEdited = columnName === rowidColumn?.name;
             if (rowidEdited) setRowidColumn(null);
             setColumnConfigs((prev) =>
                 keepRowidInserted(

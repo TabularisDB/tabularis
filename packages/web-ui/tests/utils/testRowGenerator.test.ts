@@ -769,19 +769,41 @@ describe('testRowGenerator', () => {
                 cfg.columnName === 'sku' ? {...cfg, kind: 'skip' as const} : cfg,
             );
             const kindsOf = (list: ColumnGeneratorConfig[]) => list.map((cfg) => cfg.kind);
+            const idRowid = {name: 'id', nullable: true};
 
-            expect(kindsOf(keepRowidInserted(configs, 'id'))).toEqual(['skip', 'text']);
+            expect(kindsOf(keepRowidInserted(configs, idRowid))).toEqual(['skip', 'text']);
             // An INSERT needs one column, so the rowid takes values again.
-            expect(kindsOf(keepRowidInserted(skipSku, 'id'))).toEqual(['integer', 'skip']);
+            expect(kindsOf(keepRowidInserted(skipSku, idRowid))).toEqual(['integer', 'skip']);
             expect(kindsOf(keepRowidInserted(skipSku, null))).toEqual(['skip', 'skip']);
             // Inserting sku again leaves the rowid to SQLite again.
-            const insertSku = keepRowidInserted(skipSku, 'id').map((cfg) =>
+            const insertSku = keepRowidInserted(skipSku, idRowid).map((cfg) =>
                 cfg.columnName === 'sku' ? {...cfg, kind: 'text' as const} : cfg,
             );
-            const skipped = keepRowidInserted(insertSku, 'id');
+            const skipped = keepRowidInserted(insertSku, idRowid);
             expect(kindsOf(skipped)).toEqual(['skip', 'text']);
             // Integer range picked later by the user gives values, not only NULLs.
             expect(skipped[0].nullRatio).toBe(0);
+        });
+
+        it('gives a NOT NULL rowid back its nullability when it goes back to Skip', () => {
+            const id = column('id', 'INTEGER', {is_pk: true, is_nullable: false});
+            const rowid = {name: 'id', nullable: false};
+            const configs = markSqliteRowidColumn([id, sku], [], [], 'sqlite').map((col) =>
+                suggestColumnGenerator(col),
+            );
+            const skipSku = configs.map((cfg) =>
+                cfg.columnName === 'sku' ? {...cfg, kind: 'skip' as const} : cfg,
+            );
+            const onlyNulls = keepRowidInserted(skipSku, rowid);
+            expect(onlyNulls[0]).toMatchObject({nullable: true, nullRatio: 100});
+            const insertSku = onlyNulls.map((cfg) =>
+                cfg.columnName === 'sku' ? {...cfg, kind: 'text' as const} : cfg,
+            );
+            expect(keepRowidInserted(insertSku, rowid)[0]).toMatchObject({
+                kind: 'skip',
+                nullable: false,
+                nullRatio: 0,
+            });
         });
 
         it('keeps a rowid whose column name is empty', () => {
@@ -793,7 +815,7 @@ describe('testRowGenerator', () => {
             );
             const configs = keepRowidInserted(
                 marked.map((col) => suggestColumnGenerator(col)),
-                '',
+                {name: '', nullable: true},
             );
             expect(configs[0]).toMatchObject({kind: 'integer', nullRatio: 100});
         });
@@ -809,7 +831,7 @@ describe('testRowGenerator', () => {
                         ...suggestColumnGenerator(col),
                         ...(col.name === 'sku' ? {kind: 'skip' as const} : {}),
                     })),
-                    'id',
+                    {name: 'id', nullable: false},
                 );
                 expect(configs[0]).toMatchObject({kind: 'integer', nullable: true, nullRatio: 100});
                 for (let seed = 1; seed <= 20; seed += 1) {
