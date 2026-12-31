@@ -175,6 +175,18 @@ fn a_modified_file_is_replaced_only_with_the_digest_that_was_shown() {
 }
 
 #[test]
+fn a_save_during_replacement_is_not_overwritten() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("SKILL.md");
+    write(&path, "saved just now");
+
+    let written = write_skill(&path, BUNDLED, Some(&digest(b"what was shown"))).unwrap();
+    assert!(!written);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "saved just now");
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+}
+
+#[test]
 fn rejects_unknown_clients_and_bad_project_folders() {
     let directory = TempDir::new().unwrap();
     let home = home(&directory);

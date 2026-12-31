@@ -253,22 +253,24 @@ pub fn install(
     let (target, path) = locate(home, request, bundled)?;
     let replace = match target.state {
         SkillState::Current => return Ok(result(SkillOutcome::Unchanged, target)),
-        SkillState::Missing => false,
+        SkillState::Missing => None,
         SkillState::Different => {
-            if replace_digest.is_none() || replace_digest != target.existing_digest.as_deref() {
+            let Some(approved) =
+                replace_digest.filter(|digest| Some(*digest) == target.existing_digest.as_deref())
+            else {
                 return Ok(result(SkillOutcome::Conflict, target));
-            }
-            true
+            };
+            Some(approved)
         }
     };
 
     if !write_skill(&path, bundled, replace)? {
-        // Another program created the file after it was inspected.
+        // Another program wrote the file after it was inspected.
         let target = inspect(home, request, bundled)?;
         return Ok(result(SkillOutcome::Conflict, target));
     }
 
-    let outcome = if replace {
+    let outcome = if replace.is_some() {
         SkillOutcome::Replaced
     } else {
         SkillOutcome::Installed
@@ -281,8 +283,9 @@ fn result(outcome: SkillOutcome, target: SkillTarget) -> SkillInstallResult {
 }
 
 /// Writes through a temporary file so a failure never leaves half a skill.
-/// Returns `false` if a new file was expected but one is already there.
-fn write_skill(path: &Path, content: &str, replace: bool) -> Result<bool, String> {
+/// Returns `false`, writing nothing, if the file is not the expected one: there
+/// already when a new one was wanted, or changed from the `replace` digest.
+fn write_skill(path: &Path, content: &str, replace: Option<&str>) -> Result<bool, String> {
     let failed = |error: std::io::Error| format!("Failed to write {}: {error}", path.display());
     let parent = path
         .parent()
@@ -292,9 +295,13 @@ fn write_skill(path: &Path, content: &str, replace: bool) -> Result<bool, String
     let mut file = tempfile::NamedTempFile::new_in(parent).map_err(failed)?;
     file.write_all(content.as_bytes()).map_err(failed)?;
     file.as_file().sync_all().map_err(failed)?;
-    set_permissions(file.path(), replace.then_some(path)).map_err(failed)?;
+    set_permissions(file.path(), replace.and(Some(path))).map_err(failed)?;
 
-    if replace {
+    if let Some(approved) = replace {
+        // Checked again right before the rename, to catch an editor's save.
+        if !read_skill(path).is_ok_and(|bytes| digest(&bytes) == approved) {
+            return Ok(false);
+        }
         file.persist(path).map_err(|error| failed(error.error))?;
         return Ok(true);
     }
