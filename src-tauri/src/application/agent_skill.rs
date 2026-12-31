@@ -1,0 +1,282 @@
+//! Installs the bundled `tabularis-database` agent skill into the folder a
+//! coding agent reads it from. Only `SKILL.md` is ever written, and nothing
+//! here touches MCP configuration or connection access.
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::ffi::OsString;
+use std::fs;
+use std::io::{ErrorKind, Write};
+use std::path::{Component, Path, PathBuf};
+
+#[cfg(test)]
+mod tests;
+
+const SKILL_DIR: &str = "tabularis-database";
+const SKILL_FILE: &str = "SKILL.md";
+
+/// Whether the skill is installed for every project or for one project folder.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum SkillScope {
+    User,
+    Project,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SkillState {
+    Missing,
+    /// Same content as the bundled skill, ignoring line endings.
+    Current,
+    /// A file is there with other content: edited, or from another version.
+    Different,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SkillTarget {
+    pub destination: String,
+    /// Where the write really lands when a symlink is on the way.
+    pub linked_to: Option<String>,
+    pub state: SkillState,
+    /// Hash of the existing file, sent back to confirm replacing that content.
+    pub existing_digest: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SkillOutcome {
+    Installed,
+    Unchanged,
+    Replaced,
+    /// Nothing was written: the existing file needs an explicit decision.
+    Conflict,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SkillInstallResult {
+    pub outcome: SkillOutcome,
+    pub target: SkillTarget,
+}
+
+/// The directories user-level destinations are built from.
+#[derive(Clone, Debug)]
+pub struct SkillHome {
+    pub home: PathBuf,
+    /// `CLAUDE_CONFIG_DIR`, which replaces `~/.claude` when set.
+    pub claude_config_dir: Option<PathBuf>,
+}
+
+impl SkillHome {
+    pub fn from_env(home: PathBuf, claude_config_dir: Option<OsString>) -> Self {
+        Self {
+            home,
+            claude_config_dir: claude_config_dir
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute()),
+        }
+    }
+}
+
+/// The Snap package gets its own home folder and cannot write dot folders in
+/// the real one, so a user-level skill would land where no agent reads it.
+pub fn check_sandbox(snap_name: Option<OsString>, scope: SkillScope) -> Result<(), String> {
+    if scope == SkillScope::User && snap_name.is_some_and(|name| name == "tabularis") {
+        return Err(
+            "The Snap package cannot install skills in your home folder. Use the command below."
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+pub struct SkillRequest<'a> {
+    pub client_id: &'a str,
+    pub scope: SkillScope,
+    pub project_dir: Option<&'a Path>,
+}
+
+/// Returns the folder the user picked (or already trusts) and the part below
+/// it that the installer is responsible for.
+fn destination(home: &SkillHome, request: &SkillRequest) -> Result<(PathBuf, PathBuf), String> {
+    // https://code.claude.com/docs/en/skills
+    // https://learn.chatgpt.com/docs/build-skills
+    // https://docs.grok.com/build/agents-window/skills (Cursor)
+    let client_dir = match request.client_id {
+        "claude_code" => ".claude",
+        "codex" => ".agents",
+        "cursor" => ".cursor",
+        other => return Err(format!("Skills are not supported for client: {other}")),
+    };
+    let skill = Path::new("skills").join(SKILL_DIR).join(SKILL_FILE);
+
+    match request.scope {
+        SkillScope::User => match &home.claude_config_dir {
+            Some(config_dir) if request.client_id == "claude_code" => {
+                Ok((config_dir.clone(), skill))
+            }
+            _ => Ok((home.home.clone(), Path::new(client_dir).join(skill))),
+        },
+        SkillScope::Project => {
+            let project = request.project_dir.ok_or("Choose a project folder first")?;
+            if !project.is_absolute() || !project.is_dir() {
+                return Err(format!(
+                    "Project folder does not exist: {}",
+                    project.display()
+                ));
+            }
+            Ok((project.to_path_buf(), Path::new(client_dir).join(skill)))
+        }
+    }
+}
+
+/// Resolves symlinks below `base`. `None` when there are none, so the plain
+/// destination is also the real one.
+fn resolve_links(base: &Path, relative: &Path) -> Result<Option<PathBuf>, String> {
+    let mut current = base.to_path_buf();
+    let mut resolved: Option<PathBuf> = None;
+    for component in relative.components() {
+        let Component::Normal(name) = component else {
+            continue;
+        };
+        current.push(name);
+        if let Some(path) = resolved.as_mut() {
+            path.push(name);
+        }
+        let real = resolved.clone().unwrap_or_else(|| current.clone());
+        if fs::symlink_metadata(&real).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+            resolved = Some(fs::canonicalize(&real).map_err(|error| {
+                format!("Failed to follow the link at {}: {error}", real.display())
+            })?);
+        }
+    }
+    Ok(resolved)
+}
+
+fn digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn without_carriage_returns(bytes: &[u8]) -> Vec<u8> {
+    bytes
+        .iter()
+        .copied()
+        .filter(|byte| *byte != b'\r')
+        .collect()
+}
+
+pub fn inspect(
+    home: &SkillHome,
+    request: &SkillRequest,
+    bundled: &str,
+) -> Result<SkillTarget, String> {
+    let (base, relative) = destination(home, request)?;
+    let path = base.join(&relative);
+    let linked_to = resolve_links(&base, &relative)?;
+    let real = linked_to.as_deref().unwrap_or(&path);
+
+    let (state, existing_digest) = match fs::read(real) {
+        Ok(bytes) => {
+            let same =
+                without_carriage_returns(&bytes) == without_carriage_returns(bundled.as_bytes());
+            let state = if same {
+                SkillState::Current
+            } else {
+                SkillState::Different
+            };
+            (state, Some(digest(&bytes)))
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => (SkillState::Missing, None),
+        Err(error) => return Err(format!("Failed to read {}: {error}", path.display())),
+    };
+
+    Ok(SkillTarget {
+        destination: path.to_string_lossy().into_owned(),
+        linked_to: linked_to.map(|path| path.to_string_lossy().into_owned()),
+        state,
+        existing_digest,
+    })
+}
+
+/// Writes the bundled skill. An existing file is only replaced when
+/// `replace_digest` matches its current content.
+pub fn install(
+    home: &SkillHome,
+    request: &SkillRequest,
+    bundled: &str,
+    replace_digest: Option<&str>,
+) -> Result<SkillInstallResult, String> {
+    let target = inspect(home, request, bundled)?;
+    let replace = match target.state {
+        SkillState::Current => return Ok(result(SkillOutcome::Unchanged, target)),
+        SkillState::Missing => false,
+        SkillState::Different => {
+            if replace_digest.is_none() || replace_digest != target.existing_digest.as_deref() {
+                return Ok(result(SkillOutcome::Conflict, target));
+            }
+            true
+        }
+    };
+
+    let path = PathBuf::from(target.linked_to.as_ref().unwrap_or(&target.destination));
+    if !write_skill(&path, bundled, replace)? {
+        // Another program created the file after it was inspected.
+        let target = inspect(home, request, bundled)?;
+        return Ok(result(SkillOutcome::Conflict, target));
+    }
+
+    let outcome = if replace {
+        SkillOutcome::Replaced
+    } else {
+        SkillOutcome::Installed
+    };
+    Ok(result(outcome, inspect(home, request, bundled)?))
+}
+
+fn result(outcome: SkillOutcome, target: SkillTarget) -> SkillInstallResult {
+    SkillInstallResult { outcome, target }
+}
+
+/// Writes through a temporary file so a failure never leaves half a skill.
+/// Returns `false` if a new file was expected but one is already there.
+fn write_skill(path: &Path, content: &str, replace: bool) -> Result<bool, String> {
+    let failed = |error: std::io::Error| format!("Failed to write {}: {error}", path.display());
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("Invalid destination: {}", path.display()))?;
+    fs::create_dir_all(parent).map_err(failed)?;
+
+    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(failed)?;
+    file.write_all(content.as_bytes()).map_err(failed)?;
+    set_permissions(file.path(), replace.then_some(path)).map_err(failed)?;
+
+    if replace {
+        file.persist(path).map_err(|error| failed(error.error))?;
+        return Ok(true);
+    }
+    match file.persist_noclobber(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.error.kind() == ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(failed(error.error)),
+    }
+}
+
+/// Temporary files are owner-only; give the skill the usual file mode, or keep
+/// the mode of the file it replaces.
+#[cfg(unix)]
+fn set_permissions(temporary: &Path, existing: Option<&Path>) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let permissions = match existing {
+        Some(path) => fs::metadata(path)?.permissions(),
+        None => fs::Permissions::from_mode(0o644),
+    };
+    fs::set_permissions(temporary, permissions)
+}
+
+#[cfg(not(unix))]
+fn set_permissions(_temporary: &Path, _existing: Option<&Path>) -> std::io::Result<()> {
+    Ok(())
+}
