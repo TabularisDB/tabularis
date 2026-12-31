@@ -51,9 +51,9 @@ pub mod write_undo;
 pub mod xlsx_import;
 
 pub use access_control::{
-    AccessGrant, AccessGrantKey, AccessGrantStore, AccessScope, AuthenticatedPrincipal,
-    ConnectionAccessTarget, DatabaseCheck, GrantCommitOutcome, GrantFilter, GrantMutationKind,
-    TENANT_ACCESS_DENIED,
+    AccessGrant, AccessGrantKey, AccessGrantStore, AccessGrantSubject, AccessScope,
+    AuthenticatedPrincipal, ConnectionAccessTarget, DatabaseCheck, GrantCommitOutcome, GrantFilter,
+    GrantMutationKind, GrantSubjectType, TENANT_ACCESS_DENIED,
 };
 pub use api::{
     ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel, RequestLease,

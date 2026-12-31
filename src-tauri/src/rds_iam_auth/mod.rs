@@ -343,7 +343,11 @@ impl RdsIamTokenCache {
 
     /// Returns a per-key mutex used to deduplicate concurrent token refreshes
     /// for the same `(session_id, connection_id)`.
-    pub(crate) fn refresh_lock(&self, session_id: Option<Uuid>, connection_id: &str) -> Arc<Mutex<()>> {
+    pub(crate) fn refresh_lock(
+        &self,
+        session_id: Option<Uuid>,
+        connection_id: &str,
+    ) -> Arc<Mutex<()>> {
         self.refresh_locks
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -436,7 +440,10 @@ pub fn iam_token_inputs_changed(previous: &ConnectionParams, next: &ConnectionPa
 /// `true` on an auto-IAM update, superseded pools are closed while the cached
 /// session token stays reusable. Rename-only and tag/appearance edits return
 /// `false`.
-pub fn iam_pool_build_settings_changed(previous: &ConnectionParams, next: &ConnectionParams) -> bool {
+pub fn iam_pool_build_settings_changed(
+    previous: &ConnectionParams,
+    next: &ConnectionParams,
+) -> bool {
     fn norm(value: Option<&str>) -> Option<&str> {
         value.map(str::trim).filter(|s| !s.is_empty())
     }
@@ -578,8 +585,15 @@ pub fn apply_active_session_token(
         },
         |old_token| {
             let conn_id = connection_id.to_string();
+            let tenant_hash = crate::application::access_control::current_tenant_cache_scope()
+                .map(|tenant_id| crate::application::access_control::tenant_scope_hash(&tenant_id));
             crate::async_rt::spawn(async move {
-                crate::pool_manager::close_mysql_pools_for_iam_token(&conn_id, &old_token).await;
+                crate::pool_manager::close_mysql_pools_for_iam_token(
+                    &conn_id,
+                    &old_token,
+                    tenant_hash.as_deref(),
+                )
+                .await;
             });
         },
     )?;

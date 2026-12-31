@@ -664,7 +664,7 @@ pub async fn export_table(
     let task_options = options.clone();
     // The export starts only once it can be cancelled.
     let (registered, wait_for_registration) = tokio::sync::oneshot::channel::<()>();
-    let task = tokio::spawn(async move {
+    let task = crate::application::access_control::spawn_in_tenant_scope(async move {
         let _ = wait_for_registration.await;
         write_table_export(
             &runtime_for_task,
@@ -1155,7 +1155,7 @@ pub async fn import_table(
     let connection_for_task = connection_id.clone();
     let created = CreatedTableSlot::default();
     let created_for_task = created.clone();
-    let task = tokio::spawn(async move {
+    let task = crate::application::access_control::spawn_in_tenant_scope(async move {
         let _claimed = claimed;
         run_table_import(
             &runtime_for_task,
