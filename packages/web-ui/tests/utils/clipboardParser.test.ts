@@ -542,6 +542,50 @@ describe('Header detection heuristic', () => {
 });
 
 describe('reParseWithHeaderOption', () => {
+    it('keeps only the skipped row warning when all rows are empty', () => {
+        const text = ' , \n , ';
+        const original = parseClipboardText(text, 'csv');
+        expect(reParseWithHeaderOption(text, false, original).warnings).toEqual([
+            '2 empty rows skipped',
+        ]);
+    });
+
+    it('uses the current column name for mixed types across repeated header changes', () => {
+        const text = 'item,qty\nABC,7\nDEF,n/a';
+        const original = parseClipboardText(text);
+        expect(original.warnings).toEqual(['Column "qty" has mixed types, defaulted to TEXT']);
+
+        const withoutHeader = reParseWithHeaderOption(text, false, original);
+        expect(withoutHeader.warnings).toEqual([
+            'Column "col_2" has mixed types, defaulted to TEXT',
+        ]);
+        expect(reParseWithHeaderOption(text, true, withoutHeader).warnings).toEqual(
+            original.warnings,
+        );
+    });
+
+    it('adds and removes type warnings while keeping the skipped row count', () => {
+        const text = 'name\tage\nAlice\t30\n\nBob\t45';
+        const original = parseClipboardText(text);
+        expect(original.warnings).toEqual(['1 empty rows skipped']);
+
+        const withoutHeader = reParseWithHeaderOption(text, false, original);
+        expect(withoutHeader.warnings).toEqual([
+            '1 empty rows skipped',
+            'Column "col_2" has mixed types, defaulted to TEXT',
+        ]);
+        expect(reParseWithHeaderOption(text, true, withoutHeader).warnings).toEqual(
+            original.warnings,
+        );
+    });
+
+    it('clears a mixed-type warning when the first row becomes a header', () => {
+        const text = '1\tname\n2\t3\n3\t4';
+        const original = parseClipboardText(text);
+        expect(original.warnings).toHaveLength(1);
+        expect(reParseWithHeaderOption(text, true, original).warnings).toEqual([]);
+    });
+
     it('re-extracts headers when toggling hasHeaderRow on', () => {
         const original = parseClipboardText('1\t2\n3\t4');
         const reparsed = reParseWithHeaderOption('1\t2\n3\t4', true, original);
