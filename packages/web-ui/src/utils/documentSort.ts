@@ -5,6 +5,7 @@
 
 import type {DefaultSortDirection} from '@/contexts/SettingsContext';
 import {documentKey} from './documentFilter';
+import {stripDocumentComments} from './smartQuotes';
 
 type Direction = 'asc' | 'desc';
 
@@ -94,4 +95,13 @@ export function updateDocumentSort(
             ? others.map((term) => (term.field === field ? {field, direction: next} : term))
             : others.filter((term) => term.field !== field),
     );
+}
+
+/**
+ * A saved sort for a driver that sorts with documents: kept as it was typed, or dropped when it is
+ * an ORDER BY clause from before the driver took documents, which it could not read.
+ */
+export function restoreDocumentSort(sort: string | undefined): string {
+    if (!sort) return '';
+    return stripDocumentComments(sort).trim().startsWith('{') ? sort : '';
 }

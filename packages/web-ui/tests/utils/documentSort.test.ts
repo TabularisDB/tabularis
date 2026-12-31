@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {getDocumentSortInfo, updateDocumentSort} from '@/utils/documentSort';
+import {getDocumentSortInfo, restoreDocumentSort, updateDocumentSort} from '@/utils/documentSort';
 import {getColumnSortInfo, updateSortClause} from '@/utils/dataGrid';
 import type {DriverCapabilities} from '@/types/plugins';
 
@@ -56,6 +56,26 @@ describe('documentSort', () => {
         it('has nothing to show without a sort it can read', () => {
             for (const sort of [undefined, '', '{}', '{ s: { $meta: 1 } }', 'city DESC']) {
                 expect(getDocumentSortInfo(sort).termCount).toBe(0);
+            }
+        });
+    });
+
+    describe('restoreDocumentSort', () => {
+        it('keeps a sort document as it was typed', () => {
+            for (const sort of [
+                '{name:1,since:-1}',
+                '{name:1}',
+                ' { name: 1, since: -1 } ',
+                "{ score: { $meta: 'textScore' } }",
+                '/* newest */ {since:-1}',
+            ]) {
+                expect(restoreDocumentSort(sort)).toBe(sort);
+            }
+        });
+
+        it('drops an ORDER BY clause and an empty sort', () => {
+            for (const sort of [undefined, '', '  ', 'name ASC', '`name` DESC, since ASC']) {
+                expect(restoreDocumentSort(sort)).toBe('');
             }
         });
     });

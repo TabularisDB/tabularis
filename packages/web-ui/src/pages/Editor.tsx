@@ -389,6 +389,7 @@ import {
     tableLayoutScope,
     updateTableLayout,
 } from '@/utils/tableLayout';
+import {restoreDocumentSort} from '@/utils/documentSort';
 import {filterPresetsLocation} from '@/utils/filterPresets';
 import {NO_HIDDEN_COLUMNS} from '@/utils/hiddenColumns';
 import {buildStructuredFilterClause, type FilterCombinator} from '@/utils/filterBar';
@@ -2990,15 +2991,21 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 return;
                             }
                             const colNames = cols.map((c) => c.name);
-                            const reconciled = reconcileStructuredFilters(
-                                saved.structuredFilters ?? [],
-                                colNames,
-                            );
+                            // Structured filters build SQL conditions, and the document toolbar
+                            // has no way to show or remove them.
+                            const reconciled = queryDocuments
+                                ? {
+                                      filters: [],
+                                      changed: (saved.structuredFilters?.length ?? 0) > 0,
+                                  }
+                                : reconcileStructuredFilters(
+                                      saved.structuredFilters ?? [],
+                                      colNames,
+                                  );
                             const combinator: FilterCombinator = saved.filterCombinator ?? 'AND';
-                            const sanitizedSort = sanitizeSortClauseForColumns(
-                                saved.sortClause,
-                                colNames,
-                            );
+                            const sanitizedSort = queryDocuments
+                                ? restoreDocumentSort(saved.sortClause)
+                                : sanitizeSortClauseForColumns(saved.sortClause, colNames);
                             const filterClause = buildStructuredFilterClause(
                                 reconciled.filters,
                                 activeCapabilities ?? activeDriver,
@@ -3086,6 +3093,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             bumpTabLayoutVersion,
             client,
             isMultiDb,
+            queryDocuments,
             rememberTableLayout,
             runAutoQuery,
             runQuery,
