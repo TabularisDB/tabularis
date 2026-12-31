@@ -3441,6 +3441,7 @@ describe('DataGrid filter-by-value context menu', () => {
             '=',
             'Alice',
             'character varying(255)',
+            {storedValue: 'Alice'},
         );
     });
 
@@ -3464,6 +3465,7 @@ describe('DataGrid filter-by-value context menu', () => {
             'IS NOT NULL',
             null,
             'character varying(255)',
+            undefined,
         );
         expect(JSON.stringify(onFilterByValue.mock.calls)).not.toContain('alice@example.com');
     });
@@ -3499,7 +3501,7 @@ describe('DataGrid filter-by-value context menu', () => {
         expect(screen.queryByText('dataGrid.filterContains')).toBeNull();
 
         fireEvent.click(screen.getByText('dataGrid.filterLessOrEqual'));
-        expect(onFilterByValue).toHaveBeenCalledWith('id', '<=', 1, 'integer');
+        expect(onFilterByValue).toHaveBeenCalledWith('id', '<=', 1, 'integer', {storedValue: 1});
     });
 
     it('offers contains on a text cell', async () => {
@@ -3515,6 +3517,7 @@ describe('DataGrid filter-by-value context menu', () => {
             'contains',
             'Alice',
             'character varying(255)',
+            {storedValue: 'Alice'},
         );
     });
 
@@ -3534,6 +3537,7 @@ describe('DataGrid filter-by-value context menu', () => {
                 operator,
                 'Alice',
                 'character varying(255)',
+                {storedValue: 'Alice'},
             );
         }
     });
@@ -6045,5 +6049,51 @@ describe('DataGrid transposed layout (#561)', () => {
         const transposedText = await copyAll(true);
         expect(transposedText).toContain('Carol');
         expect(transposedText).toBe(await copyAll(false));
+    });
+});
+
+describe('DataGrid foreign keys of a result without a table (#1946)', () => {
+    const fk = {
+        name: 'orders_user_fk',
+        column_name: 'user_id',
+        ref_table: 'users',
+        ref_column: 'id',
+    };
+
+    it("offers each column's own foreign key and navigates with its value", async () => {
+        const onForeignKeyNavigate = vi.fn();
+        const {container} = render(
+            <DataGrid
+                columns={['buyer', 'name']}
+                data={[[2, 'Bob']]}
+                readonly
+                columnForeignKeys={new Map([['buyer', fk]])}
+                onForeignKeyNavigate={onForeignKeyNavigate}
+            />,
+        );
+        fireEvent.contextMenu(container.querySelector('td[data-col-index="0"]')!);
+        fireEvent.click(await screen.findByText('dataGrid.openReferenced'));
+        expect(onForeignKeyNavigate).toHaveBeenCalledWith(fk, 2);
+
+        fireEvent.contextMenu(container.querySelector('td[data-col-index="1"]')!);
+        await screen.findByText('dataGrid.copyColumnValues');
+        expect(screen.queryByText('dataGrid.openReferenced')).toBeNull();
+    });
+
+    it('keeps a table result on its own foreign keys', async () => {
+        const {container} = render(
+            <DataGrid
+                columns={['buyer']}
+                data={[[2]]}
+                tableName="orders"
+                readonly
+                foreignKeys={[]}
+                columnForeignKeys={new Map([['buyer', fk]])}
+                onForeignKeyNavigate={vi.fn()}
+            />,
+        );
+        fireEvent.contextMenu(container.querySelector('td[data-col-index="0"]')!);
+        await screen.findByText('dataGrid.copyColumnValues');
+        expect(screen.queryByText('dataGrid.openReferenced')).toBeNull();
     });
 });

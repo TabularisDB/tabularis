@@ -1,0 +1,14 @@
+{
+  "name": "tabularis",
+  "owner": {
+    "name": "TabularisDB",
+    "url": "https://tabularis.dev"
+  },
+  "plugins": [
+    {
+      "name": "tabularis",
+      "source": "./agent-plugins/claude-code",
+      "description": "Connect Claude Code to your local Tabularis MCP server and load the Tabularis database skill. If you already used MCP Server -> Setup -> Install Config, remove that user-level tabularis entry first to avoid duplicate servers."
+    }
+  ]
+}

@@ -47,6 +47,27 @@ fn table_query_templates_are_opt_in_and_do_not_change_legacy_serialization() {
     );
 }
 
+#[test]
+fn query_documents_capability_is_opt_in_and_omitted_when_false() {
+    let legacy = json!({
+        "schemas": false, "views": false, "routines": false, "file_based": false
+    });
+    let capabilities: DriverCapabilities = serde_json::from_value(legacy.clone()).unwrap();
+    assert!(!capabilities.query_documents);
+    assert!(serde_json::to_value(&capabilities)
+        .unwrap()
+        .get("query_documents")
+        .is_none());
+    let mut enabled = legacy;
+    enabled["query_documents"] = json!(true);
+    let capabilities: DriverCapabilities = serde_json::from_value(enabled).unwrap();
+    assert!(capabilities.query_documents);
+    assert_eq!(
+        serde_json::to_value(capabilities).unwrap()["query_documents"],
+        true
+    );
+}
+
 #[tokio::test]
 async fn legacy_plugins_are_not_called_for_table_query_templates() {
     let driver = test_driver(|_| panic!("legacy plugins must not receive the new RPC"));

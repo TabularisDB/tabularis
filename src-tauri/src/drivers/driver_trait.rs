@@ -6,6 +6,7 @@ use sqlx::any::AnyConnectOptions;
 use sqlx::{AnyConnection, Connection};
 use std::str::FromStr;
 
+use super::cancellable::{drop_on_cancel, Cancellable, CancellableQuery};
 use crate::models::{
     AiSchemaContext, BatchStatementResult, ColumnDefinition, ConnectionParams, DataTypeInfo,
     DbUserInfo, ExplainQueryOutput, ForeignKey, Index, QueryResult, RoutineCallArg, RoutineInfo,
@@ -245,7 +246,8 @@ pub struct DriverCapabilities {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub socks5_proxy: bool,
-    /// Character used to quote identifiers (e.g. `"` for PostgreSQL, `` ` `` for MySQL).
+    /// Opening character used to quote identifiers (e.g. `"` for PostgreSQL, `` ` `` for MySQL).
+    /// `[` closes with `]`, as in SQL Server.
     #[serde(default = "default_double_quote")]
     pub identifier_quote: String,
     /// Supports adding or modifying primary keys on existing tables via ALTER TABLE.
@@ -267,6 +269,10 @@ pub struct DriverCapabilities {
     /// Omitted/false preserves the host's existing template generation.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub table_query_templates: bool,
+    /// The filter and sort of a table are query documents
+    /// (`{ field: 'value' }`), not SQL conditions. Omitted/false keeps SQL.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub query_documents: bool,
     /// The DDL builders honour `ColumnDefinition::comment`, so the column
     /// editor shows a description field. Omitted/false hides it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -380,6 +386,10 @@ pub struct DriverCapabilities {
     /// this allows users to switch a writable connection into read-only mode.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only_queries: bool,
+    /// A read-only driver accepts literal SET SESSION and RESET SESSION in a
+    /// scoped editor run and keeps those properties local to the RPC session ID.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub readonly_session_properties: bool,
     /// Supports the editor's Manual commit mode. A driver that declares it
     /// promises that, in a session run with [`QuerySession::manual_commit`]:
     ///
@@ -401,6 +411,13 @@ pub struct DriverCapabilities {
     /// Manual commit runs. Defaults to `false`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub manual_commit: bool,
+    /// Lets the host undo an approved MCP `UPDATE` or `DELETE`: it runs the
+    /// write in a Manual commit session together with reads of the affected
+    /// rows, using PostgreSQL's catalog and row versions (`xmin`). Only
+    /// meaningful with `manual_commit` and `sql_dialect: "postgres"`.
+    /// Defaults to `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub write_undo: bool,
     /// Implements the lossless `read_rows`, `insert_records` and
     /// `release_session` RPCs, so the host can copy a table row by row to or
     /// from this driver. Only meaningful with `sql_dialect: "postgres"`.
@@ -687,6 +704,15 @@ pub trait DatabaseDriver: Send + Sync {
 
     /// Drop cached discovery results on reconnect. Static drivers do nothing.
     async fn invalidate_connection_metadata(&self, _connection_id: Option<&str>) {}
+
+    /// Drop cached discovery results for one tenant (and optional connection).
+    /// Static drivers do nothing.
+    async fn invalidate_tenant_connection_metadata(
+        &self,
+        _tenant_id: &str,
+        _connection_id: Option<&str>,
+    ) {
+    }
 
     /// Bind resolved connection params (with the browsed database already
     /// applied) to a driver snapshot, so SQL builders whose signature carries
@@ -1108,6 +1134,49 @@ pub trait DatabaseDriver: Send + Sync {
         self.execute_query(params, query, limit, page, schema).await
     }
 
+    /// Runs a read that `cancel` can stop, and reports whether it stopped.
+    ///
+    /// [`Cancellable::Stopped`] is a promise that the statement is no longer
+    /// running (or never started), so return it only when the database said
+    /// so. A driver stops its own statement here, on the connection it runs
+    /// on: [`Self::cancel_server_session`] acts on any session of the server
+    /// and is not a way to do this.
+    ///
+    /// The default drops the query, which every driver answers by asking its
+    /// database to stop, and reports [`Cancellable::Unconfirmed`].
+    async fn execute_cancellable(
+        &self,
+        query: CancellableQuery<'_>,
+        cancel: &crate::commands::TransactionalCancelSignal,
+    ) -> Result<Cancellable<QueryResult>, String> {
+        let CancellableQuery {
+            params,
+            query,
+            limit,
+            schema,
+            read_only,
+        } = query;
+        let run = if read_only {
+            self.execute_read_only_query(params, query, limit, 1, schema)
+        } else {
+            self.execute_query(params, query, limit, 1, schema)
+        };
+        drop_on_cancel(cancel, run).await
+    }
+
+    /// Counts the rows `query` returns by reading them, when the database
+    /// refuses `SELECT COUNT(*) FROM (<query>)` for repeated column names
+    /// (MySQL error 1060). `Ok(None)` when it cannot count them that way;
+    /// `Err` when the query timeout stops the read.
+    async fn count_rows_by_reading(
+        &self,
+        _params: &ConnectionParams,
+        _query: &str,
+        _schema: Option<&str>,
+    ) -> Result<Option<u64>, String> {
+        Ok(None)
+    }
+
     /// Optional: classify `query` in the driver's own query language, for the
     /// read-only policies: the MCP read-only mode, the MCP approval gate and
     /// saved read-only connections.
@@ -1397,8 +1466,16 @@ pub trait DatabaseDriver: Send + Sync {
         max_blob_size: u64,
     ) -> Result<u64, String> {
         let _ = expected_values;
-        self.update_record(params, table, pk_map, col_name, new_val, schema, max_blob_size)
-            .await
+        self.update_record(
+            params,
+            table,
+            pk_map,
+            col_name,
+            new_val,
+            schema,
+            max_blob_size,
+        )
+        .await
     }
 
     async fn delete_record(
@@ -1834,7 +1911,7 @@ pub trait DatabaseDriver: Send + Sync {
 }
 
 /// Spawns the held future when dropped, so it outlives a cancelled caller.
-struct SpawnOnDrop(Option<futures::future::BoxFuture<'static, ()>>);
+pub(crate) struct SpawnOnDrop(pub(crate) Option<futures::future::BoxFuture<'static, ()>>);
 
 impl Drop for SpawnOnDrop {
     fn drop(&mut self) {

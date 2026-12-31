@@ -83,7 +83,7 @@
         "identifier_quote": {
           "type": "string",
           "maxLength": 2,
-          "description": "Character used to quote SQL identifiers — `\"` for ANSI, `` ` `` for MySQL-style."
+          "description": "Opening character used to quote SQL identifiers — `\"` for ANSI, `` ` `` for MySQL-style, `[` for SQL Server style (closes with `]`)."
         },
         "alter_primary_key": {
           "type": "boolean",
@@ -119,6 +119,11 @@
           "type": "boolean",
           "default": false,
           "description": "Generate SQL SELECT/UPDATE/DELETE previews through the optional get_table_query_template RPC."
+        },
+        "query_documents": {
+          "type": "boolean",
+          "default": false,
+          "description": "The filter and sort of a table are query documents, for example { status: 'active' } and { _id: -1 }, instead of SQL conditions. The host puts them as written after WHERE and ORDER BY in the table query, and hides the actions that build SQL conditions."
         },
         "column_comments": {
           "type": "boolean",
@@ -431,7 +436,7 @@
           "slot": {
             "type": "string",
             "maxLength": 80,
-            "description": "Target slot identifier. Use explorer.services for native service sections and explorer.connection.actions for compact connection tools; sidebar.footer.actions is the narrow icon rail. Use explorer.view.context-menu.items and explorer.table.context-menu.items for actions below the built-in Explorer menu items on views and tables, respectively. Declarative table decorations use explorer.table.decoration (API 0.4.3)."
+            "description": "Target slot identifier. Use explorer.services for native service sections and explorer.connection.actions for compact connection tools; sidebar.footer.actions is the narrow icon rail. Use explorer.view.context-menu.items and explorer.table.context-menu.items for actions below the built-in Explorer menu items on views and tables, respectively. Declarative decorations use explorer.table.decoration (API 0.4.3), explorer.column.decoration (API 0.4.4), and data-grid.column-header.decoration (API 0.4.4)."
           },
           "module": {
             "type": "string",

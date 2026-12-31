@@ -14,6 +14,10 @@ const labels = {
     nextBookmark: 'Go to Next Bookmark',
     previousBookmark: 'Go to Previous Bookmark',
     clearBookmarks: 'Clear Bookmarks',
+    expandWildcards: 'Expand SELECT *',
+    insertSemicolons: 'Insert missing semicolons',
+    qualifyObjectNames: 'Qualify object names',
+    renameAlias: 'Rename alias',
 };
 
 const actions = () => ({
@@ -28,6 +32,10 @@ const actions = () => ({
     nextBookmark: vi.fn(),
     previousBookmark: vi.fn(),
     clearBookmarks: vi.fn(),
+    expandWildcards: vi.fn(),
+    insertSemicolons: vi.fn(),
+    qualifyObjectNames: vi.fn(),
+    renameAlias: vi.fn(),
 });
 
 describe('createActiveEditorCommands', () => {
@@ -138,6 +146,40 @@ describe('createActiveEditorCommands', () => {
         expect(commands.toggleBookmark).toBeUndefined();
         expect(commands.nextBookmark).toBeUndefined();
         expect(commands.clearBookmarks).toBeUndefined();
+    });
+
+    it('offers the SQL actions in an editable console with text', () => {
+        const create = (overrides: {
+            hasSqlActions?: boolean;
+            isReadOnly?: boolean;
+            hasRunnableQuery?: boolean;
+        }) =>
+            createActiveEditorCommands({
+                tabType: 'console',
+                hasConnection: false,
+                hasRunnableQuery: overrides.hasRunnableQuery ?? true,
+                isReadOnly: overrides.isReadOnly ?? false,
+                isLoading: false,
+                canSaveSqlFile: false,
+                statementCount: 1,
+                aiEnabled: false,
+                hasSqlActions: overrides.hasSqlActions ?? true,
+                labels,
+                actions: actions(),
+            });
+
+        expect(Object.keys(create({}))).toEqual([
+            'closeTab',
+            'expandWildcards',
+            'insertSemicolons',
+            'qualifyObjectNames',
+            'renameAlias',
+        ]);
+        expect(create({}).expandWildcards?.label).toBe('Expand SELECT *');
+        expect(create({}).renameAlias?.label).toBe('Rename alias');
+        expect(Object.keys(create({hasSqlActions: false}))).toEqual(['closeTab']);
+        expect(Object.keys(create({isReadOnly: true}))).toEqual(['closeTab']);
+        expect(Object.keys(create({hasRunnableQuery: false}))).toEqual(['closeTab']);
     });
 
     it('should run table tabs without SQL text but omit console-only commands', () => {

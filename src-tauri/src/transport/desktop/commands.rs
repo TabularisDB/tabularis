@@ -1755,9 +1755,10 @@ pub async fn execute_query<R: Runtime>(
     database: Option<String>,
     session_id: Option<String>,
     manual_commit: Option<bool>,
+    read_only: Option<bool>,
 ) -> Result<QueryResult, String> {
     in_caller_window(&window, async move {
-        crate::application::queries::execute_query(
+        crate::application::queries::run_single_query(
             &app.state::<crate::runtime::RuntimeContext>(),
             &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
             &state,
@@ -1770,6 +1771,7 @@ pub async fn execute_query<R: Runtime>(
             schema,
             session_id,
             manual_commit.unwrap_or(false),
+            read_only.unwrap_or(false),
             database,
         )
         .await
@@ -2847,6 +2849,7 @@ pub async fn get_alter_column_sql<R: Runtime>(
 ) -> Result<Vec<String>, String> {
     crate::application::database_objects::get_alter_column_sql(
         &app.state::<crate::runtime::RuntimeContext>(),
+        None,
         &connection_id,
         table,
         old_column,

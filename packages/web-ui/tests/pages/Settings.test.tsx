@@ -6,6 +6,7 @@ import {createInstance} from 'i18next';
 import en from '@/i18n/locales/en.json';
 import itLocale from '@/i18n/locales/it.json';
 import {Settings} from '@/pages/Settings';
+import {saveSqlSnippets, SQL_SNIPPETS_STORAGE_KEY} from '@/utils/sqlSnippets';
 import {PluginUpdateToast} from '@/components/plugins/PluginUpdateToast';
 import {ToastProvider} from '@/contexts/ToastProvider';
 import {useAvailableUpdates} from '@/hooks/useAvailableUpdates';
@@ -15,6 +16,7 @@ import {usePluginRegistry} from '@/hooks/usePluginRegistry';
 import {useUpdate} from '@/hooks/useUpdate';
 import type {RegistryPluginWithStatus} from '@/types/plugins';
 import {ConnectionCapabilitiesContext} from '@/contexts/ConnectionCapabilitiesContext';
+import {KeybindingsContext} from '@/contexts/KeybindingsContext';
 import {STANDALONE_CONNECTION_CAPABILITIES} from '@/api/session';
 
 const i18n = createInstance();
@@ -24,7 +26,8 @@ await i18n.init({
     resources: {en: {translation: en}, it: {translation: itLocale}},
 });
 vi.mock('react-i18next', () => ({
-    useTranslation: () => ({t: i18n.t.bind(i18n)}),
+    useTranslation: () => ({t: i18n.t}),
+    Trans: () => null,
 }));
 vi.mock('lucide-react', async () => await vi.importActual('lucide-react'));
 vi.mock('@/hooks/usePluginRegistry', () => ({
@@ -35,7 +38,11 @@ vi.mock('@/hooks/useCanManageCredentialProfiles', () => ({
     useCanManageCredentialProfiles: () => true,
 }));
 vi.mock('@/hooks/useSettings', () => ({
-    useSettings: () => ({settings: {}, isLoading: false, updateSetting: vi.fn()}),
+    useSettings: () => ({
+        settings: {aiEnabled: true, aiProvider: 'openrouter'},
+        isLoading: false,
+        updateSetting: vi.fn(),
+    }),
 }));
 const driversMock = vi.hoisted(() => {
     const defaultDrivers = [
@@ -75,28 +82,29 @@ vi.mock('@/components/settings/PrivacyTab', () => ({
     PrivacyTab: () => <div>PrivacyTab</div>,
 }));
 vi.mock('@/components/settings/AppearanceTab', () => ({
-    AppearanceTab: () => <div>AppearanceTab</div>,
+    AppearanceTab: () => (
+        <div>
+            <button type="button" data-setting="settings.autocomplete_keywordCase">
+                Autocomplete
+            </button>
+            <button type="button" data-setting="settings.formatter_keywordCase">
+                Formatter
+            </button>
+        </div>
+    ),
 }));
 vi.mock('@/components/settings/LocalizationTab', () => ({
     LocalizationTab: () => <div>LocalizationTab</div>,
 }));
-vi.mock('@/components/settings/AiTab', () => ({
-    AiTab: () => <div>AiTab</div>,
-}));
 vi.mock('@/components/settings/LogsTab', () => ({
     LogsTab: () => <div>LogsTab</div>,
 }));
-vi.mock('@/components/settings/ShortcutsTab', () => ({
-    ShortcutsTab: () => <div>ShortcutsTab</div>,
-}));
+vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: vi.fn()})}));
 vi.mock('@/components/settings/SshTab', () => ({
     SshTab: () => <div>SshTab</div>,
 }));
 vi.mock('@/components/settings/CredentialProfilesTab', () => ({
     CredentialProfilesTab: () => <div>CredentialProfilesTab</div>,
-}));
-vi.mock('@/components/settings/BackupTab', () => ({
-    BackupTab: () => <div>BackupTab</div>,
 }));
 vi.mock('@/components/settings/StorageTab', () => ({
     StorageTab: () => <div>StorageTab</div>,
@@ -108,11 +116,55 @@ vi.mock('@/components/settings/AiActivityPanel', () => ({
     AiActivityPanel: () => <div>AiActivityPanel</div>,
 }));
 vi.mock('@/components/settings/InfoTab', () => ({
-    InfoTab: () => <div>InfoTab</div>,
+    InfoTab: () => (
+        <div>
+            InfoTab
+            <button type="button" data-setting={i18n.t('settings.checkNow')}>
+                {i18n.t('settings.checkNow')}
+            </button>
+        </div>
+    ),
 }));
-vi.mock('@/components/settings/PluginSettingsPage', () => ({
-    PluginSettingsPage: () => <div>PluginSettingsPage</div>,
+vi.mock('@/hooks/useTabularisClient', () => {
+    const client = {
+        subscribe: vi.fn().mockResolvedValue(() => {}),
+        call: vi.fn(async (command: string) => {
+            if (command === 'get_plugin_manifest') return {id: 'external', name: 'External'};
+            if (command === 'get_ai_providers')
+                return {
+                    providers: [
+                        {
+                            id: 'openrouter',
+                            name: 'OpenRouter',
+                            builtin: true,
+                            settings: [],
+                            ai_assistant: {
+                                api_version: 1,
+                                authentication: 'none',
+                                default_models: [],
+                            },
+                        },
+                    ],
+                    pendingMigration: [],
+                };
+            if (command === 'get_connections' || command === 'get_registered_drivers') return [];
+            if (command === 'get_ai_models') return {};
+            if (command.endsWith('_prompt')) return '';
+            return null;
+        }),
+    };
+    return {useTabularisClient: () => client};
+});
+vi.mock('@/hooks/usePlatformCapabilities', () => ({
+    usePlatformCapabilities: () => ({negotiation: {environment: 'browser'}}),
 }));
+vi.mock('@/hooks/useDatabase', () => ({
+    useDatabase: () => ({openConnectionIds: [], connectionDataMap: {}}),
+}));
+vi.mock('@/hooks/useConnectionCatalogue', () => ({
+    useConnectionCatalogue: () => ({registry: []}),
+}));
+vi.mock('@/components/ui/SlotAnchor', () => ({SlotAnchor: () => null}));
 
 const plugin: RegistryPluginWithStatus = {
     id: 'postgresql',
@@ -192,6 +244,175 @@ describe('update navigation', () => {
             screen.getByRole('link', {name: 'Impostazioni'}).querySelector('[title]'),
         ).toBeNull();
         expect(screen.getByRole('button', {name: 'Plugin'}).querySelector('[title]')).toBeNull();
+    });
+
+    it('filters categories, opens an unopened setting and focuses its control', () => {
+        renderApp();
+        const search = screen.getByRole('searchbox', {name: 'Cerca impostazioni'});
+        const sidebar = within(screen.getByRole('navigation'));
+        fireEvent.change(search, {target: {value: 'aggiornamenti ora'}});
+        expect(sidebar.getByRole('button', {name: 'Info'})).toBeInTheDocument();
+        expect(sidebar.queryByRole('button', {name: 'Generali'})).not.toBeInTheDocument();
+        expect(screen.queryByText('InfoTab')).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', {name: 'Controlla Aggiornamenti Ora'}));
+        expect(screen.getByText('InfoTab')).toBeVisible();
+        expect(screen.getByRole('button', {name: 'Controlla Aggiornamenti Ora'})).toHaveFocus();
+        expect(search).toHaveValue('');
+        expect(sidebar.getByRole('button', {name: 'Generali'})).toBeInTheDocument();
+    });
+
+    it('focuses the selected control when two results share the same translated name', () => {
+        renderApp();
+        const search = screen.getByRole('searchbox');
+        for (const [description, control] of [
+            [/Maiuscole parole chiave.*autocompletamento/i, 'Autocomplete'],
+            [/Maiuscole parole chiave.*formattazione/i, 'Formatter'],
+        ] as const) {
+            fireEvent.change(search, {target: {value: 'maiuscole parole chiave'}});
+            fireEvent.click(screen.getByRole('button', {name: description}));
+            expect(screen.getByRole('button', {name: control})).toHaveFocus();
+        }
+    });
+
+    it('reveals a shortcut hidden by local filters, even on a repeated visit', () => {
+        const match = {key: 'Enter', ctrlKey: true};
+        render(
+            <MemoryRouter initialEntries={['/settings?tab=shortcuts']}>
+                <KeybindingsContext.Provider
+                    value={{
+                        shortcuts: [
+                            {
+                                id: 'run_query',
+                                category: 'editor',
+                                i18nKey: 'settings.shortcuts.runQuery',
+                                match,
+                                winMatch: match,
+                                macMatch: match,
+                                defaultMac: '⌘+Enter',
+                                defaultWin: 'Ctrl+Enter',
+                                overridable: true,
+                            },
+                        ],
+                        isMac: false,
+                        overrides: {},
+                        matchesShortcut: vi.fn(),
+                        saveOverride: vi.fn(),
+                        resetOverride: vi.fn(),
+                    }}
+                >
+                    <Settings />
+                </KeybindingsContext.Provider>
+            </MemoryRouter>,
+        );
+        const search = screen.getByRole('searchbox', {name: 'Cerca impostazioni'});
+        const localFilter = () =>
+            screen.getByRole('searchbox', {name: 'Cerca azioni o scorciatoie'});
+        fireEvent.change(localFilter(), {target: {value: 'absent'}});
+        fireEvent.change(search, {target: {value: 'Esegui query'}});
+        fireEvent.keyDown(search, {key: 'Escape'});
+        expect(localFilter()).toHaveValue('absent');
+        for (const filter of ['text', 'customized']) {
+            if (filter === 'customized') {
+                fireEvent.click(screen.getByRole('checkbox', {name: 'Solo personalizzate'}));
+            }
+            expect(screen.queryByText('Esegui query')).not.toBeInTheDocument();
+            fireEvent.change(search, {target: {value: 'Esegui query'}});
+            fireEvent.click(screen.getByRole('button', {name: 'Esegui query'}));
+            expect(screen.getByText('Esegui query')).toBeVisible();
+            expect(screen.getByRole('button', {name: i18n.t('common.edit')})).toHaveFocus();
+        }
+    });
+
+    it('focuses each real backup directory with the same translated label', async () => {
+        renderApp();
+        const search = screen.getByRole('searchbox');
+        const label = i18n.t('settings.backup.directory');
+        expect(label).toBe(i18n.t('settings.backup.dbBackupDirectory'));
+        for (const [index, key] of ['directory', 'dbBackupDirectory'].entries()) {
+            fireEvent.change(search, {target: {value: label}});
+            const description = i18n.t(`settings.backup.${key}Desc`);
+            fireEvent.click(screen.getByRole('button', {name: new RegExp(description)}));
+            const inputs = await screen.findAllByRole('textbox', {name: label});
+            expect(inputs[index]).toHaveFocus();
+            expect(inputs[index].closest('[data-setting-match]')).toBeInTheDocument();
+        }
+    });
+
+    it('reveals the default model after the provider loads from another tab', async () => {
+        renderApp();
+        const search = screen.getByRole('searchbox');
+        fireEvent.change(search, {target: {value: 'generazione e la spiegazione'}});
+        fireEvent.keyDown(search, {key: 'Enter'});
+        const name = i18n.t('settings.ai.defaultModel');
+        expect(screen.queryByRole('button', {name})).not.toBeInTheDocument();
+        const control = await screen.findByRole('button', {name});
+        expect(control).toHaveFocus();
+        expect(control.closest('[data-setting-match]')).toBeInTheDocument();
+    });
+
+    it('omits snippet filters while the library is empty', () => {
+        saveSqlSnippets([]);
+        try {
+            renderApp();
+            const search = screen.getByRole('searchbox');
+            for (const key of ['search', 'filterScope']) {
+                fireEvent.change(search, {target: {value: i18n.t(`settings.snippets.${key}`)}});
+                expect(screen.getByRole('status')).toHaveTextContent(i18n.t('common.noResults'));
+            }
+            fireEvent.change(search, {target: {value: 'Nuovo snippet'}});
+            expect(screen.getByRole('button', {name: 'Nuovo snippet'})).toBeInTheDocument();
+        } finally {
+            localStorage.removeItem(SQL_SNIPPETS_STORAGE_KEY);
+        }
+    });
+
+    it('focuses the interpreter after an uncached plugin manifest loads', async () => {
+        driversMock.installedPlugins = [{id: 'external', name: 'External'}];
+        try {
+            renderApp();
+            const search = screen.getByRole('searchbox');
+            fireEvent.change(search, {target: {value: 'Interprete'}});
+            fireEvent.keyDown(search, {key: 'Enter'});
+            expect(screen.getByText('Loading...')).toBeVisible();
+            const input = await screen.findByPlaceholderText(
+                i18n.t('settings.plugins.pluginSettings.interpreterPlaceholder'),
+            );
+            expect(input).toHaveFocus();
+            expect(input.closest('[data-setting-match]')).toBeInTheDocument();
+        } finally {
+            driversMock.installedPlugins = [];
+        }
+    });
+
+    it('clears search from a category or a result and restores keyboard focus', () => {
+        renderApp();
+        const search = screen.getByRole('searchbox');
+        for (const name of ['Info', 'Controlla Aggiornamenti Ora']) {
+            fireEvent.change(search, {target: {value: 'aggiornamenti ora'}});
+            const button =
+                name === 'Info'
+                    ? within(screen.getByRole('navigation')).getByRole('button', {name})
+                    : screen.getByRole('button', {name});
+            button.focus();
+            fireEvent.keyDown(button, {key: 'Escape', isComposing: true});
+            expect(search).toHaveValue('aggiornamenti ora');
+            fireEvent.keyDown(button, {key: 'Escape'});
+            expect(search).toHaveValue('');
+            expect(search).toHaveFocus();
+            expect(screen.getByText('GeneralTab')).toBeVisible();
+        }
+    });
+
+    it('restores the previous tab on Escape and supports Enter on a result', () => {
+        renderApp('/settings?tab=info');
+        const search = screen.getByRole('searchbox');
+        fireEvent.change(search, {target: {value: 'zzzzzzz'}});
+        expect(screen.getByRole('status')).toHaveTextContent(i18n.t('common.noResults'));
+        fireEvent.keyDown(search, {key: 'Escape'});
+        expect(screen.getByText('InfoTab')).toBeVisible();
+        fireEvent.change(search, {target: {value: 'righe caricate'}});
+        fireEvent.keyDown(search, {key: 'Enter'});
+        expect(screen.getByText('GeneralTab')).toBeVisible();
     });
 
     it('aggregates the rail counter and splits core/plugin counts in the settings navigation', () => {
@@ -379,6 +600,12 @@ describe('managed connections', () => {
         expect(screen.queryByRole('button', {name: 'Connessioni SSH'})).not.toBeInTheDocument();
         expect(screen.queryByRole('button', {name: 'Backup'})).not.toBeInTheDocument();
         expect(screen.getByRole('button', {name: 'MySQL'})).toBeInTheDocument();
+    });
+
+    it('keeps unavailable sections out of search results', () => {
+        renderApp('/settings', managed);
+        fireEvent.change(screen.getByRole('searchbox'), {target: {value: 'backup'}});
+        expect(screen.queryByRole('button', {name: 'Backup'})).not.toBeInTheDocument();
     });
 
     it('does not open a hidden tab from its URL', () => {

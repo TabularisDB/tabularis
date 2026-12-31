@@ -60,6 +60,9 @@ export const STANDALONE_CONNECTION_CAPABILITIES: ConnectionCapabilities = {
 /** Stable error code the server returns for every managed-mode denial. */
 export const MANAGED_CONNECTION_DENIED_CODE = 'managed_connection_denied';
 
+/** Stable error code the server returns for every tenant-scope access denial. */
+export const TENANT_ACCESS_DENIED_CODE = 'tenant_access_denied';
+
 export interface SessionNegotiation {
     readonly apiVersion: string;
     readonly serverVersion: string;

@@ -521,9 +521,11 @@ pub async fn run(
         total_tables: resolved.tables.len(),
     };
     let tables = resolved.tables;
-    tokio::spawn(async move { run_job(job, tables).await })
-        .await
-        .map_err(|error| format!("Table transfer task failed: {error}"))
+    crate::application::access_control::spawn_in_tenant_scope(
+        async move { run_job(job, tables).await },
+    )
+    .await
+    .map_err(|error| format!("Table transfer task failed: {error}"))
 }
 
 async fn run_job(job: Job, tables: Vec<PlannedTable>) -> TableTransferResult {

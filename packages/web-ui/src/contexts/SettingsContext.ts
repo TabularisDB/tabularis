@@ -3,6 +3,7 @@ import type {AppLanguage} from '@/i18n/config';
 import {DEFAULT_MASKING_PATTERNS} from '@/utils/columnMasking';
 import type {AutocompleteKeywordCase} from '@/utils/autocomplete';
 import type {NullDisplay} from '@/utils/nullDisplay';
+import {DEFAULT_DISABLED_SMELL_RULES, type SqlSmellRule} from '@/utils/sqlSmells/analyze';
 import type {GlobalProxySettings, ProxyOverride} from '@/types/proxy';
 import type {CopyFormat} from '@/utils/clipboard';
 
@@ -145,6 +146,10 @@ export interface Settings {
     autocompleteKeywordCase?: AutocompleteKeywordCase;
     /** Mark unresolved tables, columns and aliases in PostgreSQL SELECT statements. Default: false. */
     sqlDiagnosticsEnabled?: boolean;
+    /** Mark advisory SQL smells (SELECT *, missing `;`, ...) with quick-fixes. Default: false. */
+    sqlSmellsEnabled?: boolean;
+    /** Smell rules left out while smells are on. Default: `missingSemicolon`, the noisiest. */
+    sqlSmellsDisabledRules?: SqlSmellRule[] | null;
     /** Delay destructive-query and production-write confirmations for five seconds. Default: false. */
     safetyConfirmationDelayEnabled?: boolean;
     /** Send a desktop notification when a long-running query finishes while the window is unfocused. Default: true. */
@@ -183,12 +188,14 @@ export interface Settings {
     mcpOutputFormat?: 'json' | 'toon';
     mcpReadonlyDefault?: boolean;
     mcpReadonlyConnections?: string[];
+    mcpEnabled?: boolean;
     mcpDisabledDefault?: boolean;
     mcpDisabledConnections?: string[];
     mcpAllowedConnections?: string[];
     mcpApprovalMode?: 'off' | 'writes_only' | 'all';
     mcpApprovalTimeoutSeconds?: number;
     mcpPreflightExplain?: boolean;
+    mcpUndoCapture?: boolean;
     mcpApprovalAlwaysOnTop?: boolean;
     mcpApprovalNotifySound?: boolean;
     // Automatic connections backup
@@ -243,9 +250,15 @@ export interface SettingsContextType {
      * snapshot on every iteration only ever appends onto that first snapshot,
      * so every write but the last is silently overwritten by the one after it.
      * No `Settings` field is itself function-typed, so the two signatures
-     * don't collide at any call site. */
+     * don't collide at any call site.
+     *
+     * `alreadySaved` only takes over a value the caller has just saved itself. */
     updateSetting: {
-        <K extends keyof Settings>(key: K, value: Settings[K]): Promise<void>;
+        <K extends keyof Settings>(
+            key: K,
+            value: Settings[K],
+            options?: {alreadySaved: boolean},
+        ): Promise<void>;
         <K extends keyof Settings>(
             key: K,
             updater: (prev: Settings[K]) => Settings[K],
@@ -253,7 +266,7 @@ export interface SettingsContextType {
     };
     /** Atomically persists a partial batch of settings via a single `save_config` call,
      * updating local state only after persistence succeeds and rejecting on failure. */
-    updateSettings?: (patch: Partial<Settings>) => Promise<void>;
+    updateSettings: (patch: Partial<Settings>) => Promise<void>;
     isLoading: boolean;
     isLanguageReady: boolean;
     isLanguageSettled: boolean;
@@ -311,6 +324,8 @@ export const DEFAULT_SETTINGS: Settings = {
     editorStatementRunButtons: true,
     autocompleteKeywordCase: 'match',
     sqlDiagnosticsEnabled: false,
+    sqlSmellsEnabled: false,
+    sqlSmellsDisabledRules: [...DEFAULT_DISABLED_SMELL_RULES],
     safetyConfirmationDelayEnabled: false,
     notifyLongQueries: true,
     notifyLongQueriesThresholdSec: 20,
@@ -338,12 +353,14 @@ export const DEFAULT_SETTINGS: Settings = {
     mcpOutputFormat: 'json',
     mcpReadonlyDefault: false,
     mcpReadonlyConnections: [],
+    mcpEnabled: true,
     mcpDisabledDefault: false,
     mcpDisabledConnections: [],
     mcpAllowedConnections: [],
     mcpApprovalMode: 'writes_only',
     mcpApprovalTimeoutSeconds: 120,
     mcpPreflightExplain: true,
+    mcpUndoCapture: true,
     mcpApprovalAlwaysOnTop: true,
     mcpApprovalNotifySound: true,
     backupMode: 'manual',

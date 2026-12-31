@@ -9,10 +9,16 @@ export const MAX_MAP_ROWS = 2000;
 export const WORLD_WIDTH = 360;
 export const WORLD_HEIGHT = 180;
 export const MIN_MAP_SPAN = 0.5;
+/** Closest zoom on shapes, about 1 km high. Browsers place SVG corners too roughly below that. */
+export const MIN_SHAPE_SPAN = 0.01;
 
 export interface MapColumns {
     lat: number;
     lon: number;
+    /** A geometry column to plot instead of the pair, which is then unpicked (-1). */
+    geometry?: number;
+    /** The user said that geometries without a reference system are WGS 84. */
+    wgs84?: boolean;
     /** The result's columns when the pair was picked, to find it again after a rerun moved it. */
     columns?: readonly string[];
 }
@@ -53,7 +59,8 @@ export function nameMapColumns(columns: MapColumns, names: readonly string[]): M
 /**
  * The picked columns in a rerun's result, found again by name (and by copy, when
  * the name repeats) when the rerun moved them. Null when a picked column is gone;
- * the map then guesses again. An unpicked side (-1) stays unpicked.
+ * the map then guesses again. An unpicked side (-1) stays unpicked. The WGS 84
+ * answer only counts for the columns it was given for.
  */
 export function remapMapColumns(columns: MapColumns, names: readonly string[]): MapColumns | null {
     const from = columns.columns;
@@ -62,8 +69,13 @@ export function remapMapColumns(columns: MapColumns, names: readonly string[]): 
     const remap = (index: number) => (index < 0 ? index : remapColumn(index, from, names));
     const lat = remap(columns.lat);
     const lon = remap(columns.lon);
-    if (lat === null || lon === null) return null;
-    return lat === columns.lat && lon === columns.lon ? columns : {...columns, lat, lon};
+    const geometry = columns.geometry === undefined ? undefined : remap(columns.geometry);
+    if (lat === null || lon === null || geometry === null) return null;
+    const same = from.length === names.length && from.every((name, i) => name === names[i]);
+    const kept = columns.wgs84 && !same ? {...columns, wgs84: false} : columns;
+    return lat === kept.lat && lon === kept.lon && geometry === kept.geometry
+        ? kept
+        : {...kept, lat, lon, ...(geometry !== undefined && {geometry})};
 }
 
 /**
@@ -122,10 +134,31 @@ export function parseCoordinate(latValue: unknown, lonValue: unknown): MapCoordi
     return {ok: true, lat, lon};
 }
 
-/** One marker: every plotted row at exactly these coordinates. */
+/** A line, or the outer ring of a polygon followed by its holes, on the 360 x 180 world. */
+export interface MapShape {
+    kind: 'LineString' | 'Polygon';
+    lines: {x: number; y: number}[][];
+    vertices: number;
+    /** Of a polygon, without its holes. */
+    area: number;
+    bounds: MapBounds;
+    /** SVG path data. */
+    path: string;
+}
+
+interface MapBounds {
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+}
+
+/** One marker: every plotted row at exactly these coordinates, or with exactly this shape. */
 export interface MapPoint {
+    /** For a shape, the center of its bounds. */
     lat: number;
     lon: number;
+    shape?: MapShape;
     /** Zero-based indexes into `result.rows`, in result order. */
     rows: number[];
     /** Position on the 360 x 180 world. */
@@ -133,12 +166,11 @@ export interface MapPoint {
     y: number;
 }
 
-export interface ResultMapData {
+export interface MapData {
     /** Markers, west to east then north to south: the order the keyboard walks. */
     points: MapPoint[];
     /** Rows drawn (several rows can share a marker). */
     plotted: number;
-    skipped: Record<MapSkipReason, number>;
     /** Rows the map looked at. */
     examined: number;
     /** Rows loaded in the result panel. */
@@ -147,6 +179,10 @@ export interface ResultMapData {
     capped: boolean;
     /** True when the query has rows that are not in the loaded page. */
     hasMore: boolean;
+}
+
+export interface ResultMapData extends MapData {
+    skipped: Record<MapSkipReason, number>;
 }
 
 /** Plots the loaded rows of `result` using `columns`; rows that fail validation are counted, not drawn. */
@@ -195,8 +231,8 @@ export function buildResultMap(
     };
 }
 
-export function countSkipped(data: ResultMapData): number {
-    return data.skipped.blank + data.skipped.notNumber + data.skipped.outOfRange;
+export function countSkipped(data: {skipped: Record<string, number>}): number {
+    return Object.values(data.skipped).reduce((sum, count) => sum + count, 0);
 }
 
 /** The visible window on the world, in world units. */
@@ -205,6 +241,12 @@ export interface MapView {
     y: number;
     width: number;
     height: number;
+    /** Closest zoom, `MIN_MAP_SPAN` unless the map shows shapes. */
+    minSpan?: number;
+}
+
+function boundsOf(point: MapPoint): MapBounds {
+    return point.shape?.bounds ?? {minX: point.x, minY: point.y, maxX: point.x, maxY: point.y};
 }
 
 export const WORLD_VIEW: MapView = {x: 0, y: 0, width: WORLD_WIDTH, height: WORLD_HEIGHT};
@@ -221,19 +263,21 @@ export function fitMapView(points: readonly MapPoint[]): MapView {
     let maxX = -Infinity;
     let minY = Infinity;
     let maxY = -Infinity;
-    for (const p of points) {
-        minX = Math.min(minX, p.x);
-        maxX = Math.max(maxX, p.x);
-        minY = Math.min(minY, p.y);
-        maxY = Math.max(maxY, p.y);
+    for (const bounds of points.map(boundsOf)) {
+        minX = Math.min(minX, bounds.minX);
+        maxX = Math.max(maxX, bounds.maxX);
+        minY = Math.min(minY, bounds.minY);
+        maxY = Math.max(maxY, bounds.maxY);
     }
     const margin = 0.1;
-    let width = Math.max((maxX - minX) * (1 + 2 * margin), MIN_MAP_SPAN);
-    let height = Math.max((maxY - minY) * (1 + 2 * margin), MIN_MAP_SPAN);
+    const closest = points.some((p) => p.shape) ? {minSpan: MIN_SHAPE_SPAN} : {};
+    const {minSpan = MIN_MAP_SPAN}: Pick<MapView, 'minSpan'> = closest;
+    let width = Math.max((maxX - minX) * (1 + 2 * margin), minSpan);
+    let height = Math.max((maxY - minY) * (1 + 2 * margin), minSpan);
     if (width / height < aspect) width = height * aspect;
     else height = width / aspect;
     // A single spot is shown a little wider than the minimum, so land is visible around it.
-    if (points.length === 1 || (maxX === minX && maxY === minY)) {
+    if (maxX === minX && maxY === minY) {
         width = Math.max(width, 20);
         height = width / aspect;
     }
@@ -242,27 +286,31 @@ export function fitMapView(points: readonly MapPoint[]): MapView {
         y: (minY + maxY) / 2 - height / 2,
         width,
         height,
+        ...closest,
     });
 }
 
-/** Keeps the window inside the world and no smaller than `MIN_MAP_SPAN`. */
+/** Keeps the window inside the world and no smaller than its closest zoom. */
 export function clampMapView(view: MapView): MapView {
     const aspect = WORLD_WIDTH / WORLD_HEIGHT;
-    const width = Math.min(Math.max(view.width, MIN_MAP_SPAN * aspect), WORLD_WIDTH);
+    const minSpan = view.minSpan ?? MIN_MAP_SPAN;
+    const width = Math.min(Math.max(view.width, minSpan * aspect), WORLD_WIDTH);
     const height = width / aspect;
     return {
         x: Math.min(Math.max(view.x, 0), WORLD_WIDTH - width),
         y: Math.min(Math.max(view.y, 0), WORLD_HEIGHT - height),
         width,
         height,
+        ...(view.minSpan !== undefined && {minSpan}),
     };
 }
 
 /** Zooms by `factor` (above 1 zooms in) keeping the world point at `(fx, fy)` (0..1 of the window) fixed. */
 export function zoomMapView(view: MapView, factor: number, fx = 0.5, fy = 0.5): MapView {
-    const width = view.width / factor;
-    const height = view.height / factor;
+    // Limit the size first: at the closest zoom the window would otherwise drift away.
+    const {width, height} = clampMapView({...view, width: view.width / factor});
     return clampMapView({
+        ...view,
         x: view.x + (view.width - width) * fx,
         y: view.y + (view.height - height) * fy,
         width,
@@ -280,19 +328,22 @@ export function mapZoomLevel(view: MapView): number {
     return WORLD_WIDTH / view.width;
 }
 
-/** True when the point is inside the window. */
+/** True when the point, or the whole shape, is inside the window. */
 export function isPointInView(point: MapPoint, view: MapView): boolean {
+    const bounds = boundsOf(point);
     return (
-        point.x >= view.x &&
-        point.x <= view.x + view.width &&
-        point.y >= view.y &&
-        point.y <= view.y + view.height
+        bounds.minX >= view.x &&
+        bounds.maxX <= view.x + view.width &&
+        bounds.minY >= view.y &&
+        bounds.maxY <= view.y + view.height
     );
 }
 
-/** A window that has `point` in it, moving as little as it can. */
+/** A window that has `point` in it, moving as little as it can; a shape that is too large is fitted. */
 export function revealPoint(view: MapView, point: MapPoint): MapView {
     if (isPointInView(point, view)) return view;
+    const {minX, minY, maxX, maxY} = boundsOf(point);
+    if (maxX - minX > view.width || maxY - minY > view.height) return fitMapView([point]);
     return clampMapView({
         ...view,
         x: point.x - view.width / 2,
@@ -312,7 +363,34 @@ export function stepMapPoint(count: number, current: number | null, step: MapSte
     return (next + count) % count;
 }
 
-/** The marker closest to a world position within `maxDistance` world units, or null. */
+/** Distance to a shape: zero inside a polygon, infinite inside one of its holes. */
+function distanceToShape({kind, lines}: MapShape, x: number, y: number): number {
+    let inside = false;
+    let insideOuter = false;
+    let distance = Infinity;
+    for (const line of lines) {
+        for (let i = 1; i < line.length; i++) {
+            const a = line[i - 1];
+            const b = line[i];
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            if (a.y > y !== b.y > y && x < a.x + ((y - a.y) / dy) * dx) inside = !inside;
+            const length = dx * dx + dy * dy;
+            const along = length && ((x - a.x) * dx + (y - a.y) * dy) / length;
+            const t = Math.min(Math.max(along, 0), 1);
+            distance = Math.min(distance, Math.hypot(a.x + t * dx - x, a.y + t * dy - y));
+        }
+        if (line === lines[0]) insideOuter = inside;
+    }
+    if (kind === 'LineString' || !insideOuter) return distance;
+    return inside ? 0 : Infinity;
+}
+
+/**
+ * The marker to pick at a world position, within `maxDistance` world units, or
+ * null. Points win over lines and lines over polygons, as they are drawn; of
+ * polygons on top of each other the smallest wins.
+ */
 export function nearestMapPoint(
     points: readonly MapPoint[],
     x: number,
@@ -320,20 +398,29 @@ export function nearestMapPoint(
     maxDistance: number,
 ): number | null {
     let best: number | null = null;
-    let bestDistance = maxDistance;
+    let bestRank = Infinity;
+    let bestSize = Infinity;
     points.forEach((point, index) => {
-        const distance = Math.hypot(point.x - x, point.y - y);
-        if (distance <= bestDistance) {
+        const {shape} = point;
+        const distance = shape
+            ? distanceToShape(shape, x, y)
+            : Math.hypot(point.x - x, point.y - y);
+        if (distance > maxDistance) return;
+        const rank = shape ? (shape.kind === 'Polygon' ? 2 : 1) : 0;
+        const size = shape?.kind === 'Polygon' ? shape.area : distance;
+        if (rank < bestRank || (rank === bestRank && size <= bestSize)) {
             best = index;
-            bestDistance = distance;
+            bestRank = rank;
+            bestSize = size;
         }
     });
     return best;
 }
 
-const STRONG_COORDINATE_NAME = /^(lat|latitude|lon|lng|long|longitude)$/i;
+const STRONG_COORDINATE_NAME =
+    /^(lat|latitude|lon|lng|long|longitude|geom|geometry|geog|geography|geojson|wkt)$/i;
 
-/** True when a column is plainly named like a coordinate; used to explain a masked one. */
+/** True when a column is plainly named like a coordinate or a geometry; used to explain a masked one. */
 export function isCoordinateName(column: string): boolean {
     return STRONG_COORDINATE_NAME.test(column.replace(/^.*[._ ]/, ''));
 }

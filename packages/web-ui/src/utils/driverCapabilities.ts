@@ -59,6 +59,18 @@ export function speaksGenericSql(capabilities?: DriverCapabilities | null): bool
     return typeof dialect === 'string' && GENERIC_SQL_DIALECTS.has(dialect);
 }
 
+/**
+ * The driver reads the filter and sort of a table as query documents (`{ field: 'value' }`).
+ * Not implied by the `document` paradigm: SurrealDB and Elasticsearch filter with SQL.
+ */
+export function usesQueryDocuments(
+    driver?: string | PluginManifest | DriverCapabilities | null,
+): boolean {
+    if (!driver || typeof driver === 'string') return false;
+    const capabilities = 'capabilities' in driver ? driver.capabilities : driver;
+    return capabilities.query_documents === true;
+}
+
 /** The plugin computes column statistics itself (get_column_stats RPC). */
 export function supportsColumnStatsRpc(capabilities?: DriverCapabilities | null): boolean {
     return capabilities?.column_stats === true;

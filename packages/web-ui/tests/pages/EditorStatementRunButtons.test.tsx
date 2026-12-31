@@ -362,7 +362,14 @@ function Harness({initialTabs}: {initialTabs: Tab[]}) {
     } as EditorContextType;
     return (
         <SettingsContext.Provider
-            value={{settings: DEFAULT_SETTINGS, updateSetting: mocks.noop, isLoading: false}}
+            value={{
+                settings: DEFAULT_SETTINGS,
+                updateSetting: mocks.noop,
+                updateSettings: mocks.noop,
+                isLoading: false,
+                isLanguageReady: true,
+                isLanguageSettled: true,
+            }}
         >
             <EditorContext.Provider value={value}>
                 <Editor />

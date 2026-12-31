@@ -21,8 +21,13 @@ export interface InferredColumn {
     confidence: 'high' | 'low';
 }
 
+type CsvSeparator = ',' | ';';
+type ClipboardDelimiter = '\t' | CsvSeparator;
+type DetectedFormat = {format: ClipboardFormat; csvSeparator?: CsvSeparator};
+
 export interface ParsedClipboardData {
     format: ClipboardFormat;
+    csvSeparator?: CsvSeparator;
     headers: string[];
     rows: string[][];
     inferredColumns: InferredColumn[];
@@ -31,48 +36,132 @@ export interface ParsedClipboardData {
     warnings: string[];
 }
 
-function detectFormat(text: string): ClipboardFormat {
+function detectFormat(text: string): DetectedFormat {
     const trimmed = text.trim();
     if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
         try {
             JSON.parse(trimmed);
-            return 'json-array';
+            return {format: 'json-array'};
         } catch {
             /* not JSON */
         }
     }
     const lines = trimmed.split('\n');
     if (lines.length >= 2 && lines[0].includes('|') && lines[1].match(/^\s*\|[\s\-:|]+\|\s*$/)) {
-        return 'markdown-table';
+        return {format: 'markdown-table'};
     }
-    if (lines.some((l) => l.includes('\t'))) return 'tsv';
-    if (lines.some((l) => l.includes(',') || l.includes(';'))) return 'csv';
-    return 'unknown';
+    return detectDelimitedFormat(text);
 }
 
-/**
- * Where a quoted TSV field that starts at `start` (on its opening quote) ends, and its
- * text. Spreadsheets quote a copied cell that holds a tab, a line break or a quote and
- * double the quotes inside, so a field is quoted only when its closing quote is
- * followed by a tab, a line break or the end. Returns null otherwise, and the quote is
- * then plain text (`5"`, `"quoted" text`).
- */
-function readQuotedTsvField(input: string, start: number): {end: number; text: string} | null {
-    let text = '';
+/** Find a closing quote that actually ends a field for this candidate delimiter. */
+function quotedFieldEnd(
+    input: string,
+    start: number,
+    delimiter: ClipboardDelimiter,
+): number | null {
     for (let i = start + 1; i < input.length; i++) {
-        if (input[i] !== '"') {
-            text += input[i];
-        } else if (input[i + 1] === '"') {
-            text += '"';
+        if (input[i] !== '"') continue;
+        if (input[i + 1] === '"') {
             i++;
-        } else {
-            const next = input[i + 1];
-            const closesField =
-                next === undefined || next === '\t' || next === '\n' || next === '\r';
-            return closesField ? {end: i + 1, text} : null;
+            continue;
         }
+        let after = i + 1;
+        if (delimiter !== '\t') {
+            while (input[after] === ' ') after++;
+        }
+        const next = input[after];
+        return next === undefined || next === delimiter || next === '\n' || next === '\r'
+            ? i + 1
+            : null;
     }
     return null;
+}
+
+function scanDelimiterEvidence(text: string, delimiter: ClipboardDelimiter) {
+    const frequencies = new Map<number, number>();
+    let firstCount: number | undefined;
+    let outsideTabs = 0;
+    let count = 0;
+    let score = 0;
+    let hasContent = false;
+    let hasInvalidQuote = false;
+    const finishRecord = () => {
+        if (hasContent || count > 0) {
+            firstCount ??= count;
+            const frequency = (frequencies.get(count) ?? 0) + 1;
+            frequencies.set(count, frequency);
+            if (count > 0) score = Math.max(score, frequency);
+        }
+        count = 0;
+        hasContent = false;
+    };
+
+    let atFieldStart = true;
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const opensQuote = ch === '"' && atFieldStart;
+        const end = opensQuote ? quotedFieldEnd(text, i, delimiter) : null;
+        if (opensQuote && end === null) hasInvalidQuote = true;
+        if (end !== null) {
+            i = end - 1;
+            atFieldStart = false;
+            hasContent = true;
+            continue;
+        }
+        if (ch === '\t') outsideTabs++;
+        if (ch === delimiter) {
+            count++;
+            atFieldStart = true;
+        } else if (ch === '\r' || ch === '\n') {
+            if (ch === '\r' && text[i + 1] === '\n') i++;
+            finishRecord();
+            atFieldStart = true;
+        } else if (delimiter === '\t' || (ch !== ' ' && ch !== '\uFEFF')) {
+            hasContent = true;
+            atFieldStart = false;
+        }
+    }
+    finishRecord();
+    return {
+        firstCount: firstCount ?? 0,
+        outsideTabs,
+        score,
+        // Ignore blank lines, but a nonempty record with zero separators has one field.
+        consistent: !hasInvalidQuote && frequencies.size === 1 && score > 0,
+    };
+}
+
+function detectDelimitedFormat(text: string): DetectedFormat {
+    const hasComma = text.includes(',');
+    const hasSemicolon = text.includes(';');
+    const hasTabs = text.includes('\t');
+    if (!hasComma && !hasSemicolon) return {format: hasTabs ? 'tsv' : 'unknown'};
+    if (!hasTabs && !(hasComma && hasSemicolon)) return {format: 'csv'};
+
+    const comma = {...scanDelimiterEvidence(text, ','), separator: ',' as const};
+    const semicolon = {...scanDelimiterEvidence(text, ';'), separator: ';' as const};
+    const candidates =
+        semicolon.firstCount > comma.firstCount ? [semicolon, comma] : [comma, semicolon];
+
+    // Judge each candidate across records before accepting its separator.
+    const cleanCsv = candidates.find((candidate) => candidate.consistent && !candidate.outsideTabs);
+    if (cleanCsv) return {format: 'csv', csvSeparator: cleanCsv.separator};
+    if (!hasTabs) return {format: 'csv'};
+
+    // A TSV header remains evidence even when later records omit trailing cells.
+    const tsv = scanDelimiterEvidence(text, '\t');
+    if (tsv.firstCount > 0) return {format: 'tsv'};
+    const csv = candidates.find(
+        (candidate) => candidate.consistent && candidate.score > Math.max(1, tsv.score),
+    );
+    if (csv) return {format: 'csv', csvSeparator: csv.separator};
+    // Preserve quoted single-column spreadsheet copies and literal unmatched quotes.
+    return {format: 'tsv'};
+}
+
+function readQuotedTsvField(input: string, start: number): {end: number; text: string} | null {
+    const end = quotedFieldEnd(input, start, '\t');
+    return end === null ? null : {end, text: input.slice(start + 1, end - 1).replace(/""/g, '"')};
 }
 
 function parseTsv(text: string): string[][] {
@@ -112,14 +201,8 @@ function parseTsv(text: string): string[][] {
     return rows;
 }
 
-// A quote opens a quoted CSV field only at the start of the field, after any
-// blanks, as spreadsheets read it. Elsewhere it is plain text (`55" screen`),
-// and treating it as an opening quote would swallow the separators and line
-// breaks that follow.
-function parseCsv(text: string): string[][] {
-    // A UTF-8 BOM (common in spreadsheet exports) would sit before the first
-    // field's opening quote and make it read as plain text.
-    const input = text.replace(/^\uFEFF/, '').trim();
+// Keep the first-record heuristic for explicit CSV hints and ambiguous pastes.
+function guessCsvSeparator(input: string): CsvSeparator {
     let commas = 0;
     let semicolons = 0;
     let quoted = false;
@@ -138,8 +221,14 @@ function parseCsv(text: string): string[][] {
             else if (ch !== ' ' && ch !== '\t') atFieldStart = false;
         }
     }
-    const separator = semicolons > commas ? ';' : ',';
+    return semicolons > commas ? ';' : ',';
+}
 
+function parseCsv(text: string, csvSeparator?: CsvSeparator): string[][] {
+    // A UTF-8 BOM (common in spreadsheet exports) would sit before the first
+    // field's opening quote and make it read as plain text.
+    const input = text.replace(/^\uFEFF/, '').trim();
+    const separator = csvSeparator ?? guessCsvSeparator(input);
     const rows: string[][] = [];
     let cells: string[] = [];
     let current = '';
@@ -302,10 +391,19 @@ const INTEGER_RE = /^-?\d+$/;
 // `007`, `01234` or `00.5`: codes (ZIP codes, phone numbers, ids) whose leading zeros
 // a numeric column would drop.
 const LEADING_ZERO_RE = /^-?0\d/;
-const REAL_RE = /^-?(?:\d*[.,]\d+|\d+(?:[.,]\d+)?[eE][+-]?\d+)$/;
+// Values are inserted as written, so only types the database reads directly are inferred;
+// decimal commas (`1,5`) and day/month dates (`31/12/2024`) stay TEXT.
+const REAL_RE = /^-?(?:\d*\.\d+|\d+(?:\.\d+)?[eE][+-]?\d+)$/;
 const BOOL_VALUES = new Set(['true', 'false', 'yes', 'no', '1', '0']);
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$|^\d{2}\/\d{2}\/\d{4}$|^\d{2}-\d{2}-\d{4}$/;
-const DATETIME_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+// The whole value has to be a date and time: `2024-01-01 10:00 Server started` is text.
+const DATETIME_RE =
+    /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?: ?[AP]M)?(?: ?(?:Z|UTC|GMT|[+-]\d{2}(?::?\d{2})?))?$/i;
+// Header detection still reads those values as data: a first row of `1,5`, `31/12/2024`
+// or `2024-01-01 10:00 Server started` is not a row of column names.
+const DATETIME_START_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
+const LOCALE_REAL_RE = /^-?(?:\d*,\d+|\d+(?:,\d+)?[eE][+-]?\d+)$/;
+const LOCALE_DATE_RE = /^\d{2}\/\d{2}\/\d{4}$|^\d{2}-\d{2}-\d{4}$/;
 
 type RawType = InferredSqlType;
 
@@ -315,7 +413,7 @@ function classifyValue(v: string): RawType {
     if (DATE_RE.test(v)) return 'DATE';
     if (LEADING_ZERO_RE.test(v)) return 'TEXT';
     if (INTEGER_RE.test(v)) return 'INTEGER';
-    if (REAL_RE.test(v.replace(',', '.'))) return 'REAL';
+    if (REAL_RE.test(v)) return 'REAL';
     if (BOOL_VALUES.has(lv)) return 'BOOLEAN';
     if (
         (v.startsWith('{') || v.startsWith('[')) &&
@@ -332,11 +430,24 @@ function classifyValue(v: string): RawType {
     return 'TEXT';
 }
 
-function inferType(values: string[]): {type: InferredSqlType; confidence: 'high' | 'low'} {
+/** Like `classifyValue`, but also reads decimal commas, day/month dates and log lines as data. */
+function classifyValueShape(v: string): RawType {
+    const type = classifyValue(v);
+    if (type !== 'TEXT') return type;
+    if (DATETIME_START_RE.test(v)) return 'DATETIME';
+    if (LOCALE_DATE_RE.test(v)) return 'DATE';
+    if (LOCALE_REAL_RE.test(v) && !LEADING_ZERO_RE.test(v)) return 'REAL';
+    return type;
+}
+
+function inferType(
+    values: string[],
+    classify: (v: string) => RawType = classifyValue,
+): {type: InferredSqlType; confidence: 'high' | 'low'} {
     const nonEmpty = values.filter((v) => v !== '');
     if (nonEmpty.length === 0) return {type: 'TEXT', confidence: 'low'};
 
-    const types = nonEmpty.map(classifyValue);
+    const types = nonEmpty.map(classify);
     const unique = new Set(types);
 
     if (unique.size === 1) return {type: types[0], confidence: 'high'};
@@ -365,6 +476,14 @@ function inferClipboardColumnType(
     return inferred;
 }
 
+/**
+ * Whether any row leaves this column empty. The import writes an empty cell as NULL, so
+ * a single one, also after the sampled rows, means the new column can't be NOT NULL.
+ */
+function hasEmptyCell(rows: string[][], column: number): boolean {
+    return rows.some((row) => (row[column] ?? '') === '');
+}
+
 function isLikelyHeader(firstRow: string[], dataRows: string[][]): boolean {
     if (dataRows.length === 0) return true;
     // If all first-row values are non-numeric strings while data has numerics, likely header
@@ -373,8 +492,8 @@ function isLikelyHeader(firstRow: string[], dataRows: string[][]): boolean {
     firstRow.forEach((h, i) => {
         const colValues = sample.map((r) => r[i] ?? '').filter(Boolean);
         if (colValues.length === 0) return;
-        const {type: colType} = inferType(colValues);
-        const {type: headerType} = inferType([h]);
+        const {type: colType} = inferType(colValues, classifyValueShape);
+        const {type: headerType} = inferType([h], classifyValueShape);
         if (colType !== 'TEXT' && headerType === colType) headerMatchesDataType++;
     });
     return headerMatchesDataType < firstRow.length / 2;
@@ -396,7 +515,8 @@ export function parseClipboardText(
     formatHint?: ClipboardFormat,
 ): ParsedClipboardData {
     const warnings: string[] = [];
-    const format = formatHint ?? detectFormat(text);
+    const detected = formatHint ? {format: formatHint} : detectFormat(text);
+    const {format, csvSeparator} = detected;
 
     let rawRows: string[][] = [];
     let hasHeaderRow = true;
@@ -405,7 +525,7 @@ export function parseClipboardText(
     if (format === 'tsv') {
         rawRows = parseTsv(text);
     } else if (format === 'csv') {
-        rawRows = parseCsv(text);
+        rawRows = parseCsv(text, csvSeparator);
     } else if (format === 'json-array') {
         const result = parseJsonArray(text);
         if (result) {
@@ -429,7 +549,7 @@ export function parseClipboardText(
 
     if (rawRows.length === 0) {
         return {
-            format,
+            ...detected,
             headers: [],
             rows: [],
             inferredColumns: [],
@@ -471,7 +591,7 @@ export function parseClipboardText(
     const inferredColumns: InferredColumn[] = headers.map((name, i) => {
         const values = sample.map((r) => r[i] ?? '');
         const nonEmpty = values.filter((v) => v !== '');
-        const nullable = values.length > 0 && nonEmpty.length < values.length * 0.8;
+        const nullable = hasEmptyCell(dataRows, i);
         const {type, confidence} = inferClipboardColumnType(nonEmpty, format, dataRows, i);
         if (confidence === 'low') {
             warnings.push(`Column "${name}" has mixed types, defaulted to TEXT`);
@@ -487,7 +607,7 @@ export function parseClipboardText(
     });
 
     return {
-        format,
+        ...detected,
         headers,
         rows: dataRows,
         inferredColumns,
@@ -507,7 +627,7 @@ export function reParseWithHeaderOption(
     let presetHeaders: string[] | null = null;
 
     if (format === 'tsv') rawRows = parseTsv(text);
-    else if (format === 'csv') rawRows = parseCsv(text);
+    else if (format === 'csv') rawRows = parseCsv(text, existingParsed.csvSeparator);
     else if (format === 'json-array') {
         const result = parseJsonArray(text);
         if (result) {
@@ -548,7 +668,7 @@ export function reParseWithHeaderOption(
     const inferredColumns: InferredColumn[] = headers.map((name, i) => {
         const values = sample.map((r) => r[i] ?? '');
         const nonEmpty = values.filter((v) => v !== '');
-        const nullable = values.length > 0 && nonEmpty.length < values.length * 0.8;
+        const nullable = hasEmptyCell(dataRows, i);
         const {type, confidence} = inferClipboardColumnType(nonEmpty, format, dataRows, i);
         return {
             name,

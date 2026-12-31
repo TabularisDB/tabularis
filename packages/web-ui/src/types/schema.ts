@@ -60,6 +60,8 @@ export interface Index {
     is_expression?: boolean;
     /** The index has a WHERE clause (a partial index in PostgreSQL and SQLite). */
     is_partial?: boolean;
+    /** The unique or primary-key constraint backing the index is deferrable (PostgreSQL `indimmediate = false`). */
+    is_deferrable?: boolean;
     /** Prefix length when the index covers only a leading column prefix (e.g. MySQL `UNIQUE (code(3))`). */
     prefix_length?: number | null;
 }

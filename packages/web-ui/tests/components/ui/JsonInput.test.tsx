@@ -189,6 +189,38 @@ describe('JsonInput', () => {
         expect(treeProps.current?.value).toBeNull();
     });
 
+    describe('with a number JavaScript cannot hold', () => {
+        const stored = '{"id":9007199254740993,"name":"a"}';
+
+        it('keeps its digits when another field is edited', () => {
+            const onChange = vi.fn();
+            render(<JsonInput value={stored} onChange={onChange} />);
+
+            const shown = codeProps.current?.value ?? '';
+            fireEvent.change(screen.getByTestId('mock-code-editor'), {
+                target: {value: shown.replace('"a"', '"b"')},
+            });
+
+            expect(onChange).toHaveBeenLastCalledWith('{"id":9007199254740993,"name":"b"}');
+        });
+
+        it('keeps its digits when Format is clicked', () => {
+            const onChange = vi.fn();
+            render(<JsonInput value={stored} onChange={onChange} />);
+            fireEvent.click(getTab('raw'));
+            fireEvent.click(screen.getByTitle('jsonInput.format'));
+
+            expect(onChange).toHaveBeenLastCalledWith(stored);
+        });
+
+        it('makes the tree read-only, because it holds numbers as JavaScript numbers', () => {
+            render(<JsonInput value={stored} onChange={vi.fn()} />);
+            fireEvent.click(getTab('tree'));
+
+            expect(treeProps.current?.readOnly).toBe(true);
+        });
+    });
+
     describe('readOnly mode', () => {
         it('forwards readOnly to CellCodeEditor in code mode', () => {
             render(<JsonInput value={{a: 1}} onChange={vi.fn()} readOnly />);

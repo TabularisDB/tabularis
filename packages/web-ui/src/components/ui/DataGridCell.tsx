@@ -5,6 +5,7 @@ import {ExternalLink, Eye, EyeOff} from 'lucide-react';
 import {MASKED_PLACEHOLDER} from '@/utils/columnMasking';
 import {
     formatCellValue,
+    formatEpochDateTime,
     resolveInsertionCellDisplay,
     resolveExistingCellDisplay,
     getCellStateClass,
@@ -17,6 +18,7 @@ import {
     FROZEN_FIELD_BOUNDARY_CLASS,
     type ColumnDisplayInfo,
 } from '@/utils/dataGrid';
+import {storedValue} from '@/utils/extendedJson';
 import {isGeometricType} from '@/utils/geometry';
 import {isEnumType, parseEnumValues, isSetType, parseSetValues} from '@/utils/columnTypes';
 import {isBlobFieldValue, hasCellImagePreview, extractCellImagePreviewUrl} from '@/utils/blob';
@@ -279,14 +281,17 @@ export function DataGridCell({
     const cellHasInlineAction =
         (isBlobCell || !!(fkForPreview && onForeignKeyNavigate)) && !hasPendingChange;
 
+    // An integer column shown as date/time (#693) renders the date and keeps
+    // the raw integer in the tooltip. Null and non-integer values fall through.
+    const dateTimeText = ctx.dateTimeColIndices.has(colIndex)
+        ? formatEpochDateTime(displayValue)
+        : null;
     // Format once and reuse for both the title tooltip and
     // the rendered content (previously formatted twice).
-    const formattedDisplay = formatCellValue(
-        displayValue,
-        nullLabel,
-        colTypeForCell,
-        columnLengthMap?.get(colName),
-    );
+    const formattedDisplay =
+        dateTimeText ??
+        formatCellValue(displayValue, nullLabel, colTypeForCell, columnLengthMap?.get(colName));
+    const tooltipText = dateTimeText === null ? formattedDisplay : String(displayValue);
 
     return (
         <td
@@ -337,7 +342,7 @@ export function DataGridCell({
             className={`px-4 ${cellDensityClass} ${cellHasInlineAction ? 'group-data-[compact=true]/grid:py-0' : ''} text-sm border-b border-r border-default last:border-r-0 font-result ${isEditing ? (isFrozen ? '' : editingPositionClass) : `whitespace-nowrap truncate ${widthClassName}`} ${frozenClass} ${boundaryClass} ${fkForPreview ? 'cursor-pointer' : 'cursor-text'} ${formatClass ? '' : stateClass} ${selectedColIndices.has(colIndex) || isInRange ? 'bg-accent-primary/15' : ''} ${focusClass} ${FIND_MATCH_CELL_CLASS} ${formatClass} ${className}`}
             title={
                 // The hover tooltip would leak the real value of a masked cell.
-                !isEditing && !isMasked ? truncateCellPreview(formattedDisplay).text : ''
+                !isEditing && !isMasked ? truncateCellPreview(tooltipText).text : ''
             }
         >
             {isMasked ? (
@@ -573,6 +578,7 @@ export function DataGridCell({
                     {(() => {
                         if (
                             booleanValue !== undefined &&
+                            dateTimeText === null &&
                             !isAutoIncrementPlaceholder &&
                             !isDefaultValuePlaceholder
                         ) {
@@ -791,21 +797,26 @@ export function DataGridExpansionRow({
 
     const expColName = columns[expandedCell.colIndex];
     const mergedRow = mergedRows[rowIndex];
+    // The JSON editor works on the stored value, so BSON types survive a save. The text editor
+    // works on the text the grid shows.
+    const source = <T,>(value: T): T => (expandedCell.kind === 'json' ? storedValue(value) : value);
     const pendingExpansionValue = (() => {
         if (!mergedRow) return undefined;
         if (mergedRow.type === 'existing' && pkIndexMaps.length > 0 && pkColumns) {
             const pkMapVal = buildPkMap(pkColumns, mergedRow.rowData, pkIndexMaps);
             const pkKeyStr = serializePkKey(pkMapVal);
-            const pendingVal = pendingChanges?.[pkKeyStr]?.changes?.[expColName];
+            const pendingVal = source(pendingChanges?.[pkKeyStr]?.changes)?.[expColName];
             if (pendingVal !== undefined) return pendingVal;
         }
-        return mergedRow.rowData?.[expandedCell.colIndex];
+        return source(mergedRow.rowData)?.[expandedCell.colIndex];
     })();
     // A cell a join result can't write is inspectable, not editable.
     const expansionReadOnly =
         (readonlyProp ?? false) || (joinEdit?.isCellLocked(rowIndex, expColName) ?? false);
     const expansionOriginalValue =
-        mergedRow?.type === 'existing' ? mergedRow?.rowData?.[expandedCell.colIndex] : undefined;
+        mergedRow?.type === 'existing'
+            ? source(mergedRow.rowData)?.[expandedCell.colIndex]
+            : undefined;
     const persistExpansionSave = (next: unknown) => {
         if (!mergedRow) return;
         if (mergedRow.type === 'insertion' && onPendingInsertionChange && mergedRow.tempId) {
