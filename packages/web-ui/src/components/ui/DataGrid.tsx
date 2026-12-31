@@ -6786,6 +6786,9 @@ export const DataGrid = React.memo(function DataGrid({
                                 contextMenu.rowIndex,
                                 contextMenu.colIndex,
                             );
+                            const storedCellValue = storedValue(contextMenu.row)[
+                                contextMenu.colIndex
+                            ];
                             const isBlobCell =
                                 isBlobColumn(colDataType, columnLengthMap?.get(colName)) ||
                                 isBlobWireFormat(contextCellValue);
@@ -6806,6 +6809,9 @@ export const DataGrid = React.memo(function DataGrid({
                                         ...getCellValueFilterOperators(contextCellValue, {
                                             masked: isContextCellMasked,
                                             columnType: colDataType,
+                                            isText:
+                                                !extendedJson ||
+                                                typeof storedCellValue === 'string',
                                         }).map((op) => ({
                                             label: t(CELL_VALUE_FILTER_LABEL_KEYS[op]),
                                             badge: CELL_VALUE_FILTER_BADGES[op],
@@ -6818,9 +6824,7 @@ export const DataGrid = React.memo(function DataGrid({
                                                     isContextCellMasked
                                                         ? undefined
                                                         : {
-                                                              storedValue: storedValue(
-                                                                  contextMenu.row,
-                                                              )[contextMenu.colIndex],
+                                                              storedValue: storedCellValue,
                                                           },
                                                 );
                                                 setContextMenu(null);

@@ -387,6 +387,20 @@ describe('DataGrid with Extended JSON rows', () => {
         expect(onDuplicateRow).toHaveBeenCalledWith(data);
     });
 
+    it.each([
+        ['text', 'Ana', true],
+        ['an ObjectId', REF, false],
+        ['a date', {$date: '2026-04-24T22:03:44.845Z'}, false],
+        ['a number', 7, false],
+    ])('offers text matches in a String field that holds %s: %s', async (_, value, offered) => {
+        const {cell} = renderGrid({data: [[ID, value, null]]});
+        fireEvent.contextMenu(cell(0, 1));
+        fireEvent.mouseEnter(await screen.findByText('dataGrid.filterByValue'));
+        await screen.findByText('dataGrid.filterEquals');
+        expect(screen.queryByText('dataGrid.filterContains') !== null).toBe(offered);
+        expect(screen.queryByText('dataGrid.filterStartsWith') !== null).toBe(offered);
+    });
+
     it('filters by the stored value of the clicked cell', async () => {
         // Both ids read the same in the grid.
         const {cell, onFilterByValue} = renderGrid({data: [[ID.$oid, 'text id', null], ROW]});
