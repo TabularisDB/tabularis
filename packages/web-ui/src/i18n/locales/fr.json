@@ -3877,6 +3877,7 @@
     "empty": "Cette cellule ne contient aucun texte à afficher.",
     "previousRow": "Ligne précédente",
     "nextRow": "Ligne suivante",
+    "resize": "Redimensionner le panneau",
     "format": "Format",
     "text": "Texte",
     "invalidJson": "JSON non valide. Le texte d’origine est affiché.",

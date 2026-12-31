@@ -77,7 +77,9 @@ export function CellValuePanel({
         <aside
             aria-label={t('contextMenu.viewValue')}
             className={`flex flex-col bg-elevated text-xs ${
-                compact ? 'absolute inset-0 z-40' : 'relative shrink-0 max-w-[60%]'
+                compact
+                    ? 'absolute inset-0 z-40'
+                    : 'relative shrink-0 max-w-[60%] border-l border-strong'
             }`}
             style={compact ? undefined : {width}}
         >
@@ -86,7 +88,7 @@ export function CellValuePanel({
                     type="button"
                     tabIndex={-1}
                     onMouseDown={startResize}
-                    aria-label={t('rightSidebar.resize')}
+                    aria-label={t('cellValueView.resize')}
                     className="absolute inset-y-0 -left-1 w-2 cursor-col-resize hover:bg-accent-primary/60 z-10"
                 />
             )}

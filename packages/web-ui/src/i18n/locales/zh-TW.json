@@ -3794,6 +3794,7 @@
     "empty": "此儲存格沒有可顯示的文字。",
     "previousRow": "上一列",
     "nextRow": "下一列",
+    "resize": "調整面板大小",
     "format": "格式",
     "text": "文字",
     "invalidJson": "不是有效的 JSON，顯示原始文字。",

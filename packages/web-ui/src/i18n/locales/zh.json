@@ -3696,6 +3696,7 @@
     "empty": "此单元格没有可显示的文本。",
     "previousRow": "上一行",
     "nextRow": "下一行",
+    "resize": "调整面板大小",
     "format": "格式",
     "text": "文本",
     "invalidJson": "不是有效的 JSON，显示原始文本。",

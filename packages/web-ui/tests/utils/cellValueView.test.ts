@@ -71,6 +71,13 @@ describe('cellValueView', () => {
             });
         });
 
+        it('formats JSON that starts with a byte order mark', () => {
+            expect(formatCellValueForView('\uFEFF{"a":1}', 'json')).toEqual({
+                text: '{\n  "a": 1\n}',
+                isValid: true,
+            });
+        });
+
         it('serializes decoded JSON', () => {
             expect(formatCellValueForView({a: 1}, 'json').text).toBe('{\n  "a": 1\n}');
             expect(formatCellValueForView({a: 1}, 'text')).toEqual({

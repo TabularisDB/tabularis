@@ -3856,6 +3856,7 @@
     "empty": "Esta célula não tem texto para exibir.",
     "previousRow": "Linha anterior",
     "nextRow": "Próxima linha",
+    "resize": "Redimensionar painel",
     "format": "Formato",
     "text": "Texto",
     "invalidJson": "JSON inválido. Exibindo o texto original.",

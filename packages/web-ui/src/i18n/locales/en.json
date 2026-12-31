@@ -3874,6 +3874,7 @@
     "empty": "This cell has no text to show.",
     "previousRow": "Previous row",
     "nextRow": "Next row",
+    "resize": "Resize panel",
     "format": "Format",
     "text": "Text",
     "invalidJson": "Not valid JSON. Showing the original text.",

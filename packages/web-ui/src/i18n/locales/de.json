@@ -3759,6 +3759,7 @@
     "empty": "Diese Zelle enthält keinen anzeigbaren Text.",
     "previousRow": "Vorherige Zeile",
     "nextRow": "Nächste Zeile",
+    "resize": "Bereich skalieren",
     "format": "Format",
     "text": "Text",
     "invalidJson": "Kein gültiges JSON. Der Originaltext wird angezeigt.",

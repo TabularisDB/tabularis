@@ -3738,6 +3738,7 @@
     "empty": "이 셀에는 표시할 텍스트가 없습니다.",
     "previousRow": "이전 행",
     "nextRow": "다음 행",
+    "resize": "패널 크기 조정",
     "format": "형식",
     "text": "텍스트",
     "invalidJson": "올바른 JSON이 아닙니다. 원본 텍스트를 표시합니다.",

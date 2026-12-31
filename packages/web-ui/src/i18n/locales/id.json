@@ -3829,6 +3829,7 @@
     "empty": "Sel ini tidak memiliki teks untuk ditampilkan.",
     "previousRow": "Baris sebelumnya",
     "nextRow": "Baris berikutnya",
+    "resize": "Ubah ukuran panel",
     "format": "Format",
     "text": "Teks",
     "invalidJson": "Bukan JSON yang valid. Menampilkan teks asli.",

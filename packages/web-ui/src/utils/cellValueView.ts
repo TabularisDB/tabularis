@@ -37,7 +37,7 @@ export function formatCellValueForView(value: unknown, format: CellValueFormat):
     const text = String(value);
     if (format === 'json') {
         try {
-            return {text: reformatJsonText(text, 2), isValid: true};
+            return {text: reformatJsonText(text.trim(), 2), isValid: true};
         } catch {
             return {text, isValid: false};
         }

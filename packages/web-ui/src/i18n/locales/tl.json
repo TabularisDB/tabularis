@@ -3821,6 +3821,7 @@
     "empty": "Walang tekstong maipapakita sa cell na ito.",
     "previousRow": "Nakaraang row",
     "nextRow": "Susunod na row",
+    "resize": "Baguhin ang laki ng panel",
     "format": "Format",
     "text": "Teksto",
     "invalidJson": "Hindi valid na JSON. Ipinapakita ang orihinal na teksto.",

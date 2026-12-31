@@ -3902,6 +3902,7 @@
     "empty": "Esta celda no tiene texto que mostrar.",
     "previousRow": "Fila anterior",
     "nextRow": "Fila siguiente",
+    "resize": "Redimensionar el panel",
     "format": "Formato",
     "text": "Texto",
     "invalidJson": "No es JSON válido. Se muestra el texto original.",
