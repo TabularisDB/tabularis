@@ -1783,6 +1783,8 @@
     "selectedSql": "نص SQL المحدد",
     "editPrompt": "صِف التغيير المطلوب…",
     "refinePrompt": "عدّل الاقتراح…",
+    "reuseInstruction": "إعادة استخدام التعليمة",
+    "reuseInstructionLabel": "إعادة استخدام التعليمة من الرسالة رقم {{number}}",
     "optimize": "تحسين SQL",
     "optimizePrompt": "حسّن هذا الاستعلام مع الحفاظ على النتائج نفسها.",
     "send": "إرسال الطلب",

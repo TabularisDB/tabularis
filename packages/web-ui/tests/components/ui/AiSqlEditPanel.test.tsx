@@ -1,12 +1,22 @@
 import {act, fireEvent, render, screen} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type {QueryResult} from '@/types/editor';
 import type {editor} from 'monaco-editor';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {AiSqlEditPanel} from '@/components/ui/AiSqlEditPanel';
+import en from '@/i18n/locales/en.json';
 import {captureSqlSelection} from '@/utils/aiSqlEdit';
 import {resolveSqlSyntax} from '@/utils/sqlSyntax';
 
 const call = vi.hoisted(() => vi.fn());
+vi.mock('react-i18next', () => ({
+    useTranslation: () => ({
+        t: (key: string, options?: {number: number}) =>
+            key === 'ai.reuseInstructionLabel'
+                ? en.ai.reuseInstructionLabel.replace('{{number}}', String(options?.number))
+                : key,
+    }),
+}));
 vi.mock('@/hooks/useTabularisClient', () => ({useTabularisClient: () => ({call})}));
 vi.mock('@/hooks/usePlatformCapabilities', () => ({
     usePlatformCapabilities: () => ({openExternalUrl: vi.fn()}),
@@ -76,7 +86,7 @@ function setup(result?: QueryResult) {
         />
     );
     const view = render(panel(result));
-    const input = screen.getByRole('textbox');
+    const input = screen.getByRole<HTMLTextAreaElement>('textbox');
     const send = () => fireEvent.keyDown(input, {key: 'Enter'});
     return {
         code,
@@ -310,6 +320,113 @@ describe('AiSqlEditPanel', () => {
         expect(input).toHaveValue('Grafico delle vendite per mese');
         expect(input).not.toHaveAttribute('readonly');
         expect(onShowChart).not.toHaveBeenCalled();
+    });
+
+    it('reuses only an older multiline question and keeps the chosen SQL until explicit submission', async () => {
+        const user = userEvent.setup();
+        const question = 'What does amount mean?\n\n  Explain null values too.';
+        call.mockResolvedValueOnce('schema')
+            .mockResolvedValueOnce('The order total.')
+            .mockResolvedValueOnce('schema')
+            .mockResolvedValueOnce(
+                editReply('```sql\nSELECT 1\n```\n```sql\nSELECT 2\n```', 'Two options.'),
+            )
+            .mockResolvedValueOnce('schema')
+            .mockResolvedValueOnce('Updated answer.');
+        const {input, send, code} = setup();
+        fireEvent.change(input, {target: {value: question}});
+        await act(async () => send());
+        fireEvent.change(input, {target: {value: 'Give me two options'}});
+        await act(async () => send());
+        fireEvent.click(screen.getByRole('button', {name: /ai.chooseSql/}));
+        fireEvent.click(screen.getAllByRole('option')[1]);
+        const log = screen.getByRole('log');
+        const transcript = log.textContent;
+        const first = screen.getByRole('button', {name: 'Reuse instruction from message 1'});
+        const second = screen.getByRole('button', {name: 'Reuse instruction from message 2'});
+        await user.click(first);
+        expect(input).toHaveValue(question);
+        expect(input).toHaveFocus();
+        expect(input.selectionStart).toBe(question.length);
+        expect(input.selectionEnd).toBe(question.length);
+        expect(first).toBeDisabled();
+        expect(second).toBeDisabled();
+        expect(log.textContent).toBe(transcript);
+        expect(code.executeEdits).not.toHaveBeenCalled();
+        expect(call).toHaveBeenCalledTimes(4);
+
+        await user.keyboard(' Please.{Enter}');
+        expect(call).toHaveBeenCalledTimes(6);
+        const request = call.mock.lastCall?.[1].req;
+        expect(request).toMatchObject({provider: 'ollama', model: 'test-model'});
+        expect(JSON.parse(request.prompt)).toMatchObject({
+            request: question + ' Please.',
+            selectedSql: 'SELECT amount FROM orders',
+            proposedSql: 'SELECT 2',
+            history: [
+                {request: question, reply: 'The order total.'},
+                {request: 'Give me two options', reply: 'SELECT 2', explanation: 'Two options.'},
+            ],
+        });
+    });
+
+    it('reuses a chart instruction by keyboard without generating another chart', async () => {
+        const user = userEvent.setup();
+        const {input, send, onShowChart} = setup({
+            columns: ['item', 'total'],
+            rows: [['A', 1]],
+            affected_rows: 0,
+        });
+        call.mockResolvedValueOnce('schema').mockResolvedValueOnce(
+            '{"action":"chart","type":"bar","labelIndex":0,"valueIndices":[1]}',
+        );
+        fireEvent.change(input, {target: {value: 'Plot totals'}});
+        await act(async () => send());
+        const reuse = screen.getByRole('button', {name: 'Reuse instruction from message 1'});
+        act(() => reuse.focus());
+        await user.keyboard('{Enter}');
+        expect(input).toHaveFocus();
+        expect(input).toHaveValue('Plot totals');
+        expect(input.selectionStart).toBe(input.value.length);
+        expect(input.selectionEnd).toBe(input.value.length);
+        expect(onShowChart).toHaveBeenCalledOnce();
+        expect(call).toHaveBeenCalledTimes(2);
+    });
+
+    it('protects any draft, including whitespace, until it is cleared', async () => {
+        call.mockResolvedValueOnce('schema').mockResolvedValueOnce(editReply('SELECT 2'));
+        const {input, send} = setup();
+        fireEvent.change(input, {target: {value: 'Select two'}});
+        await act(async () => send());
+        const reuse = screen.getByRole('button', {name: 'Reuse instruction from message 1'});
+        for (const value of ['Unfinished draft', '  \n']) {
+            fireEvent.change(input, {target: {value}});
+            expect(reuse).toBeDisabled();
+            fireEvent.click(reuse);
+            expect(input).toHaveValue(value);
+        }
+        fireEvent.change(input, {target: {value: ''}});
+        expect(reuse).toBeEnabled();
+        fireEvent.click(reuse);
+        expect(input).toHaveValue('Select two');
+    });
+
+    it('disables reuse even with an empty prompt while a reply is pending', async () => {
+        let finish!: (response: string) => void;
+        call.mockResolvedValueOnce('schema')
+            .mockResolvedValueOnce('The order total.')
+            .mockResolvedValueOnce('schema')
+            .mockReturnValueOnce(new Promise<string>((resolve) => (finish = resolve)));
+        const {input, send} = setup();
+        fireEvent.change(input, {target: {value: 'Explain amount'}});
+        await act(async () => send());
+        const reuse = screen.getByRole('button', {name: 'Reuse instruction from message 1'});
+        fireEvent.change(input, {target: {value: 'Select two'}});
+        await act(async () => send());
+        fireEvent.change(input, {target: {value: ''}});
+        expect(reuse).toBeDisabled();
+        await act(async () => finish(editReply('SELECT 2')));
+        expect(reuse).toBeEnabled();
     });
 
     it('renders Markdown and keeps a new draft typed during generation', async () => {

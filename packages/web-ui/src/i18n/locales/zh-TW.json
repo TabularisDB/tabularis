@@ -1729,6 +1729,8 @@
     "selectedSql": "選取的 SQL",
     "editPrompt": "描述您想進行的修改…",
     "refinePrompt": "進一步調整建議…",
+    "reuseInstruction": "重用指令",
+    "reuseInstructionLabel": "重用第 {{number}} 則訊息中的指令",
     "optimize": "最佳化 SQL",
     "optimizePrompt": "請在保持結果不變的前提下最佳化這段 SQL。",
     "send": "送出請求",

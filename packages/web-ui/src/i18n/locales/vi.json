@@ -1723,6 +1723,8 @@
     "selectedSql": "SQL đã chọn",
     "editPrompt": "Mô tả thay đổi bạn muốn…",
     "refinePrompt": "Tinh chỉnh đề xuất…",
+    "reuseInstruction": "Dùng lại chỉ dẫn",
+    "reuseInstructionLabel": "Dùng lại chỉ dẫn từ tin nhắn số {{number}}",
     "optimize": "Tối ưu SQL",
     "optimizePrompt": "Tối ưu đoạn SQL này và giữ nguyên kết quả.",
     "send": "Gửi yêu cầu",

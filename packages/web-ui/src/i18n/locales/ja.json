@@ -1684,6 +1684,8 @@
     "selectedSql": "選択した SQL",
     "editPrompt": "変更内容を入力…",
     "refinePrompt": "提案を調整…",
+    "reuseInstruction": "指示を再利用",
+    "reuseInstructionLabel": "メッセージ {{number}} の指示を再利用",
     "optimize": "SQL を最適化",
     "optimizePrompt": "結果が変わらないように、この SQL を最適化してください。",
     "send": "リクエストを送信",
