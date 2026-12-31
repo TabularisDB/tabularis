@@ -1741,6 +1741,9 @@
     "send": "Kirim permintaan",
     "suggestion": "SQL yang disarankan",
     "replaceSelection": "Ganti pilihan",
+    "copySql": "Salin SQL",
+    "copiedSql": "SQL disalin ke clipboard",
+    "copySqlFailed": "Tidak dapat menyalin SQL ke clipboard",
     "chatModel": "Model obrolan",
     "modelPicker": {
       "allModels": "Semua model",

@@ -1728,6 +1728,9 @@
     "send": "Gửi yêu cầu",
     "suggestion": "SQL đề xuất",
     "replaceSelection": "Thay thế vùng chọn",
+    "copySql": "Sao chép SQL",
+    "copiedSql": "Đã sao chép SQL vào clipboard",
+    "copySqlFailed": "Không thể sao chép SQL vào clipboard.",
     "chatModel": "Mô hình trò chuyện",
     "modelPicker": {
       "allModels": "Tất cả mô hình",
