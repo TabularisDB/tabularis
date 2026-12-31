@@ -257,6 +257,32 @@ fn shows_where_a_linked_skill_folder_really_is() {
         .is_symlink());
 }
 
+#[test]
+fn refuses_to_read_a_file_too_large_to_be_a_skill() {
+    let directory = TempDir::new().unwrap();
+    let path = directory
+        .path()
+        .join(".claude/skills/tabularis-database/SKILL.md");
+    write(&path, &"x".repeat(MAX_SKILL_BYTES as usize + 1));
+
+    let error = inspect(&home(&directory), &user("claude_code"), BUNDLED).unwrap_err();
+    assert!(error.contains("too large"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn refuses_to_read_a_device_behind_a_link() {
+    let directory = TempDir::new().unwrap();
+    let link = directory
+        .path()
+        .join(".claude/skills/tabularis-database/SKILL.md");
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("/dev/zero", &link).unwrap();
+
+    let error = inspect(&home(&directory), &user("claude_code"), BUNDLED).unwrap_err();
+    assert!(error.contains("Not a regular file"), "{error}");
+}
+
 #[cfg(unix)]
 #[test]
 fn does_not_write_through_a_broken_link() {

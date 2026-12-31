@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
 use std::fs;
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 #[cfg(test)]
@@ -15,6 +15,8 @@ mod tests;
 
 const SKILL_DIR: &str = "tabularis-database";
 const SKILL_FILE: &str = "SKILL.md";
+/// Far above any real skill; a project can put anything behind that name.
+const MAX_SKILL_BYTES: u64 = 1024 * 1024;
 
 /// Whether the skill is installed for every project or for one project folder.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
@@ -177,6 +179,22 @@ fn without_carriage_returns(bytes: &[u8]) -> Vec<u8> {
         .collect()
 }
 
+/// Refuses devices, pipes and huge files: a link in a cloned project could
+/// otherwise make inspecting it hang or exhaust memory.
+fn read_skill(path: &Path) -> std::io::Result<Vec<u8>> {
+    if !fs::metadata(path)?.is_file() {
+        return Err(std::io::Error::other("Not a regular file"));
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_SKILL_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_SKILL_BYTES {
+        return Err(std::io::Error::other("The file is too large to be a skill"));
+    }
+    Ok(bytes)
+}
+
 pub fn inspect(
     home: &SkillHome,
     request: &SkillRequest,
@@ -197,7 +215,7 @@ fn locate(
     let linked_to = resolve_links(&base, &relative)?;
     let real = linked_to.as_deref().unwrap_or(&path);
 
-    let (state, existing_digest) = match fs::read(real) {
+    let (state, existing_digest) = match read_skill(real) {
         Ok(bytes) => {
             let same =
                 without_carriage_returns(&bytes) == without_carriage_returns(bundled.as_bytes());
