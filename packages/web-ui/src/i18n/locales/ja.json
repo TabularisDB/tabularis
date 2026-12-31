@@ -1691,6 +1691,9 @@
     "send": "リクエストを送信",
     "suggestion": "提案された SQL",
     "replaceSelection": "選択範囲を置換",
+    "copySql": "SQL をコピー",
+    "copiedSql": "SQL をクリップボードにコピーしました",
+    "copySqlFailed": "SQL をクリップボードにコピーできませんでした。",
     "chatModel": "チャットモデル",
     "modelPicker": {
       "allModels": "すべてのモデル",

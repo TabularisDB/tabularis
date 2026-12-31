@@ -1781,6 +1781,9 @@
     "send": "Enviar solicitud",
     "suggestion": "SQL sugerido",
     "replaceSelection": "Reemplazar selección",
+    "copySql": "Copiar SQL",
+    "copiedSql": "SQL copiado al portapapeles",
+    "copySqlFailed": "No se pudo copiar el SQL al portapapeles.",
     "chatModel": "Modelo del chat",
     "modelPicker": {
       "allModels": "Todos los modelos",

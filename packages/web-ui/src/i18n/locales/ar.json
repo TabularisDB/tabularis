@@ -1790,6 +1790,9 @@
     "send": "إرسال الطلب",
     "suggestion": "نص SQL المقترح",
     "replaceSelection": "استبدال التحديد",
+    "copySql": "نسخ SQL",
+    "copiedSql": "تم نسخ SQL إلى الحافظة",
+    "copySqlFailed": "تعذّر نسخ SQL إلى الحافظة",
     "chatModel": "نموذج المحادثة",
     "modelPicker": {
       "allModels": "كل النماذج",

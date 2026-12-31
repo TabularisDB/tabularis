@@ -1,14 +1,16 @@
-import {act, fireEvent, render, screen} from '@testing-library/react';
+import {act, fireEvent, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type {QueryResult} from '@/types/editor';
 import type {editor} from 'monaco-editor';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {AiSqlEditPanel} from '@/components/ui/AiSqlEditPanel';
+import {ToastProvider} from '@/contexts/ToastProvider';
 import en from '@/i18n/locales/en.json';
-import {captureSqlSelection} from '@/utils/aiSqlEdit';
+import * as aiSqlEdit from '@/utils/aiSqlEdit';
 import {resolveSqlSyntax} from '@/utils/sqlSyntax';
 
 const call = vi.hoisted(() => vi.fn());
+const writeClipboard = vi.hoisted(() => vi.fn<(text: string) => Promise<void>>());
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
         t: (key: string, options?: {number: number}) =>
@@ -19,7 +21,7 @@ vi.mock('react-i18next', () => ({
 }));
 vi.mock('@/hooks/useTabularisClient', () => ({useTabularisClient: () => ({call})}));
 vi.mock('@/hooks/usePlatformCapabilities', () => ({
-    usePlatformCapabilities: () => ({openExternalUrl: vi.fn()}),
+    usePlatformCapabilities: () => ({openExternalUrl: vi.fn(), writeClipboard}),
 }));
 vi.mock('@/hooks/useSettings', () => ({
     useSettings: () => ({settings: {aiProvider: 'ollama', aiModel: 'test-model'}}),
@@ -40,7 +42,7 @@ vi.unmock('lucide-react');
 
 const editReply = (sql: string, markdown = '') => JSON.stringify({action: 'edit', sql, markdown});
 
-function setup(result?: QueryResult) {
+function setup(result?: QueryResult, docked = true) {
     const onShowChart = vi.fn();
     const onClose = vi.fn();
     const sql = 'SELECT amount FROM orders';
@@ -68,13 +70,13 @@ function setup(result?: QueryResult) {
         revealRangeInCenterIfOutsideViewport: vi.fn(),
         focus: vi.fn(),
     };
-    const selection = captureSqlSelection(
+    const selection = aiSqlEdit.captureSqlSelection(
         code as unknown as editor.IStandaloneCodeEditor,
         'scope',
     )!;
     const panel = (result?: QueryResult) => (
         <AiSqlEditPanel
-            docked
+            docked={docked}
             result={result}
             onShowChart={onShowChart}
             selection={selection}
@@ -85,7 +87,7 @@ function setup(result?: QueryResult) {
             onClose={onClose}
         />
     );
-    const view = render(panel(result));
+    const view = render(panel(result), {wrapper: ToastProvider});
     const input = screen.getByRole<HTMLTextAreaElement>('textbox');
     const send = () => fireEvent.keyDown(input, {key: 'Enter'});
     return {
@@ -103,7 +105,79 @@ function setup(result?: QueryResult) {
 }
 
 describe('AiSqlEditPanel', () => {
-    beforeEach(() => call.mockReset());
+    beforeEach(() => {
+        call.mockReset();
+        writeClipboard.mockReset().mockResolvedValue(undefined);
+    });
+
+    it('copies the exact option by keyboard and announces success only after the write', async ({
+        onTestFinished,
+    }) => {
+        const user = userEvent.setup();
+        const sql = "  -- Café ☕  \r\n\tSELECT '東京' AS city;  \n";
+        // Isolate copying from the parser, which trims the outside of a provider reply.
+        const proposal = vi.spyOn(aiSqlEdit, 'sqlEditProposal').mockReturnValueOnce({
+            options: [sql],
+            choice: 0,
+        });
+        onTestFinished(() => proposal.mockRestore());
+        call.mockResolvedValueOnce('schema').mockResolvedValueOnce(
+            editReply(sql.trim(), 'A city name.'),
+        );
+        let finish!: () => void;
+        writeClipboard.mockReturnValueOnce(
+            new Promise<void>((resolve) => {
+                finish = resolve;
+            }),
+        );
+        const {input, send, code, target, onClose} = setup();
+        fireEvent.change(input, {target: {value: 'Show the city'}});
+        await act(async () => send());
+        fireEvent.change(input, {target: {value: 'Keep this draft'}});
+        const copy = screen.getByRole('button', {name: 'ai.copySql'});
+        act(() => copy.focus());
+        await user.keyboard('{Enter}');
+        expect(writeClipboard).toHaveBeenCalledExactlyOnceWith(sql);
+        expect(screen.queryByText('ai.copiedSql')).not.toBeInTheDocument();
+
+        await act(async () => finish());
+        expect(screen.getByRole('status')).toHaveTextContent('ai.copiedSql');
+        expect(input).toHaveValue('Keep this draft');
+        expect(call).toHaveBeenCalledTimes(2);
+        expect(code.executeEdits).not.toHaveBeenCalled();
+        expect(code.pushUndoStop).not.toHaveBeenCalled();
+        expect(target.clear).not.toHaveBeenCalled();
+        expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('offers only the latest edit in the narrow dialog and allows retry after a failed copy', async () => {
+        // jsdom does not implement the native dialog methods.
+        HTMLDialogElement.prototype.showModal ??= function () {
+            this.open = true;
+        };
+        HTMLDialogElement.prototype.close ??= function () {
+            this.open = false;
+        };
+        call.mockResolvedValueOnce('schema')
+            .mockResolvedValueOnce(editReply('SELECT 1'))
+            .mockResolvedValueOnce('schema')
+            .mockResolvedValueOnce(editReply('SELECT 2'));
+        writeClipboard.mockRejectedValueOnce(new Error('Clipboard unavailable'));
+        const {input, send} = setup(undefined, false);
+        for (const value of ['Select one', 'Select two']) {
+            fireEvent.change(input, {target: {value}});
+            await act(async () => send());
+        }
+        const dialog = within(screen.getByRole('dialog'));
+        const copy = dialog.getByRole('button', {name: 'ai.copySql'});
+        fireEvent.click(copy);
+        expect(await dialog.findByRole('status')).toHaveTextContent('ai.copySqlFailed');
+        expect(screen.queryByText('ai.copiedSql')).not.toBeInTheDocument();
+        fireEvent.click(copy);
+        expect(await dialog.findByText('ai.copiedSql')).toBeVisible();
+        expect(writeClipboard.mock.calls).toEqual([['SELECT 2'], ['SELECT 2']]);
+        expect(call).toHaveBeenCalledTimes(4);
+    });
 
     it('updates the preview when a terminator is added and removed outside the selection', async () => {
         call.mockResolvedValueOnce('schema').mockResolvedValueOnce(editReply('SELECT 2;'));
@@ -282,6 +356,7 @@ describe('AiSqlEditPanel', () => {
         });
         expect(code.executeEdits).not.toHaveBeenCalled();
         expect(screen.queryByRole('button', {name: 'ai.replaceSelection'})).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', {name: 'ai.copySql'})).not.toBeInTheDocument();
     });
 
     it('rejects a late chart reply after the active result changes', async () => {
@@ -449,6 +524,7 @@ describe('AiSqlEditPanel', () => {
         expect(screen.getByText('Columns').tagName).toBe('STRONG');
         expect(screen.getByRole('table')).toHaveTextContent('Revenue');
         expect(screen.queryByRole('button', {name: 'ai.replaceSelection'})).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', {name: 'ai.copySql'})).not.toBeInTheDocument();
         expect(input).toHaveValue('Make a chart next');
     });
 
@@ -496,6 +572,27 @@ describe('AiSqlEditPanel', () => {
         expect(target.set).toHaveBeenCalledTimes(1);
         unmount();
         expect(target.clear).toHaveBeenCalledTimes(1);
+    });
+
+    it('copies each chosen block or the combined SQL without the surrounding prose', async () => {
+        const first = 'SELECT id FROM orders';
+        const second = "-- Paid orders only\nSELECT id FROM orders WHERE status = 'paid';";
+        call.mockResolvedValueOnce('schema').mockResolvedValueOnce(
+            editReply(`\`\`\`sql\n${first}\n\`\`\`\nOr:\n\`\`\`sql\n${second}\n\`\`\``),
+        );
+        const {input, send} = setup();
+        fireEvent.change(input, {target: {value: 'Show alternatives'}});
+        await act(async () => send());
+        const picker = screen.getByRole('button', {name: /ai.chooseSql/});
+        const copy = screen.getByRole('button', {name: 'ai.copySql'});
+        for (const index of [1, 0, 2]) {
+            fireEvent.click(picker);
+            fireEvent.click(screen.getAllByRole('option')[index]);
+            await act(async () => fireEvent.click(copy));
+        }
+        expect(writeClipboard.mock.calls).toEqual([[second], [first], [`${first};\n\n${second}`]]);
+        expect(picker).toHaveTextContent('ai.allSqlBlocks');
+        expect(call).toHaveBeenCalledTimes(2);
     });
 
     it('shows what changes and lets the user pick one of several SQL blocks', async () => {

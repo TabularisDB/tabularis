@@ -1707,6 +1707,9 @@
     "send": "Ipadala ang kahilingan",
     "suggestion": "Iminungkahing SQL",
     "replaceSelection": "Palitan ang napili",
+    "copySql": "Kopyahin ang SQL",
+    "copiedSql": "Nakopya ang SQL sa clipboard",
+    "copySqlFailed": "Hindi makopya ang SQL sa clipboard.",
     "chatModel": "Modelo ng chat",
     "modelPicker": {
       "allModels": "Lahat ng modelo",

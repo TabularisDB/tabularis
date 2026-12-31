@@ -1755,6 +1755,9 @@
     "send": "Envoyer la demande",
     "suggestion": "SQL proposé",
     "replaceSelection": "Remplacer la sélection",
+    "copySql": "Copier le SQL",
+    "copiedSql": "SQL copié dans le presse-papiers",
+    "copySqlFailed": "Impossible de copier le SQL dans le presse-papiers.",
     "chatModel": "Modèle de discussion",
     "modelPicker": {
       "allModels": "Tous les modèles",

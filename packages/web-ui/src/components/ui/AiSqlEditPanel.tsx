@@ -10,7 +10,7 @@ import {
 import {useTranslation} from 'react-i18next';
 import DOMPurify from 'dompurify';
 import clsx from 'clsx';
-import {ArrowUp, Loader2, Plus, Replace, Sparkles, Square, TextSelect, X} from 'lucide-react';
+import {ArrowUp, Copy, Loader2, Plus, Replace, Sparkles, Square, TextSelect, X} from 'lucide-react';
 import {createRequestId} from '@/api/errors';
 import {AiMarkdown} from './AiMarkdown';
 import {AiChatModelPicker} from './AiChatModelPicker';
@@ -18,7 +18,10 @@ import {useSettings} from '@/hooks/useSettings';
 import {useAiChatModels} from '@/hooks/useAiChatModels';
 import {Select} from '@/components/ui/Select';
 import {useEscapeKey} from '@/hooks/useEscapeKey';
+import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
+import {useToast} from '@/hooks/useToast';
+import {ToastProvider} from '@/contexts/ToastProvider';
 import {SqlDiff} from '@/components/ui/SqlDiff';
 import {
     isCurrentSqlSelection,
@@ -67,6 +70,32 @@ function SqlBlock({sql}: {sql: string}) {
         <pre className="whitespace-pre-wrap [overflow-wrap:anywhere] bg-base p-3 font-mono text-xs leading-5 text-primary">
             {html ? <code dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(html)}} /> : sql}
         </pre>
+    );
+}
+
+function CopySqlButton({sql}: {sql: string}) {
+    const {t} = useTranslation();
+    const platform = usePlatformCapabilities();
+    const {showToast} = useToast();
+
+    const copySql = async () => {
+        try {
+            await platform.writeClipboard(sql);
+            showToast(t('ai.copiedSql'), {kind: 'success'});
+        } catch {
+            showToast(t('ai.copySqlFailed'), {kind: 'error'});
+        }
+    };
+
+    return (
+        <button
+            type="button"
+            onClick={copySql}
+            className="flex items-center gap-1.5 rounded-md border border-default px-3 py-1.5 text-xs font-medium text-secondary hover:bg-surface-secondary hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-touch"
+        >
+            <Copy size={14} />
+            {t('ai.copySql')}
+        </button>
     );
 }
 
@@ -411,25 +440,30 @@ export function AiSqlEditPanel({
                                                 }
                                             />
                                         )}
-                                        <button
-                                            type="button"
-                                            disabled={pending || stale}
-                                            onClick={() => {
-                                                if (
-                                                    replaceSqlSelection(
-                                                        selection,
-                                                        revision.options[revision.choice],
-                                                        syntax,
+                                        <div className="flex flex-wrap items-center justify-end gap-2">
+                                            <CopySqlButton
+                                                sql={revision.options[revision.choice]}
+                                            />
+                                            <button
+                                                type="button"
+                                                disabled={pending || stale}
+                                                onClick={() => {
+                                                    if (
+                                                        replaceSqlSelection(
+                                                            selection,
+                                                            revision.options[revision.choice],
+                                                            syntax,
+                                                        )
                                                     )
-                                                )
-                                                    close();
-                                                else setStale(true);
-                                            }}
-                                            className="flex items-center gap-1.5 rounded-md bg-accent-primary px-3 py-1.5 text-xs font-medium text-inverse hover:bg-accent-primary/90 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-touch"
-                                        >
-                                            <Replace size={14} />
-                                            {t('ai.replaceSelection')}
-                                        </button>
+                                                        close();
+                                                    else setStale(true);
+                                                }}
+                                                className="flex items-center gap-1.5 rounded-md bg-accent-primary px-3 py-1.5 text-xs font-medium text-inverse hover:bg-accent-primary/90 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-touch"
+                                            >
+                                                <Replace size={14} />
+                                                {t('ai.replaceSelection')}
+                                            </button>
+                                        </div>
                                     </div>
                                 )}
                             </div>
@@ -555,7 +589,8 @@ export function AiSqlEditPanel({
                 onCancel={close}
                 className="fixed inset-y-0 right-0 ml-auto mr-0 h-dvh max-h-dvh w-96 max-w-full border-l border-strong bg-elevated p-0 text-primary shadow-lg open:flex open:flex-col backdrop:bg-base/50"
             >
-                {content}
+                {/* A modal dialog makes the app's toast container behind it inert. */}
+                <ToastProvider>{content}</ToastProvider>
             </dialog>
         );
     }

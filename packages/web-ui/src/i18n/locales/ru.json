@@ -1684,6 +1684,9 @@
     "send": "Отправить запрос",
     "suggestion": "Предложенный SQL",
     "replaceSelection": "Заменить выделение",
+    "copySql": "Копировать SQL",
+    "copiedSql": "SQL скопирован в буфер обмена",
+    "copySqlFailed": "Не удалось скопировать SQL в буфер обмена.",
     "chatModel": "Модель чата",
     "modelPicker": {
       "allModels": "Все модели",
