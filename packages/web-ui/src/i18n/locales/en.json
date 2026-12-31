@@ -1751,6 +1751,9 @@
     "send": "Send request",
     "suggestion": "Suggested SQL",
     "replaceSelection": "Replace selection",
+    "copySql": "Copy SQL",
+    "copiedSql": "SQL copied to clipboard",
+    "copySqlFailed": "Couldn't copy SQL to the clipboard",
     "chatModel": "Chat model",
     "modelPicker": {
       "allModels": "All models",

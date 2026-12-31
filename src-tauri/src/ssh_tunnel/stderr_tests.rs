@@ -463,6 +463,48 @@ fn lossy_line_reader_strips_crlf_across_chunks_and_preserves_midline_cr() {
 }
 
 #[test]
+fn lossy_line_reader_keeps_exact_limit_line_when_crlf_is_split_across_reads() {
+    struct ChunkedReader<'a> {
+        chunks: &'a [&'a [u8]],
+        idx: usize,
+    }
+    impl std::io::Read for ChunkedReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.idx >= self.chunks.len() {
+                return Ok(0);
+            }
+            let chunk = self.chunks[self.idx];
+            self.idx += 1;
+            let n = chunk.len().min(buf.len());
+            buf[..n].copy_from_slice(&chunk[..n]);
+            Ok(n)
+        }
+    }
+
+    // Exact-limit line with split CRLF is kept; trailing CR followed by data or
+    // EOF is still reported as truncated.
+    let reader = ChunkedReader {
+        chunks: &[
+            b"12345\r", b"\n", b"abcde\r", b"x\n", b"fghij\r", b"\r\n", b"klmno\r",
+        ],
+        idx: 0,
+    };
+    let mut captured = Vec::new();
+    for_each_lossy_line_with_limit(reader, 5, |line, truncated| {
+        captured.push((line, truncated));
+    });
+    assert_eq!(
+        captured,
+        vec![
+            ("12345".to_string(), false),
+            ("abcde".to_string(), true),
+            ("fghij".to_string(), true),
+            ("klmno".to_string(), true),
+        ]
+    );
+}
+
+#[test]
 fn truncated_stderr_line_crossing_limit_drops_secret_prefix_and_redacts_complete_lines() {
     let secret = "secret-token-98765";
     let mut raw = Vec::new();

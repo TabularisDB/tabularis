@@ -1734,6 +1734,9 @@
     "send": "送出請求",
     "suggestion": "建議的 SQL",
     "replaceSelection": "取代選取範圍",
+    "copySql": "複製 SQL",
+    "copiedSql": "SQL 已複製到剪貼簿",
+    "copySqlFailed": "無法將 SQL 複製到剪貼簿。",
     "chatModel": "聊天模型",
     "modelPicker": {
       "allModels": "所有模型",

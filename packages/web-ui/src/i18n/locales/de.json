@@ -1684,6 +1684,9 @@
     "send": "Anfrage senden",
     "suggestion": "SQL-Vorschlag",
     "replaceSelection": "Auswahl ersetzen",
+    "copySql": "SQL kopieren",
+    "copiedSql": "SQL in die Zwischenablage kopiert",
+    "copySqlFailed": "SQL konnte nicht in die Zwischenablage kopiert werden.",
     "chatModel": "Chatmodell",
     "modelPicker": {
       "allModels": "Alle Modelle",
