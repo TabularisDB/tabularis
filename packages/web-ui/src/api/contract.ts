@@ -1,3 +1,4 @@
+import type {SkillInstallResult, SkillRequest, SkillTarget} from '@/types/agentSkill';
 import type {PluginAccountRequest} from '@/types/pluginAccount';
 import type {DatabaseBackupStatus} from '@/types/databaseBackup';
 import type {DebugCommand, DebugResponse} from '@/types/routineDebug';
@@ -1009,6 +1010,13 @@ export interface CommandMap {
     // local client CLIs, so browsers may use them only in local-admin Web mode.
     get_mcp_status: CommandDefinition<undefined, McpClientStatus[], 'local-admin'>;
     install_mcp_config: CommandDefinition<{clientId: string}, string, 'local-admin'>;
+    /** Desktop-only: agent skills are written on the user's own machine. */
+    inspect_agent_skill: CommandDefinition<SkillRequest, SkillTarget, 'local-admin'>;
+    install_agent_skill: CommandDefinition<
+        SkillRequest & {replaceDigest?: string},
+        SkillInstallResult,
+        'local-admin'
+    >;
 
     get_logs: CommandDefinition<
         {

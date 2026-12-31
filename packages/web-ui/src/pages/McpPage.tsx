@@ -12,7 +12,9 @@ import {
     OpenAIIcon,
 } from '@/components/icons/ClientIcons';
 import {AiActivityPanel} from '@/components/settings/AiActivityPanel';
+import {InstallSkillModal} from '@/components/modals/mcp/InstallSkillModal';
 import {McpSafetySection} from '@/components/modals/mcp/McpSafetySection';
+import {SkillStatusRow} from '@/components/modals/mcp/SkillStatusRow';
 import {useAlert} from '@/hooks/useAlert';
 import {useCopyFeedback} from '@/hooks/useCopyFeedback';
 import {useEditorTheme} from '@/hooks/useEditorTheme';
@@ -20,6 +22,7 @@ import {loadMonacoTheme} from '@/themes/themeUtils';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import type {McpClientStatus} from '@/types/mcp';
 import {getMonacoThemeId} from '@/themes/themeRuntime';
+import {findSkillClient, SKILL_CLIENTS, type SkillClient} from '@/utils/agentSkill';
 
 type McpPageTab = 'setup' | 'activity' | 'safety';
 
@@ -116,6 +119,9 @@ function McpSetupPanel() {
     const {copied: copiedCmd, copy: copyCmd} = useCopyFeedback();
     const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
 
+    const [skillClient, setSkillClient] = useState<SkillClient | null>(null);
+    const [skillRevision, setSkillRevision] = useState(0);
+
     const selectedClient = useMemo(
         () => clients.find((client) => client.client_id === selectedClientId) ?? clients[0] ?? null,
         [clients, selectedClientId],
@@ -194,56 +200,97 @@ function McpSetupPanel() {
             <section className="space-y-2">
                 <h2 className="text-xs font-bold uppercase text-muted">{t('mcp.clients')}</h2>
                 <div className="space-y-2">
-                    {clients.map((client) => (
-                        <button
-                            key={client.client_id}
-                            onClick={() => setSelectedClientId(client.client_id)}
-                            className={clsx(
-                                'flex w-full items-center justify-between rounded-lg border p-3 text-left transition-colors',
-                                selectedClient?.client_id === client.client_id
-                                    ? 'border-accent-secondary/50 bg-accent-secondary/5'
-                                    : 'border-default bg-base hover:border-strong',
-                            )}
-                        >
-                            <div className="flex min-w-0 items-center gap-3">
-                                <div className="flex h-8 w-8 shrink-0 items-center justify-center">
-                                    <ClientIcon clientId={client.client_id} size={22} />
+                    {clients.map((client) => {
+                        const skill = findSkillClient(client.client_id);
+                        return (
+                            <div
+                                key={client.client_id}
+                                className={clsx(
+                                    'rounded-lg border transition-colors',
+                                    selectedClient?.client_id === client.client_id
+                                        ? 'border-accent-secondary/50 bg-accent-secondary/5'
+                                        : 'border-default bg-base hover:border-strong',
+                                )}
+                            >
+                                <div className="flex items-center justify-between">
+                                    <button
+                                        type="button"
+                                        aria-pressed={
+                                            selectedClient?.client_id === client.client_id
+                                        }
+                                        onClick={() => setSelectedClientId(client.client_id)}
+                                        className="flex min-w-0 flex-1 items-center gap-3 rounded-lg p-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                    >
+                                        <div className="flex h-8 w-8 shrink-0 items-center justify-center">
+                                            <ClientIcon clientId={client.client_id} size={22} />
+                                        </div>
+                                        <div className="min-w-0">
+                                            <div className="flex items-center gap-2 text-sm font-medium text-primary">
+                                                <span className="truncate">
+                                                    {client.client_name}
+                                                </span>
+                                                {client.client_type === 'command' && (
+                                                    <Terminal
+                                                        size={11}
+                                                        className="shrink-0 text-muted"
+                                                    />
+                                                )}
+                                            </div>
+                                            <div className="mt-0.5 truncate font-mono text-xs text-muted">
+                                                {client.config_path ?? t('mcp.notFound')}
+                                            </div>
+                                        </div>
+                                    </button>
+                                    {client.installed ? (
+                                        <div className="mr-3 flex shrink-0 items-center gap-2 rounded-full border border-accent-success/25 bg-accent-success/10 px-3 py-1 text-xs font-medium text-accent-success">
+                                            <Check size={12} />
+                                            <span>{t('mcp.installed')}</span>
+                                        </div>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            onClick={() => handleInstall(client.client_id)}
+                                            className="mr-3 shrink-0 rounded-lg bg-accent-primary px-3 py-1.5 text-xs font-medium text-inverse shadow-lg shadow-accent-primary/20 transition-colors hover:bg-accent-primary/90"
+                                        >
+                                            {t('mcp.install')}
+                                        </button>
+                                    )}
                                 </div>
-                                <div className="min-w-0">
-                                    <div className="flex items-center gap-2 text-sm font-medium text-primary">
-                                        <span className="truncate">{client.client_name}</span>
-                                        {client.client_type === 'command' && (
-                                            <Terminal size={11} className="shrink-0 text-muted" />
-                                        )}
-                                    </div>
-                                    <div className="mt-0.5 truncate font-mono text-xs text-muted">
-                                        {client.config_path ?? t('mcp.notFound')}
-                                    </div>
-                                </div>
+                                {skill && (
+                                    <SkillStatusRow
+                                        clientId={skill.id}
+                                        revision={skillRevision}
+                                        onInstall={() => setSkillClient(skill)}
+                                    />
+                                )}
                             </div>
-                            {client.installed ? (
-                                <div className="ml-3 flex shrink-0 items-center gap-2 rounded-full border border-accent-success/25 bg-accent-success/10 px-3 py-1 text-xs font-medium text-accent-success">
-                                    <Check size={12} />
-                                    <span>{t('mcp.installed')}</span>
+                        );
+                    })}
+                    {/* Remote Web mode refuses the status call, the manual command still applies. */}
+                    {clients.length === 0 &&
+                        SKILL_CLIENTS.map((skill) => (
+                            <div
+                                key={skill.id}
+                                className="rounded-lg border border-default bg-base"
+                            >
+                                <div className="flex items-center gap-3 p-3 text-sm font-medium text-primary">
+                                    <div className="flex h-8 w-8 shrink-0 items-center justify-center">
+                                        <ClientIcon clientId={skill.id} size={22} />
+                                    </div>
+                                    {skill.name}
                                 </div>
-                            ) : (
-                                <button
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleInstall(client.client_id);
-                                    }}
-                                    className="ml-3 shrink-0 rounded-lg bg-accent-primary px-3 py-1.5 text-xs font-medium text-inverse shadow-lg shadow-accent-primary/20 transition-colors hover:bg-accent-primary/90"
-                                >
-                                    {t('mcp.install')}
-                                </button>
-                            )}
-                        </button>
-                    ))}
+                                <SkillStatusRow
+                                    clientId={skill.id}
+                                    revision={skillRevision}
+                                    onInstall={() => setSkillClient(skill)}
+                                />
+                            </div>
+                        ))}
                 </div>
             </section>
 
             <section className="min-w-0 space-y-2">
-                {selectedClient && !selectedClient.installed ? (
+                {!selectedClient ? null : !selectedClient.installed ? (
                     <>
                         <h2 className="text-xs font-bold uppercase text-muted">
                             {isCommandClient ? t('mcp.manualCommand') : t('mcp.manualConfig')}
@@ -311,6 +358,15 @@ function McpSetupPanel() {
                     </div>
                 )}
             </section>
+            {skillClient && (
+                <InstallSkillModal
+                    client={skillClient}
+                    onClose={() => {
+                        setSkillClient(null);
+                        setSkillRevision((revision) => revision + 1);
+                    }}
+                />
+            )}
         </div>
     );
 }

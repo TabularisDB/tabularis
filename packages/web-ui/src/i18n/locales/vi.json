@@ -622,6 +622,40 @@
       "approvalAlwaysOnTopDesc": "Khi một thao tác MCP không phải đọc cần phê duyệt, đưa Tabularis lên trước và tạm thời giữ nó trên các cửa sổ khác.",
       "approvalNotifySound": "Gửi thông báo và phát âm thanh",
       "approvalNotifySoundDesc": "Hiện thông báo hệ thống và phát một âm báo ngắn khi có yêu cầu phê duyệt MCP mới."
+    },
+    "skill": {
+      "label": "Skill cơ sở dữ liệu",
+      "install": "Cài đặt skill",
+      "title": "Cài đặt skill cơ sở dữ liệu",
+      "client": "Ứng dụng khách",
+      "source": "Nguồn",
+      "bundled": "đi kèm phiên bản Tabularis này",
+      "scope": "Phạm vi",
+      "scopes": {
+        "user": "Tất cả dự án của tôi",
+        "project": "Một dự án"
+      },
+      "projectFolder": "Thư mục dự án",
+      "browse": "Duyệt…",
+      "chooseProject": "Chọn thư mục dự án",
+      "destination": "Đích",
+      "linked": "Đây là một liên kết. Tệp sẽ được ghi vào {{path}}, nơi các công cụ khác cũng có thể đang dùng.",
+      "conflict": "Đã có một tệp khác với phiên bản đi kèm Tabularis. Có thể bạn đã sửa nó hoặc nó thuộc phiên bản khác.",
+      "replaceConfirm": "Thay thế tệp hiện có",
+      "replace": "Thay thế tệp",
+      "done": "Đã cài đặt skill. Khởi động lại {{client}} nếu chưa thấy.",
+      "alreadyInstalled": "Skill này đã được cài đặt. Không cần làm gì.",
+      "manualUser": "Để tự cài đặt, hãy chạy lệnh này trong terminal trên máy của bạn:",
+      "manualProject": "Để tự cài đặt, hãy chạy lệnh này trong thư mục dự án trên máy của bạn:",
+      "copy": "Sao chép lệnh",
+      "guide": "Hướng dẫn cài đặt",
+      "accessNote": "Cài đặt skill không thay đổi quyền truy cập MCP, chế độ chỉ đọc hay quy tắc phê duyệt.",
+      "status": {
+        "current": "Đã cài đặt",
+        "missing": "Chưa cài đặt",
+        "different": "Đã sửa đổi hoặc phiên bản khác",
+        "unknown": "Không lấy được trạng thái"
+      }
     }
   },
   "connections": {

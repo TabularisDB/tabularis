@@ -624,6 +624,40 @@
       "approvalAlwaysOnTopDesc": "Kapag kailangan ng approval ang non-read MCP action, dalhin sa harap ang Tabularis at panatilihin itong nasa ibabaw ng ibang window pansamantala.",
       "approvalNotifySound": "Magpadala ng notification at tumugtog ng tunog",
       "approvalNotifySoundDesc": "Magpakita ng native system notification at tumugtog ng maikling alert sound kapag may bagong MCP approval request."
+    },
+    "skill": {
+      "label": "Database skill",
+      "install": "I-install ang skill",
+      "title": "I-install ang database skill",
+      "client": "Client",
+      "source": "Pinagmulan",
+      "bundled": "kasama sa bersyong ito ng Tabularis",
+      "scope": "Saklaw",
+      "scopes": {
+        "user": "Lahat ng proyekto ko",
+        "project": "Isang proyekto"
+      },
+      "projectFolder": "Folder ng proyekto",
+      "browse": "Mag-browse…",
+      "chooseProject": "Pumili ng folder ng proyekto",
+      "destination": "Destinasyon",
+      "linked": "Link ito. Isusulat ang file sa {{path}}, na maaaring ginagamit din ng ibang tool.",
+      "conflict": "May file na roon na iba sa bersyong kasama ng Tabularis. Maaaring in-edit mo ito, o galing ito sa ibang bersyon.",
+      "replaceConfirm": "Palitan ang umiiral na file",
+      "replace": "Palitan ang file",
+      "done": "Na-install ang skill. I-restart ang {{client}} kung hindi ito lumabas.",
+      "alreadyInstalled": "Naka-install na ang skill na ito. Wala nang kailangang gawin.",
+      "manualUser": "Para i-install ito nang mag-isa, patakbuhin ang command na ito sa terminal ng sarili mong computer:",
+      "manualProject": "Para i-install ito nang mag-isa, patakbuhin ang command na ito sa folder ng proyekto sa sarili mong computer:",
+      "copy": "Kopyahin ang command",
+      "guide": "Gabay sa pag-install",
+      "accessNote": "Hindi binabago ng pag-install ng skill ang MCP access, read-only mode o mga patakaran sa pag-apruba.",
+      "status": {
+        "current": "Naka-install",
+        "missing": "Hindi naka-install",
+        "different": "Binago o ibang bersyon",
+        "unknown": "Hindi makuha ang status"
+      }
     }
   },
   "connections": {

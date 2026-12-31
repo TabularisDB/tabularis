@@ -611,6 +611,40 @@
       "approvalAlwaysOnTopDesc": "Wenn eine nicht lesende MCP-Aktion eine Freigabe benötigt, bringt Tabularis sich in den Vordergrund und bleibt vorübergehend über anderen Fenstern.",
       "approvalNotifySound": "Benachrichtigung senden und Ton abspielen",
       "approvalNotifySoundDesc": "Zeigt eine native Systembenachrichtigung an und spielt einen kurzen Hinweiston ab, wenn eine neue MCP-Freigabeanfrage eingeht."
+    },
+    "skill": {
+      "label": "Datenbank-Skill",
+      "install": "Skill installieren",
+      "title": "Datenbank-Skill installieren",
+      "client": "Client",
+      "source": "Quelle",
+      "bundled": "in dieser Tabularis-Version enthalten",
+      "scope": "Geltungsbereich",
+      "scopes": {
+        "user": "Alle meine Projekte",
+        "project": "Ein Projekt"
+      },
+      "projectFolder": "Projektordner",
+      "browse": "Durchsuchen…",
+      "chooseProject": "Wählen Sie einen Projektordner",
+      "destination": "Ziel",
+      "linked": "Dies ist eine Verknüpfung. Die Datei wird nach {{path}} geschrieben, was auch andere Werkzeuge nutzen können.",
+      "conflict": "Dort liegt bereits eine Datei, die von der in Tabularis enthaltenen Version abweicht. Vielleicht wurde sie bearbeitet oder stammt aus einer anderen Version.",
+      "replaceConfirm": "Vorhandene Datei ersetzen",
+      "replace": "Datei ersetzen",
+      "done": "Skill installiert. Starten Sie {{client}} neu, falls er nicht erscheint.",
+      "alreadyInstalled": "Dieser Skill ist bereits installiert. Nichts zu tun.",
+      "manualUser": "Um ihn selbst zu installieren, führen Sie diesen Befehl in einem Terminal auf Ihrem eigenen Rechner aus:",
+      "manualProject": "Um ihn selbst zu installieren, führen Sie diesen Befehl in Ihrem Projektordner auf Ihrem eigenen Rechner aus:",
+      "copy": "Befehl kopieren",
+      "guide": "Installationsanleitung",
+      "accessNote": "Die Installation des Skills ändert weder den MCP-Zugriff noch den Nur-Lese-Modus oder die Genehmigungsregeln.",
+      "status": {
+        "current": "Installiert",
+        "missing": "Nicht installiert",
+        "different": "Geändert oder andere Version",
+        "unknown": "Status nicht verfügbar"
+      }
     }
   },
   "connections": {

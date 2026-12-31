@@ -611,6 +611,40 @@
       "approvalAlwaysOnTopDesc": "当非只读的 MCP 操作需要审批时，将 Tabularis 拉到前台，并临时保持在其他窗口之上。",
       "approvalNotifySound": "发送通知并播放提示音",
       "approvalNotifySoundDesc": "当新的 MCP 审批请求到达时，显示原生系统通知并播放短促提示音。"
+    },
+    "skill": {
+      "label": "数据库技能",
+      "install": "安装技能",
+      "title": "安装数据库技能",
+      "client": "客户端",
+      "source": "来源",
+      "bundled": "随此版本的 Tabularis 提供",
+      "scope": "范围",
+      "scopes": {
+        "user": "我的所有项目",
+        "project": "单个项目"
+      },
+      "projectFolder": "项目文件夹",
+      "browse": "浏览…",
+      "chooseProject": "请选择项目文件夹",
+      "destination": "目标位置",
+      "linked": "这是一个链接。文件将写入 {{path}}，其他工具也可能使用该位置。",
+      "conflict": "该位置已有一个与 Tabularis 内置版本不同的文件。可能是您修改过，或来自其他版本。",
+      "replaceConfirm": "替换现有文件",
+      "replace": "替换文件",
+      "done": "技能已安装。如果未显示，请重启 {{client}}。",
+      "alreadyInstalled": "该技能已安装，无需任何操作。",
+      "manualUser": "如需自行安装，请在您自己电脑的终端中运行以下命令：",
+      "manualProject": "如需自行安装，请在您自己电脑的项目文件夹中运行以下命令：",
+      "copy": "复制命令",
+      "guide": "安装指南",
+      "accessNote": "安装技能不会更改 MCP 访问权限、只读模式或审批规则。",
+      "status": {
+        "current": "已安装",
+        "missing": "未安装",
+        "different": "已修改或其他版本",
+        "unknown": "无法获取状态"
+      }
     }
   },
   "connections": {

@@ -602,6 +602,40 @@
       "approvalAlwaysOnTopDesc": "Quando uma ação MCP que não é de leitura precisa de aprovação, traz o Tabularis para frente e o mantém temporariamente acima de outras janelas.",
       "approvalNotifySound": "Enviar notificação e tocar som",
       "approvalNotifySoundDesc": "Exibe uma notificação nativa do sistema e toca um som de alerta curto quando chega uma nova solicitação de aprovação MCP."
+    },
+    "skill": {
+      "label": "Skill de banco de dados",
+      "install": "Instalar skill",
+      "title": "Instalar a skill de banco de dados",
+      "client": "Cliente",
+      "source": "Origem",
+      "bundled": "incluída nesta versão do Tabularis",
+      "scope": "Escopo",
+      "scopes": {
+        "user": "Todos os meus projetos",
+        "project": "Um único projeto"
+      },
+      "projectFolder": "Pasta do projeto",
+      "browse": "Procurar…",
+      "chooseProject": "Escolha uma pasta de projeto",
+      "destination": "Destino",
+      "linked": "Isto é um link. O arquivo será gravado em {{path}}, que outras ferramentas também podem usar.",
+      "conflict": "Já existe um arquivo diferente da versão incluída no Tabularis. Talvez você o tenha editado ou ele seja de outra versão.",
+      "replaceConfirm": "Substituir o arquivo existente",
+      "replace": "Substituir arquivo",
+      "done": "Skill instalada. Reinicie o {{client}} se ela não aparecer.",
+      "alreadyInstalled": "Esta skill já está instalada. Nada a fazer.",
+      "manualUser": "Para instalar por conta própria, execute este comando em um terminal no seu computador:",
+      "manualProject": "Para instalar por conta própria, execute este comando na pasta do projeto, no seu computador:",
+      "copy": "Copiar comando",
+      "guide": "Guia de instalação",
+      "accessNote": "Instalar a skill não altera o acesso MCP, o modo somente leitura nem as regras de aprovação.",
+      "status": {
+        "current": "Instalada",
+        "missing": "Não instalada",
+        "different": "Modificada ou outra versão",
+        "unknown": "Status indisponível"
+      }
     }
   },
   "connections": {
