@@ -85,13 +85,40 @@ function splitFencedCode(content: string): MarkdownBlock[] {
 }
 
 /**
- * Inline code (group 2), closed by as many backticks as opened it and within
- * one paragraph, or a scalar reference (group 3) outside of inline code.
+ * Finds inline code: a run of backticks up to the next run of the same length
+ * in the same paragraph. Pairs the runs in one pass from the end, so that many
+ * unmatched backticks stay cheap.
  */
-const INLINE_CODE_OR_SCALAR_PATTERN = new RegExp(
-    `(?<!\`)(\`+)(?!\`)((?:(?!\\n[ \\t]*\\n)[\\s\\S])+?)(?<!\`)\\1(?!\`)|${SCALAR_REF_PATTERN.source}`,
-    'g',
-);
+function findInlineCode(prose: string): Array<{start: number; end: number; code: string}> {
+    // Backtick runs, and the blank lines that end a paragraph
+    const marks = [...prose.matchAll(/`+|\n[ \t]*(?=\n)/g)];
+    const closers: Array<number | undefined> = [];
+    const nextOfLength = new Map<number, number>();
+    for (let i = marks.length - 1; i >= 0; i--) {
+        if (marks[i][0][0] !== '`') {
+            nextOfLength.clear();
+            continue;
+        }
+        closers[i] = nextOfLength.get(marks[i][0].length);
+        nextOfLength.set(marks[i][0].length, i);
+    }
+
+    const spans: Array<{start: number; end: number; code: string}> = [];
+    for (let i = 0; i < marks.length; i++) {
+        const closer = closers[i];
+        if (closer === undefined) continue;
+        const start = marks[i].index;
+        const length = marks[i][0].length;
+        const codeEnd = marks[closer].index;
+        spans.push({
+            start,
+            end: codeEnd + length,
+            code: prose.slice(start + length, codeEnd),
+        });
+        i = closer;
+    }
+    return spans;
+}
 
 function renderInlineCode(text: string): string {
     // CommonMark: one space on each side only separates the code from its backticks
@@ -106,10 +133,18 @@ function renderInlineCode(text: string): string {
 function tokenizeMarkdownForExport(
     content: string,
     cells: NotebookCell[],
-): {text: string; replacements: string[]} {
+): {text: string; marker: string; replacements: string[]} {
+    // The cell's own text must never read as a placeholder
+    let marker = 'TABULARIS';
+    while (content.includes(marker)) marker += 'X';
+
     const replacements: string[] = [];
     const hold = (name: 'BLOCK' | 'INLINE', html: string) =>
-        `%%TABULARIS${name}${replacements.push(html) - 1}%%`;
+        `%%${marker}${name}${replacements.push(html) - 1}%%`;
+    const holdScalars = (text: string) =>
+        text.replace(new RegExp(SCALAR_REF_PATTERN.source, 'g'), (raw: string, inner: string) =>
+            hold('INLINE', renderScalarResolutionHtml(resolveScalarReference(raw, inner, cells))),
+        );
 
     const parts: string[] = [];
     for (const {kind, text} of splitFencedCode(content)) {
@@ -119,25 +154,21 @@ function tokenizeMarkdownForExport(
         }
         const prose = text.replace(/^\n+|\n+$/g, '');
         if (!prose) continue;
-        parts.push(
-            prose.replace(
-                INLINE_CODE_OR_SCALAR_PATTERN,
-                (raw: string, _ticks: string, code: string | undefined, inner: string) =>
-                    hold(
-                        'INLINE',
-                        code === undefined
-                            ? renderScalarResolutionHtml(resolveScalarReference(raw, inner, cells))
-                            : renderInlineCode(code),
-                    ),
-            ),
-        );
+        let part = '';
+        let offset = 0;
+        for (const {start, end, code} of findInlineCode(prose)) {
+            part +=
+                holdScalars(prose.slice(offset, start)) + hold('INLINE', renderInlineCode(code));
+            offset = end;
+        }
+        parts.push(part + holdScalars(prose.slice(offset)));
     }
 
-    return {text: parts.join('\n\n'), replacements};
+    return {text: parts.join('\n\n'), marker, replacements};
 }
 
 function renderMarkdownCell(content: string, cells: NotebookCell[]): string {
-    const {text: tokenized, replacements} = tokenizeMarkdownForExport(content, cells);
+    const {text: tokenized, marker, replacements} = tokenizeMarkdownForExport(content, cells);
 
     // Basic markdown to HTML: headings, bold, italic, lists
     let html = escapeHtml(tokenized);
@@ -166,11 +197,11 @@ function renderMarkdownCell(content: string, cells: NotebookCell[]): string {
     html = `<p>${html}</p>`;
     html = html.replace(/<p><(h[1-3]|ul|hr|blockquote)/g, '<$1');
     html = html.replace(/<\/(h[1-3]|ul|hr|blockquote)><\/p>/g, '</$1>');
-    html = html.replace(/<p>(%%TABULARISBLOCK\d+%%)<\/p>/g, '$1');
+    html = html.replace(new RegExp(`<p>(%%${marker}BLOCK\\d+%%)</p>`, 'g'), '$1');
 
     html = html.replace(
-        /%%TABULARIS(?:BLOCK|INLINE)(\d+)%%/g,
-        (raw, index) => replacements[Number(index)] ?? raw,
+        new RegExp(`%%${marker}(?:BLOCK|INLINE)(\\d+)%%`, 'g'),
+        (_, index) => replacements[Number(index)],
     );
 
     return `<div class="markdown-cell">${html}</div>`;

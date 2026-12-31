@@ -311,9 +311,16 @@ describe('notebookHtmlExport', () => {
         });
 
         it('should keep text that looks like an internal placeholder', () => {
-            expect(render('`%%TABULARISINLINE0%%` and `x`')).toBe(
-                '<p><code>%%TABULARISINLINE0%%</code> and <code>x</code></p>',
+            expect(render('%%TABULARISINLINE0%%, `%%TABULARISXINLINE0%%` and `x`')).toBe(
+                '<p>%%TABULARISINLINE0%%, <code>%%TABULARISXINLINE0%%</code> and <code>x</code></p>',
             );
+        });
+
+        it('should export many unmatched backticks quickly', () => {
+            const content = Array.from({length: 1600}, (_, i) => '`'.repeat(i + 1)).join('x ');
+            const start = performance.now();
+            expect(render(content)).toBe(`<p>${content}</p>`);
+            expect(performance.now() - start).toBeLessThan(1000);
         });
     });
 
