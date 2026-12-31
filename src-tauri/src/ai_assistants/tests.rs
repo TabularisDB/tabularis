@@ -117,7 +117,7 @@ fn json_templates_preserve_types_and_cannot_interpolate_credentials() {
 fn response_selectors_skip_anthropic_thinking_blocks() {
     let manifest = parse_manifest(package("anthropic").to_string().as_bytes()).unwrap();
     let response = &manifest.ai_assistant.generate.response;
-    assert_eq!(recipe::response_text(&json!({"content":[{"type":"thinking","thinking":"private"},{"type":"text","text":"```sql\nSELECT 1;\n```"}]}),response).unwrap(),"SELECT 1;");
+    assert_eq!(recipe::response_text(&json!({"content":[{"type":"thinking","thinking":"private"},{"type":"text","text":"```sql\nSELECT 1;\n```"}]}),response).unwrap(),"```sql\nSELECT 1;\n```");
     assert!(recipe::response_text(
         &json!({"content":[{"type":"thinking","thinking":"private"}]}),
         response
@@ -159,6 +159,7 @@ fn response_text_accepts_a_string_or_typed_content_blocks() {
             &json!({"choices":[{"message":{"content":content}}]}),
             response,
         )
+        .map(|reply| recipe::plain_text(&reply))
     };
 
     assert_eq!(text(json!("SELECT 1;")).unwrap(), "SELECT 1;");

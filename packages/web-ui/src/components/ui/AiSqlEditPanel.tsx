@@ -1,4 +1,12 @@
-import {useCallback, useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
+import {
+    useCallback,
+    useEffect,
+    useEffectEvent,
+    useId,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from 'react';
 import {useTranslation} from 'react-i18next';
 import DOMPurify from 'dompurify';
 import clsx from 'clsx';
@@ -44,7 +52,7 @@ interface AiSqlEditPanelProps {
 }
 
 type Turn = (
-    | ({mode: 'edit'; answer: string} & SqlEditProposal)
+    | ({mode: 'edit'; answer: string; rawSql: string} & SqlEditProposal)
     | {mode: 'question' | 'chart'; answer: string}
 ) & {
     instruction: string;
@@ -121,10 +129,21 @@ export function AiSqlEditPanel({
         return () => dialog.close();
     }, [dialog]);
 
+    const check = useEffectEvent(() => {
+        const current = isCurrentSqlSelection(selection);
+        setStale(!current);
+        if (!current || !latest) return;
+        // Typing after the tracked range can add or remove a statement terminator.
+        const next = sqlEditProposal(selection, latest.rawSql, syntax);
+        if (next && next.options.some((sql, index) => sql !== latest.options[index])) {
+            setRevisions((turns) =>
+                turns.map((turn) => (turn === latest ? {...latest, options: next.options} : turn)),
+            );
+        }
+    });
+
     useEffect(() => {
         const untrack = trackSqlSelection(selection);
-        // A stale selection blocks applying edits. The conversation still owns the captured SQL.
-        const check = () => setStale(!isCurrentSqlSelection(selection));
         const content = selection.editor.onDidChangeModelContent(check);
         const model = selection.editor.onDidChangeModel(check);
         return () => {
@@ -257,7 +276,7 @@ export function AiSqlEditPanel({
                     setError(t('ai.emptyResponse'));
                     return;
                 }
-                turn = {...base, ...next, mode: 'edit', answer: reply.markdown};
+                turn = {...base, ...next, mode: 'edit', rawSql: reply.sql, answer: reply.markdown};
             }
             setRevisions([...revisions, turn]);
             setPrompt((draft) => (draft.trim() === instruction ? '' : draft));
@@ -382,6 +401,7 @@ export function AiSqlEditPanel({
                                                     replaceSqlSelection(
                                                         selection,
                                                         revision.options[revision.choice],
+                                                        syntax,
                                                     )
                                                 )
                                                     close();

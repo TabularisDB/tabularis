@@ -1669,7 +1669,7 @@
       "persistent": "持续"
     },
     "stopGeneration": "停止生成",
-    "shareSql": "发送时，{{provider}} 将收到当前 SQL 和架构上下文。",
+    "shareSql": "发送时，{{provider}} 将收到选中的 SQL、所在语句、架构以及与此提供商的近期对话。还可能包括其他提供商最近给出的 SQL 建议，以及结果列的名称和类型。",
     "staleSelection": "选中的 SQL 已更改。请撤销更改或重新选择 SQL。",
     "chooseSql": "要使用的 SQL",
     "sqlBlock": "代码块 {{number}}",

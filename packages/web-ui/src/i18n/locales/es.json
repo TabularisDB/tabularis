@@ -1797,7 +1797,7 @@
       "persistent": "Persistente"
     },
     "stopGeneration": "Detener generación",
-    "shareSql": "Al enviar, {{provider}} recibirá el SQL actual y el contexto del esquema.",
+    "shareSql": "Al enviar, {{provider}} recibe el SQL seleccionado, la sentencia que lo contiene, el esquema y los mensajes recientes con este proveedor. También puede recibir la última sugerencia SQL de otro proveedor y los nombres y tipos de las columnas del resultado.",
     "staleSelection": "El SQL seleccionado ha cambiado. Deshaz el cambio o vuelve a seleccionarlo.",
     "chooseSql": "SQL que se usará",
     "sqlBlock": "Bloque {{number}}",

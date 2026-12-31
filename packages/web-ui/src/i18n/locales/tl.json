@@ -1723,7 +1723,7 @@
       "persistent": "Tuloy-tuloy"
     },
     "stopGeneration": "Ihinto ang pagbuo",
-    "shareSql": "Kapag nagpadala ka, matatanggap ng {{provider}} ang kasalukuyang SQL at konteksto ng schema.",
+    "shareSql": "Kapag nagpadala ka, matatanggap ng {{provider}} ang napiling SQL, ang pahayag na naglalaman nito, ang schema at mga kamakailang mensahe sa provider na ito. Maaari ring isama ang huling mungkahing SQL ng ibang provider at ang mga pangalan at uri ng column ng resulta.",
     "staleSelection": "Nagbago ang napiling SQL. I-undo ang pagbabago o piliin itong muli.",
     "chooseSql": "SQL na gagamitin",
     "sqlBlock": "Block {{number}}",

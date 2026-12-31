@@ -1702,7 +1702,7 @@
       "persistent": "Dauerhaft"
     },
     "stopGeneration": "Generierung stoppen",
-    "shareSql": "Beim Senden erhält {{provider}} den aktuellen SQL-Code und den Schemakontext.",
+    "shareSql": "Beim Senden erhält {{provider}} die SQL-Auswahl, die umgebende Anweisung, das Schema und den letzten Chatverlauf mit diesem Anbieter. Auch der letzte SQL-Vorschlag eines anderen Anbieters sowie Namen und Typen der Ergebnisspalten können enthalten sein.",
     "staleSelection": "Das ausgewählte SQL wurde geändert. Mache die Änderung rückgängig oder wähle es erneut aus.",
     "chooseSql": "Zu verwendendes SQL",
     "sqlBlock": "Block {{number}}",

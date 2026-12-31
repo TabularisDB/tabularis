@@ -1759,7 +1759,7 @@
       "persistent": "Berkelanjutan"
     },
     "stopGeneration": "Hentikan pembuatan SQL",
-    "shareSql": "Saat Anda mengirim, {{provider}} akan menerima SQL saat ini dan konteks skema.",
+    "shareSql": "Saat Anda mengirim, {{provider}} menerima SQL yang dipilih, pernyataan yang memuatnya, skema, dan percakapan terbaru dengan penyedia ini. Saran SQL terakhir dari penyedia lain serta nama dan tipe kolom hasil juga dapat disertakan.",
     "staleSelection": "SQL yang dipilih telah berubah. Urungkan perubahan atau pilih kembali SQL tersebut.",
     "chooseSql": "SQL yang digunakan",
     "sqlBlock": "Blok {{number}}",

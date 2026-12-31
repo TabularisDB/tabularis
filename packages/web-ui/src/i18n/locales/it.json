@@ -1769,7 +1769,7 @@
       "persistent": "Persistente"
     },
     "stopGeneration": "Interrompi generazione",
-    "shareSql": "Quando invii, {{provider}} riceverà lo SQL corrente e il contesto dello schema.",
+    "shareSql": "Quando invii, {{provider}} riceve la selezione SQL, l’istruzione che la contiene, lo schema e i messaggi recenti scambiati con questo provider. Può ricevere anche l’ultima proposta SQL di un altro provider e i nomi e i tipi delle colonne del risultato.",
     "staleSelection": "Il codice SQL selezionato è cambiato. Annulla la modifica o selezionalo di nuovo.",
     "chooseSql": "Codice SQL da usare",
     "sqlBlock": "Blocco {{number}}",

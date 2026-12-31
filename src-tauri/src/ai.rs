@@ -343,7 +343,11 @@ async fn dispatch_provider(
         runtime,
         cache,
         &gen_req.provider,
-        "generate",
+        if matches!(gen_req.purpose, Some(AiQueryPurpose::Assistant)) {
+            "generate_assistant"
+        } else {
+            "generate"
+        },
         json!({"model":gen_req.model,"prompt":gen_req.prompt,"system_prompt":system_prompt}),
     )
     .await?;

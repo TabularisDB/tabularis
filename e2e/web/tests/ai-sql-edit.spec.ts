@@ -7,7 +7,7 @@ test('AI revisions replace only the selected SQL, require review and undo as a s
     browserName,
 }) => {
     await page.goto('/connections');
-    const previous = await rpc<Record<string, unknown>>(page, 'get_config');
+    const previous = await rpc<string>(page, 'get_config_json');
     const runtimeDir =
         process.env.TABULARIS_E2E_RUNTIME_DIR ?? path.resolve(import.meta.dirname, '../.runtime');
     const connection = await rpc<{id: string}>(page, 'save_connection', {
@@ -230,9 +230,7 @@ test('AI revisions replace only the selected SQL, require review and undo as a s
         expect(executions).toBe(afterRun);
     } finally {
         release();
-        await rpc(page, 'save_config', {
-            config: {...previous, aiEnabled: previous.aiEnabled ?? false},
-        });
+        await rpc(page, 'save_config_json', {json: previous});
         await rpc(page, 'disconnect_connection', {connectionId: connection.id}).catch(
             () => undefined,
         );

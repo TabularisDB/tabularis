@@ -73,6 +73,16 @@ const trigger = () => screen.findByRole('button', {name: /ai.chatModel ·/});
 const option = (name: string) => screen.getByRole('option', {name});
 describe('AiChatModelPicker', () => {
     beforeEach(() => localStorage.clear());
+    it('keeps focus in the menu when changing models removes the focused reasoning level', async () => {
+        const user = userEvent.setup();
+        render(<Harness />);
+        await user.click(await trigger());
+        await user.click(screen.getByRole('radio', {name: /modelPicker.high/}));
+        await user.click(option('ChatGPT · Other'));
+        expect(screen.getByRole('combobox')).toHaveFocus();
+        await user.keyboard('{Escape}');
+        expect(await trigger()).toHaveFocus();
+    });
     it('uses the catalog default implicitly and isolates efforts by provider and model', async () => {
         const user = userEvent.setup();
         render(<Harness />);

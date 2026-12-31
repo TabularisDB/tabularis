@@ -1213,7 +1213,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         activeSchema,
     );
 
-    const aiEditDatabase = activeTab?.database ?? activeDatabaseName ?? undefined;
+    const aiEditDatabase =
+        activeTabFlatDatabase ?? activeTab?.database ?? activeDatabaseName ?? undefined;
     const aiEditScope =
         settings.aiEnabled &&
         activeConnectionId &&
@@ -1223,7 +1224,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             ? JSON.stringify([
                   activeConnectionId,
                   activeTab.id,
-                  activeTabFlatDatabase ?? aiEditDatabase,
+                  aiEditDatabase,
                   settings.aiProvider,
                   settings.aiModel,
               ])

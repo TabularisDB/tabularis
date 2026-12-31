@@ -21,7 +21,7 @@ export function parseChartReply(
     result: QueryResult,
 ): ResultChartConfig | string | null {
     const text = response.trim();
-    const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```$/i.exec(text);
+    const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(text);
     let parsed: unknown;
     try {
         parsed = JSON.parse(fenced?.[1] ?? text);

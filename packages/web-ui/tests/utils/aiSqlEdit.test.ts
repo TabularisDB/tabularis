@@ -81,6 +81,25 @@ function fixture(script: string) {
 }
 
 describe('AI SQL editing', () => {
+    it('keeps the following statement outside a proposed line comment and undoes in one step', async () => {
+        const {capture, model} = fixture('|SELECT 1;|SELECT 9;');
+        const selection = capture()!;
+        const next = sqlEditProposal(selection, 'SELECT 2; -- changed', postgres)!;
+        expect(next.options[0]).toBe('SELECT 2; -- changed\n');
+        expect(replaceSqlSelection(selection, next.options[0], postgres)).toBe(true);
+        expect(model.getValue()).toBe('SELECT 2; -- changed\nSELECT 9;');
+        await model.undo();
+        expect(model.getValue()).toBe('SELECT 1;SELECT 9;');
+    });
+
+    it('rechecks the surrounding SQL when applying a suggestion', () => {
+        const {capture, model, type} = fixture('|SELECT 1|');
+        const selection = capture()!;
+        const next = sqlEditProposal(selection, 'SELECT 2;', postgres)!;
+        type(model.getValueLength(), 0, ' + 1');
+        expect(replaceSqlSelection(selection, next.options[0], postgres)).toBe(true);
+        expect(model.getValue()).toBe('SELECT 2 + 1');
+    });
     it('sends the surrounding statement for a question about a fragment', () => {
         const {capture} = fixture(
             'SELECT unrelated; SELECT o.id FROM orders o |JOIN items i ON i.order_id = o.id|; SELECT private_data;',
@@ -190,6 +209,14 @@ describe('matchTerminator', () => {
 });
 
 describe('schemaReferences', () => {
+    it('unescapes backticks and brackets in qualified names', () => {
+        expect(schemaReferences(['`s`.`x``y` [dbo].[x]]y]'])).toEqual(
+            expect.arrayContaining([
+                {schema: 's', name: 'x`y'},
+                {schema: 'dbo', name: 'x]y'},
+            ]),
+        );
+    });
     it('finds plain, quoted and qualified names once', () => {
         expect(
             schemaReferences(['FROM sales."Order ""Lines""" l JOIN `a b` JOIN [dbo].[x y]']),
@@ -224,6 +251,17 @@ describe('schemaReferences', () => {
 });
 
 describe('sqlEditBlocks', () => {
+    it('accepts longer closing markers and ignores SQL notation in prose', () => {
+        expect(sqlEditBlocks('~~~sql SELECT 1~~~~')).toEqual(['SELECT 1']);
+        expect(
+            sqlEditBlocks('Remove the unmatched /* from the query:\n~~~sql\nSELECT 1;\n~~~'),
+        ).toEqual(['SELECT 1;']);
+        expect(sqlEditBlocks('Remove the unmatched $$:\n~~~sql\nSELECT 1;\n~~~')).toEqual([
+            'SELECT 1;',
+        ]);
+        const raw = "SELECT E'it\\'s:\n~~~sql\nexample\n~~~\n';";
+        expect(sqlEditBlocks(raw)).toEqual([raw]);
+    });
     it('unwraps a single fenced response and rejects whitespace-only suggestions', () => {
         expect(sqlEditBlocks('```SQL\r\nSELECT 2;\r\n```')).toEqual(['SELECT 2;']);
         expect(sqlEditBlocks("SELECT '```'")).toEqual(["SELECT '```'"]);
@@ -303,6 +341,27 @@ describe('sqlEditProposal', () => {
     it('offers one block with the terminator of the selection', () => {
         expect(propose('|SELECT 1|;', 'SELECT 2;')).toEqual({options: ['SELECT 2'], choice: 0});
         expect(propose('|SELECT 1|;', block(''))).toBeNull();
+    });
+
+    it.each([
+        ["'a  b'", "'a b'"],
+        ["'a;b'", "'a b'"],
+    ])('preserves a change from %s to %s', (before, after) => {
+        const reply =
+            'Before:\n' + block('SELECT ' + before) + '\nAfter:\n' + block('SELECT ' + after);
+        expect(propose('|SELECT ' + before + ';|', reply)?.options).toEqual([
+            'SELECT ' + after + ';',
+        ]);
+    });
+
+    it('retains the original with a separate index and terminates intermediate statements', () => {
+        const reply = block('SELECT * FROM a') + '\n' + block('CREATE INDEX i ON a (b)');
+        expect(propose('|SELECT * FROM a;|', reply)?.options.at(-1)).toBe(
+            'SELECT * FROM a;\n\nCREATE INDEX i ON a (b);',
+        );
+        const script = block('SELECT 3') + '\n' + block('SELECT 4');
+        const next = propose('|SELECT 1; SELECT 2;|', script)!;
+        expect(next.options[next.choice]).toBe('SELECT 3;\n\nSELECT 4;');
     });
 
     it('leaves out a block that only repeats the selected SQL', () => {

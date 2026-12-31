@@ -95,6 +95,22 @@ function setup(result?: QueryResult) {
 describe('AiSqlEditPanel', () => {
     beforeEach(() => call.mockReset());
 
+    it('updates the preview when a terminator is added and removed outside the selection', async () => {
+        call.mockResolvedValueOnce('schema').mockResolvedValueOnce(editReply('SELECT 2;'));
+        const {input, send, model, change} = setup();
+        const original = model.getValue();
+        const source = vi.spyOn(model, 'getValue');
+        fireEvent.change(input, {target: {value: 'Select two'}});
+        await act(async () => send());
+        expect(screen.getByText('SELECT 2;')).toBeVisible();
+        source.mockReturnValue(original + ';');
+        act(change);
+        expect(screen.getByText('SELECT 2')).toBeVisible();
+        source.mockReturnValue(original);
+        act(change);
+        expect(screen.getByText('SELECT 2;')).toBeVisible();
+    });
+
     it('waits for explicit submission and lets the user retry a failed schema lookup', async () => {
         call.mockRejectedValueOnce(new Error('Schema unavailable'))
             .mockResolvedValueOnce('Table orders')

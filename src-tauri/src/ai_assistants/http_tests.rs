@@ -482,3 +482,29 @@ async fn overlapping_discoveries_merge_into_the_latest_cache_instead_of_an_old_s
         server_b.abort();
     }
 }
+
+#[tokio::test]
+async fn assistant_preserves_examples_and_prose_while_sql_generation_unwraps_the_first_block() {
+    let answer = "```sql\nSELECT 1;\n```\n\nThis returns a **single row**.";
+    let response = json!({"message":{"content":answer}});
+    let (addr, _, task) = fixture(vec![
+        (StatusCode::OK, response.clone()),
+        (StatusCode::OK, response),
+    ])
+    .await;
+    let mut manifest = parse_manifest(tests::package("ollama").to_string().as_bytes()).unwrap();
+    for request in &mut manifest.ai_assistant.generate.requests {
+        route(request, addr);
+    }
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let variables = json!({"settings":{"port":11434,"think":false},"model":"m","prompt":"p","system_prompt":"s"});
+    for (method, expected) in [("generate_assistant", answer), ("generate", "SELECT 1;")] {
+        assert_eq!(
+            http::execute(&client, &manifest, &variables, None, method)
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+    task.abort();
+}

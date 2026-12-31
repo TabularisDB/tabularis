@@ -6,9 +6,9 @@ type SelectionReply =
 /** Only an explicit action can propose an edit or a chart. SQL examples in prose stay examples. */
 export function parseSelectionReply(response: string): SelectionReply {
     const text = response.trim();
-    const wrapped = /^```(?:markdown|md)\s*\r?\n([\s\S]*?)\r?\n```$/i.exec(text);
+    const wrapped = /^```(?:markdown|md)[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(text);
     const answer = {action: 'answer' as const, markdown: wrapped?.[1] ?? text};
-    const json = /^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```$/i.exec(text)?.[1] ?? text;
+    const json = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(text)?.[1]?.trim() ?? text;
     if (!json.startsWith('{')) return answer;
     let value: unknown;
     try {

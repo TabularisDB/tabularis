@@ -1752,7 +1752,7 @@
       "persistent": "持續"
     },
     "stopGeneration": "停止產生",
-    "shareSql": "送出時，{{provider}} 會收到目前的 SQL 和結構描述內容。",
+    "shareSql": "送出時，{{provider}} 會收到選取的 SQL、所在的陳述式、結構描述及與此提供者近期的對話。也可能包含其他提供者最近提出的 SQL 建議，以及結果欄位的名稱和類型。",
     "staleSelection": "選取的 SQL 已變更。請復原變更或重新選取 SQL。",
     "chooseSql": "要使用的 SQL",
     "sqlBlock": "區塊 {{number}}",

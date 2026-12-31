@@ -1769,7 +1769,7 @@
       "persistent": "Persistent"
     },
     "stopGeneration": "Stop generating",
-    "shareSql": "When you send, {{provider}} will receive the current SQL and schema context.",
+    "shareSql": "When you send, {{provider}} receives the selected SQL, surrounding statement, schema and recent chat with this provider. This may include the latest SQL suggestion from another provider and result column names and types.",
     "staleSelection": "The selected SQL changed. Undo the change or select the SQL again.",
     "chooseSql": "SQL to use",
     "sqlBlock": "Block {{number}}",

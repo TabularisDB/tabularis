@@ -42,12 +42,15 @@ fn early_cancel_duplicate_requests_and_capacity_are_safe() {
     let key = ("/config".into(), None, "running".into());
     let (_guard, _) = requests.register(key.clone()).unwrap();
     assert!(requests.register(key).is_err());
-    for n in 0..130 {
+    for n in 0..MAX_PENDING_PER_SESSION - 2 {
         requests
             .cancel(("/config".into(), None, format!("cancel-{n}")))
             .unwrap();
     }
-    assert_eq!(requests.0.lock().unwrap().len(), 128);
+    assert!(requests
+        .cancel(("/config".into(), None, "overflow".into()))
+        .is_err());
+    assert_eq!(requests.0.lock().unwrap().len(), MAX_PENDING_PER_SESSION);
     assert!(requests
         .register(("/config".into(), None, "overflow".into()))
         .is_err());

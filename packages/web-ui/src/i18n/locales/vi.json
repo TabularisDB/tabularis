@@ -1746,7 +1746,7 @@
       "persistent": "Liên tục"
     },
     "stopGeneration": "Dừng tạo SQL",
-    "shareSql": "Khi bạn gửi, {{provider}} sẽ nhận được SQL hiện tại và ngữ cảnh lược đồ.",
+    "shareSql": "Khi bạn gửi, {{provider}} sẽ nhận phần SQL đã chọn, câu lệnh chứa phần đó, lược đồ và nội dung trò chuyện gần đây với nhà cung cấp này. Dữ liệu cũng có thể bao gồm đề xuất SQL mới nhất từ nhà cung cấp khác cùng tên và kiểu cột của kết quả.",
     "staleSelection": "SQL đã chọn đã thay đổi. Hãy hoàn tác thay đổi hoặc chọn lại SQL.",
     "chooseSql": "SQL cần dùng",
     "sqlBlock": "Khối {{number}}",

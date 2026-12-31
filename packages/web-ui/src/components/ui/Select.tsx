@@ -399,7 +399,11 @@ export const Select = ({
 
     const handleSelect = (option: string) => {
         if (option !== value) onChange(option);
-        if (option !== value && panel?.keepOpen(option)) return;
+        if (option !== value && panel?.keepOpen(option)) {
+            // The new option can remove the panel control that had focus.
+            (searchInputRef.current ?? listboxRef.current)?.focus({preventScroll: true});
+            return;
+        }
         // Action-menu callers move focus to the control that receives the choice.
         close(!actionMenu);
     };

@@ -78,7 +78,10 @@ impl Requests {
             if let Some(handle) = &pending.handle {
                 handle.abort();
             }
-        } else if count < MAX_PENDING_PER_SESSION {
+        } else {
+            if count >= MAX_PENDING_PER_SESSION {
+                return Err("Too many pending AI requests to record cancellation".into());
+            }
             // A cancel RPC can arrive before its generation RPC on another transport task.
             requests.insert(
                 key,
