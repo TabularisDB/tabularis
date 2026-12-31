@@ -8,6 +8,16 @@ interface InlineTestEditor {
     focus(): void;
     updateOptions(options: {quickSuggestions: boolean; suggestOnTriggerCharacters: boolean}): void;
     trigger(source: string, action: string, payload: unknown): void;
+    setSelection(range: TestRange): void;
+    executeEdits(source: string, edits: Array<{range: TestRange; text: string}>): boolean;
+    pushUndoStop(): boolean;
+}
+
+interface TestRange {
+    startLineNumber: number;
+    startColumn: number;
+    endLineNumber: number;
+    endColumn: number;
 }
 
 declare global {
@@ -21,7 +31,7 @@ test('inline suggestions accept as one undoable text insertion without executing
     browserName,
 }) => {
     await page.goto('/connections');
-    const previous = await rpc<Record<string, unknown>>(page, 'get_config');
+    const previous = await rpc<string>(page, 'get_config_json');
     const runtimeDir =
         process.env.TABULARIS_E2E_RUNTIME_DIR ?? path.resolve(import.meta.dirname, '../.runtime');
     const connection = await rpc<{id: string}>(page, 'save_connection', {
@@ -88,13 +98,7 @@ test('inline suggestions accept as one undoable text insertion without executing
             .toBe('SELECT ');
         expect(executions).toBe(before);
     } finally {
-        await rpc(page, 'save_config', {
-            config: {
-                ...previous,
-                aiEnabled: previous.aiEnabled ?? false,
-                aiInlineCompletionEnabled: previous.aiInlineCompletionEnabled ?? false,
-            },
-        });
+        await rpc(page, 'save_config_json', {json: previous});
         await rpc(page, 'disconnect_connection', {connectionId: connection.id}).catch(
             () => undefined,
         );

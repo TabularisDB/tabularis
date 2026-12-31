@@ -725,6 +725,9 @@ Add an optional `ui_extensions` array to your manifest:
 | `explorer.connection.actions` | Connection explorer, below its header | `connectionId`, `connectionName`, `driver`, `schema` | Connection-specific service tools |
 | `explorer.view.context-menu.items` | Below built-in actions on an Explorer view | `connectionId`, `driver`, `schema`, `database`, `objectName`, `objectType: "view"`, `onClose` | Diagram a view without loading its rows |
 | `explorer.table.context-menu.items` | Below built-in actions on an Explorer table | `connectionId`, `driver`, `schema`, `database`, `objectName`, `objectType: "table"`, `onClose` | Inspect table metadata |
+| `explorer.table.decoration` | Declarative metadata inline on Explorer tables (hidden sandboxed iframe over `MessagePort`, API `0.4.3`) | `connectionId`, `driver`, `schema`, `database`, `table: { name, comment? }` | Table comments, row-count hints, owner badges |
+| `explorer.column.decoration` | Declarative metadata inline on Explorer columns (hidden sandboxed iframe over `MessagePort`, API `0.4.4`) | `connectionId`, `driver`, `schema`, `database`, `tableName`, `column: { name, data_type, is_pk, is_nullable, comment? }` | Column descriptions, PII/classification badges |
+| `data-grid.column-header.decoration` | Declarative metadata in Data Grid column headers in normal and transposed layouts (hidden sandboxed iframe over `MessagePort`, API `0.4.4`) | `connectionId`, `driver`, `schema`, `database`, `tableName`, `column: { name, data_type, is_pk, is_nullable, comment? }` | Column descriptions, unit/classification badges |
 | `sidebar.footer.actions` | Narrow navigation icon rail footer (icon-sized controls) | `connectionId`, `driver` | Status indicators, quick actions |
 | `settings.plugin.actions` | Per-plugin actions in Settings modal | `targetPluginId` | Diagnostics, re-auth buttons |
 | `settings.plugin.before_settings` | Content above plugin settings form | `targetPluginId` | OAuth panels, status banners |
@@ -2096,6 +2099,12 @@ Plugins may optionally implement `get_ai_schema_context` to replace those
 per-table calls with a database-specific batch query. Return JSON-RPC error
 `-32601` when the method is not implemented; Tabularis then uses the standard
 metadata fallback automatically.
+
+When the user edits existing SQL, Tabularis also describes the tables and views
+that SQL names, even if they are not in the result below. It reads them through
+the standard methods (`get_tables`, `get_views`, `get_materialized_views`,
+`get_schemas`, and the matching column and foreign key methods), according to the
+`views`, `materialized_views` and `schemas` capabilities. Plugins need no change.
 
 **Params:**
 ```json
