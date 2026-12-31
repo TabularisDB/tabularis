@@ -49,10 +49,12 @@ const manifest: PluginManifest = {
 describe('PluginSettingsPage restart during save', () => {
     const refresh = vi.fn();
     const updateSetting = vi.fn().mockResolvedValue(undefined);
+    const updateSettings = vi.fn().mockResolvedValue(undefined);
 
     beforeEach(() => {
         vi.clearAllMocks();
         updateSetting.mockResolvedValue(undefined);
+        updateSettings.mockResolvedValue(undefined);
         vi.mocked(useDrivers).mockReturnValue({
             allDrivers: [manifest],
             installedPlugins: [manifest],
@@ -61,6 +63,7 @@ describe('PluginSettingsPage restart during save', () => {
         vi.mocked(useSettings).mockReturnValue({
             settings: {plugins: {}, pluginCallTimeoutSeconds: 120},
             updateSetting,
+            updateSettings,
             isLoading: false,
             isLanguageReady: true,
             isLanguageSettled: true,

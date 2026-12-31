@@ -14,6 +14,7 @@ import {
     stringEscapeStyle,
     supportsLikeEscape,
 } from './sqlLiteral';
+import {breakTrailingLineComment} from './sqlSyntax';
 
 export type FilterOperator =
     | '='
@@ -421,6 +422,12 @@ function splitFilterValues(input: string): string[] {
     return values;
 }
 
+// A valid pre-quoted literal has distinct opening and closing quotes and only
+// doubled quotes inside. Checking this avoids mistaking a lone `'` / `"` or
+// plain text like `'don't'` for an already-escaped SQL literal.
+const SINGLE_QUOTED_LITERAL = /^'(?:[^']|'')*'$/;
+const DOUBLE_QUOTED_LITERAL = /^"(?:[^"]|"")*"$/;
+
 function quoteIfNeeded(
     value: string,
     driver: string | PluginManifest | DriverCapabilities | null | undefined,
@@ -434,15 +441,16 @@ function quoteIfNeeded(
     // existing identifier behavior. A pre-quoted literal uses the standard
     // doubled-quote escape, which a backslash-escape syntax lacks, so it is
     // re-quoted there.
-    if (value.startsWith("'") && value.endsWith("'")) {
-        return stringEscapeStyle(driver) === 'backslash' && value.length >= 2
+    if (SINGLE_QUOTED_LITERAL.test(value)) {
+        return stringEscapeStyle(driver) === 'backslash'
             ? quoteLiteral(value.slice(1, -1).replace(/''/g, "'"), driver)
             : value;
     }
-    if (doubleQuotedValue && value.startsWith('"') && value.endsWith('"')) {
-        return quoteLiteral(value.slice(1, -1).replace(/""/g, '"'), driver);
+    if (DOUBLE_QUOTED_LITERAL.test(value)) {
+        return doubleQuotedValue
+            ? quoteLiteral(value.slice(1, -1).replace(/""/g, '"'), driver)
+            : value;
     }
-    if (value.startsWith('"') && value.endsWith('"')) return value;
     // Escape single quotes inside the value
     return quoteLiteral(value, driver);
 }
@@ -639,7 +647,8 @@ export function buildDistinctValuesQuery({
 }: DistinctValuesQueryOptions): string {
     const col = quoteIdentifier(column, driver);
     const conditions = [`${col} IS NOT NULL`];
-    if (where && where.trim()) conditions.push(`(${where.trim()})`);
+    const filter = where?.trim();
+    if (filter) conditions.push(`(${breakTrailingLineComment(filter, driver)})`);
     return (
         `SELECT ${col}, COUNT(*) FROM ${quoteTableRef(table, driver, schema)} ` +
         `WHERE ${conditions.join(' AND ')} GROUP BY ${col} ORDER BY 2 DESC, 1 LIMIT ${limit}`
@@ -743,12 +752,11 @@ export function applyPickedValues(
 }
 
 function unquote(item: string): string {
-    const q = item[0];
-    if (item.length >= 2 && (q === "'" || q === '"') && item.endsWith(q)) {
-        return item
-            .slice(1, -1)
-            .split(q + q)
-            .join(q);
+    if (SINGLE_QUOTED_LITERAL.test(item)) {
+        return item.slice(1, -1).replace(/''/g, "'");
+    }
+    if (DOUBLE_QUOTED_LITERAL.test(item)) {
+        return item.slice(1, -1).replace(/""/g, '"');
     }
     return item;
 }

@@ -10,6 +10,7 @@ import React, {
     useId,
 } from 'react';
 import {useTranslation} from 'react-i18next';
+import {usePluginDecorations} from '@/hooks/usePluginDecorations';
 import {isBooleanColumnType} from '@/utils/boolean';
 import {isOptimisticComparableValue} from '@/utils/gridConflicts';
 import {
@@ -83,6 +84,9 @@ import {
     DATA_GRID_MIN_COLUMN_WIDTH,
     DATA_GRID_MAX_COLUMN_WIDTH,
     formatCellValue,
+    formatEpochDateTime,
+    hasOnlyIntegerValues,
+    isIntegerColumnType,
     getColumnSortInfo,
     calculateSelectionRange,
     toggleSetValue,
@@ -191,6 +195,8 @@ import {isPostgresDialect, quoteIdentifier} from '@/utils/identifiers';
 import {buildExportFileName} from '@/utils/exportFileName';
 import {formatRowsForExport} from '@/utils/resultExport';
 import {downloadTextFile} from '@/utils/fileDownloads';
+import {flattenExtendedRows, storedValue} from '@/utils/extendedJson';
+import {useExtendedJsonRows} from '@/hooks/useExtendedJsonRows';
 import {useMaskedColumns} from '@/hooks/useMaskedColumns';
 import {
     NO_HIDDEN_COLUMNS,
@@ -210,6 +216,7 @@ import {
     visibleColumnsInRange,
     withoutHiddenColumns,
 } from '@/utils/hiddenColumns';
+import {uniqueColumnLabels} from '@/utils/columnEditability';
 import type {PendingInsertion, TableColumn, ForeignKey} from '@/types/editor';
 import type {ResultCommands} from '@/types/commands';
 import {MemoRow, type EditorOpenReason, type RowCtx} from './DataGridRow';
@@ -270,10 +277,18 @@ export interface DataGridCommandTarget {
     focusSortButton: (columnIndex: number, columnName: string) => boolean;
 }
 
+const EMPTY_COLUMN_METADATA: readonly TableColumn[] = [];
+
 interface DataGridProps {
     ref?: React.Ref<DataGridCommandTarget>;
     columns: string[];
     data: unknown[][];
+    /**
+     * `data` and the pending edits hold BSON types as Extended JSON (`{"$oid": "…"}`). The grid
+     * shows and edits them as plain text, and keeps the types in row keys, in "Filter by value",
+     * and in the values it gives to the JSON editors and to duplicated rows.
+     */
+    extendedJson?: boolean;
     tableName?: string | null;
     /**
      * Why each column of a result that spans several tables (a JOIN) can't be
@@ -296,12 +311,16 @@ interface DataGridProps {
     nullableColumns?: string[];
     columnMetadata?: TableColumn[];
     foreignKeys?: ForeignKey[];
+    /** Foreign keys by column for a result with no single table (a JOIN). */
+    columnForeignKeys?: ReadonlyMap<string, ForeignKey>;
     onForeignKeyNavigate?: (fk: ForeignKey, value: unknown) => void;
     onFilterByValue?: (
         column: string,
         operator: CellValueFilterOperator,
         value: unknown,
         columnType?: string,
+        /** The cell as the driver sent it, when `value` comes from one and not from text. */
+        cell?: {storedValue: unknown},
     ) => void;
     /**
      * Loads a column's statistics for the header menu's "Column statistics"
@@ -405,6 +424,19 @@ interface DataGridProps {
      */
     onMoveColumnTo?: (colIndex: number, position: number) => void;
     /**
+     * Labels of the integer columns shown as date/time (#693).
+     * Display only: editing, copy, export and filters keep the raw integer.
+     */
+    dateTimeColumns?: ReadonlySet<string>;
+    /**
+     * Unique label of each column in `columns`, which `dateTimeColumns` uses.
+     * Needed only when `columns` is not in result order: repeated names are
+     * numbered in result order. Made from `columns` by default.
+     */
+    columnLabels?: readonly string[];
+    /** Changes the date/time columns. The header menu offers the toggle only with it. */
+    onDateTimeColumnsChange?: (dateTime: ReadonlySet<string>) => void;
+    /**
      * Transposed layout (#561): result columns render as rows and records as
      * columns. Display only: selection, editing and copy stay row-based.
      */
@@ -424,6 +456,7 @@ interface DataGridProps {
 
 // Stable empty window for the record virtualizer while it is disabled.
 const NO_VIRTUAL_ITEMS: VirtualItem[] = [];
+const NO_DATE_TIME_COLUMNS: ReadonlySet<string> = new Set<string>();
 
 // Keys handled by the grid itself when a cell is focused; anything else keeps
 // its default behaviour.
@@ -508,10 +541,13 @@ function claimActiveGrid(own: GridActivity) {
     }
 }
 
+const NO_COLUMN_FOREIGN_KEYS: ReadonlyMap<string, ForeignKey> = new Map();
+
 export const DataGrid = React.memo(function DataGrid({
     ref,
     columns,
-    data,
+    data: dataProp,
+    extendedJson = false,
     tableName,
     columnLocks,
     joinEdit,
@@ -522,6 +558,7 @@ export const DataGrid = React.memo(function DataGrid({
     nullableColumns,
     columnMetadata,
     foreignKeys,
+    columnForeignKeys,
     onForeignKeyNavigate,
     onFilterByValue,
     onLoadColumnStats,
@@ -532,9 +569,9 @@ export const DataGrid = React.memo(function DataGrid({
     database,
     onRefresh,
     onEditingChange,
-    pendingChanges,
+    pendingChanges: pendingChangesProp,
     pendingDeletions,
-    pendingInsertions,
+    pendingInsertions: pendingInsertionsProp,
     onPendingChange,
     onPendingInsertionChange,
     onDiscardInsertion,
@@ -571,6 +608,9 @@ export const DataGrid = React.memo(function DataGrid({
     onMoveColumn,
     onResetColumnOrder,
     onMoveColumnTo,
+    dateTimeColumns = NO_DATE_TIME_COLUMNS,
+    columnLabels: columnLabelsProp,
+    onDateTimeColumnsChange,
     transposed = false,
     conditionalFormatting = false,
     savedColumnWidths,
@@ -579,6 +619,11 @@ export const DataGrid = React.memo(function DataGrid({
     onResetLayout,
     layoutResetVersion = 0,
 }: DataGridProps) {
+    const {data, pendingChanges, pendingInsertions} = useExtendedJsonRows(extendedJson, {
+        data: dataProp,
+        pendingChanges: pendingChangesProp,
+        pendingInsertions: pendingInsertionsProp,
+    });
     const {t} = useTranslation();
     const client = useTabularisClient();
     const platform = usePlatformCapabilities();
@@ -643,6 +688,20 @@ export const DataGrid = React.memo(function DataGrid({
     // Hidden columns (#1299) are a view over the result: `colIndex` keeps
     // pointing into `columns` everywhere, and only rendering, navigation,
     // selection, paste and selection copy/export skip the hidden ones.
+    // Repeated names such as `id`, `id` have one label each, so the date/time
+    // toggle changes one column only (#693).
+    const columnLabels = useMemo(
+        () => columnLabelsProp ?? uniqueColumnLabels(columns),
+        [columnLabelsProp, columns],
+    );
+    const dateTimeColIndices = useMemo<ReadonlySet<number>>(() => {
+        const indices = new Set<number>();
+        if (dateTimeColumns.size === 0) return indices;
+        columnLabels.forEach((label, index) => {
+            if (dateTimeColumns.has(label)) indices.add(index);
+        });
+        return indices;
+    }, [dateTimeColumns, columnLabels]);
     const {hiddenColIndices, visibleColIndices} = useMemo(() => {
         const hidden = hiddenColumnsProp ?? NO_HIDDEN_COLUMNS;
         const visible = getVisibleColumnIndices(columns.length, hidden);
@@ -928,6 +987,16 @@ export const DataGrid = React.memo(function DataGrid({
         return new Map(columnMetadata.map((col) => [col.name, col.comment]));
     }, [columnMetadata]);
 
+    const columnHeaderDecorations = usePluginDecorations({
+        slot: 'data-grid.column-header.decoration',
+        connectionId,
+        driver: fkDriverId,
+        database,
+        schema: activeSchema,
+        tableName,
+        columns: columnMetadata ?? EMPTY_COLUMN_METADATA,
+    });
+
     // Create column length map for O(1) lookup during blob rendering decisions
     const columnLengthMap = useMemo(() => {
         if (!columnMetadata) return null;
@@ -1012,6 +1081,19 @@ export const DataGrid = React.memo(function DataGrid({
         [pkColumns, pkIndexMaps, t],
     );
 
+    const buildRowDataWithPending = useCallback(
+        (rowArray: unknown[], isInsertion: boolean, stored = false): Record<string, unknown> => {
+            const rowData = rowToRecord(columns, stored ? storedValue(rowArray) : rowArray);
+            if (!isInsertion && pkIndexMaps.length > 0) {
+                const pkMapVal = buildPkMap(pkColumns!, rowArray, pkIndexMaps);
+                const pending = pendingChanges?.[serializePkKey(pkMapVal)]?.changes;
+                if (pending) return {...rowData, ...(stored ? storedValue(pending) : pending)};
+            }
+            return rowData;
+        },
+        [columns, pkIndexMaps, pkColumns, pendingChanges],
+    );
+
     const openJsonViewerWindow = useCallback(
         async (
             value: unknown,
@@ -1041,8 +1123,13 @@ export const DataGrid = React.memo(function DataGrid({
                 }
                 await getJsonViewerSessionHost(platform).open(
                     {
-                        value,
-                        originalValue,
+                        // The editor works on the stored values, so BSON types survive a save.
+                        value: extendedJson
+                            ? buildRowDataWithPending(rowData, isInsertion, true)[colName]
+                            : value,
+                        originalValue: extendedJson
+                            ? storedValue(rowData)[columns.indexOf(colName)]
+                            : originalValue,
                         columnName: colName,
                         rowLabel,
                         readOnly: readOnly || !canSaveBack,
@@ -1071,6 +1158,9 @@ export const DataGrid = React.memo(function DataGrid({
         },
         [
             buildRowLabel,
+            buildRowDataWithPending,
+            columns,
+            extendedJson,
             onPendingChange,
             onPendingInsertionChange,
             pkIndexMaps,
@@ -1080,10 +1170,14 @@ export const DataGrid = React.memo(function DataGrid({
         ],
     );
 
-    // FKs belong to the source table; ignore stale ones for table-less results.
+    // FKs belong to the source table; ignore stale ones for table-less results,
+    // whose columns carry their own source table's keys.
     const fksByColumn = useMemo(
-        () => pickPrimaryForeignKeyByColumn(tableName ? foreignKeys : undefined),
-        [foreignKeys, tableName],
+        () =>
+            tableName
+                ? pickPrimaryForeignKeyByColumn(foreignKeys)
+                : (columnForeignKeys ?? NO_COLUMN_FOREIGN_KEYS),
+        [foreignKeys, tableName, columnForeignKeys],
     );
     const headerTooltipIdPrefix = useId();
 
@@ -1149,7 +1243,9 @@ export const DataGrid = React.memo(function DataGrid({
             const existingRowCount = data.length;
             let insertionIndex = 0;
             Object.entries(pendingInsertions).forEach(([tempId, insertion]) => {
-                const rowData = columns.map((col) => insertion.data[col] ?? null);
+                const fields = storedValue(insertion.data);
+                const storedRow = columns.map((col) => fields[col] ?? null);
+                const rowData = extendedJson ? flattenExtendedRows([storedRow])[0] : storedRow;
                 rows.push({
                     type: 'insertion',
                     rowData,
@@ -1162,7 +1258,7 @@ export const DataGrid = React.memo(function DataGrid({
 
         // Sort by displayIndex (insertions are now at the end)
         return rows.sort((a, b) => a.displayIndex - b.displayIndex);
-    }, [data, pendingInsertions, columns]);
+    }, [data, pendingInsertions, columns, extendedJson]);
 
     // Conditional formatting (#991): the table's rules are evaluated once per
     // loaded row here, so scrolling only looks the result up. Pending insertions
@@ -1376,19 +1472,6 @@ export const DataGrid = React.memo(function DataGrid({
         });
     }, [editingRowIndex, editingColIndex, editingOpenReason, closeEditor]);
 
-    const buildRowDataWithPending = useCallback(
-        (rowArray: unknown[], isInsertion: boolean): Record<string, unknown> => {
-            const rowData = rowToRecord(columns, rowArray);
-            if (!isInsertion && pkIndexMaps.length > 0) {
-                const pkMapVal = buildPkMap(pkColumns!, rowArray, pkIndexMaps);
-                const pending = pendingChanges?.[serializePkKey(pkMapVal)]?.changes;
-                if (pending) return {...rowData, ...pending};
-            }
-            return rowData;
-        },
-        [columns, pkIndexMaps, pkColumns, pendingChanges],
-    );
-
     const canEditRecord = useCallback(
         (row: MergedRow) => {
             if (readonlyProp || !tableName) return false;
@@ -1560,6 +1643,7 @@ export const DataGrid = React.memo(function DataGrid({
         const estimateRowIdentityLength = (rowData: unknown[]): number | null => {
             if (!pkColumns) return null;
             const remaining = MAX_SELECTION_SUMMARY_IDENTITY_CHARACTERS - identityCharacters;
+            const storedRow = storedValue(rowData);
             let length = 2;
             for (let index = 0; index < pkColumns.length; index++) {
                 const columnName = pkColumns[index];
@@ -1569,7 +1653,7 @@ export const DataGrid = React.memo(function DataGrid({
                 const valueBudget = remaining - length - separatorLength - keyLength - 1;
                 if (valueBudget < 0) return null;
                 const valueLength = estimateIdentityValueLength(
-                    rowData[pkIndexMaps[index]],
+                    storedRow[pkIndexMaps[index]],
                     valueBudget,
                 );
                 if (valueLength === null) return null;
@@ -1797,6 +1881,37 @@ export const DataGrid = React.memo(function DataGrid({
         };
     }, [rowEditorOwner]);
 
+    // The row as the sidebar edits it. A field that opens in a JSON editor gets
+    // its stored value, so BSON types survive a save; the others get plain text.
+    const sidebarRecords = useCallback(
+        ({rowData, type}: MergedRow) => {
+            const isInsertion = type === 'insertion';
+            const original = rowToRecord(columns, rowData);
+            const toEditable = (
+                shown: Record<string, unknown>,
+                stored: Record<string, unknown>,
+            ): Record<string, unknown> =>
+                Object.fromEntries(
+                    Object.entries(shown).map(([name, value]) => {
+                        const hasJsonEditor =
+                            isStructuredValue(original[name]) ||
+                            isJsonColumn(columnTypeMap?.get(name) ?? '');
+                        return [name, hasJsonEditor ? stored[name] : storedValue(value)];
+                    }),
+                );
+            return {
+                rowData: toEditable(
+                    buildRowDataWithPending(rowData, isInsertion),
+                    buildRowDataWithPending(rowData, isInsertion, true),
+                ),
+                originalRowData: isInsertion
+                    ? undefined
+                    : toEditable(original, rowToRecord(columns, storedValue(rowData))),
+            };
+        },
+        [columns, columnTypeMap, buildRowDataWithPending],
+    );
+
     // Unified handler for opening a row in the right sidebar
     const openInSidebar = useCallback(
         (rowIndex: number, focusField?: string, touchMode?: boolean, trigger?: HTMLElement) => {
@@ -1805,10 +1920,7 @@ export const DataGrid = React.memo(function DataGrid({
             const mergedRow = mergedRows[rowIndex];
             if (!mergedRow) return;
             const isInsertion = mergedRow.type === 'insertion';
-            const rowData = buildRowDataWithPending(mergedRow.rowData, isInsertion);
-            const originalRowData = !isInsertion
-                ? rowToRecord(columns, mergedRow.rowData)
-                : undefined;
+            const {rowData, originalRowData} = sidebarRecords(mergedRow);
 
             const colsMeta = columns.map((colName) => {
                 const meta = columnMetadata?.find((c) => c.name === colName);
@@ -1850,7 +1962,7 @@ export const DataGrid = React.memo(function DataGrid({
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [
             mergedRows,
-            buildRowDataWithPending,
+            sidebarRecords,
             columns,
             columnMetadata,
             canEditRecordField,
@@ -1888,8 +2000,7 @@ export const DataGrid = React.memo(function DataGrid({
         if (rightSidebar.rowEditorData?.rowIndex === rowIndex) return;
 
         const isInsertion = mergedRow.type === 'insertion';
-        const rowData = buildRowDataWithPending(mergedRow.rowData, isInsertion);
-        const originalRowData = !isInsertion ? rowToRecord(columns, mergedRow.rowData) : undefined;
+        const {rowData, originalRowData} = sidebarRecords(mergedRow);
 
         rightSidebar.updateRowEditorData({
             recordKey: recordKey(mergedRow),
@@ -1916,8 +2027,7 @@ export const DataGrid = React.memo(function DataGrid({
         rightSidebar.updateRowEditorData,
         settings.rowEditorFollowSelection,
         mergedRows,
-        buildRowDataWithPending,
-        columns,
+        sidebarRecords,
     ]);
 
     // Handle keyboard shortcut toggle: if sidebar is open, close it.
@@ -2454,7 +2564,11 @@ export const DataGrid = React.memo(function DataGrid({
                         const colType = columnTypeMap?.get(colName);
                         const colComment = columnCommentMap?.get(colName);
                         const colFk = fksByColumn.get(colName);
-                        const hasMetadataTooltip = Boolean(colType || colComment || colFk);
+                        const colDecoration = columnHeaderDecorations.get(colName);
+                        const colDecorationTooltip = colDecoration?.tooltip;
+                        const hasMetadataTooltip = Boolean(
+                            colType || colComment || colFk || colDecorationTooltip,
+                        );
                         const tooltipAlignment =
                             !transposed && index === visibleColIndices[visibleColIndices.length - 1]
                                 ? 'right-0'
@@ -2484,7 +2598,51 @@ export const DataGrid = React.memo(function DataGrid({
                                         : undefined
                                 }
                             >
-                                <span className="truncate">{colName}</span>
+                                {colDecoration?.secondaryText ? (
+                                    <span
+                                        className={
+                                            transposed
+                                                ? colDecoration.badge
+                                                    ? 'flex min-w-0 max-w-[65%] overflow-hidden items-baseline gap-1.5'
+                                                    : 'flex min-w-0 overflow-hidden items-baseline gap-1.5'
+                                                : 'flex flex-col min-w-0 leading-tight'
+                                        }
+                                    >
+                                        <span
+                                            className={
+                                                transposed
+                                                    ? 'shrink-0 max-w-full truncate'
+                                                    : 'truncate'
+                                            }
+                                        >
+                                            {colName}
+                                        </span>
+                                        <span
+                                            data-testid="column-header-decoration-secondary"
+                                            className="min-w-0 truncate text-[10px] font-normal normal-case tracking-normal text-muted"
+                                        >
+                                            {colDecoration.secondaryText}
+                                        </span>
+                                    </span>
+                                ) : (
+                                    <span
+                                        className={
+                                            transposed && colDecoration?.badge
+                                                ? 'min-w-0 max-w-[65%] truncate'
+                                                : 'truncate'
+                                        }
+                                    >
+                                        {colName}
+                                    </span>
+                                )}
+                                {colDecoration?.badge && (
+                                    <span
+                                        data-testid="column-header-decoration-badge"
+                                        className="min-w-0 truncate text-[10px] font-normal normal-case tracking-normal leading-none px-1.5 py-0.5 rounded bg-surface-secondary text-muted border border-default"
+                                    >
+                                        {colDecoration.badge}
+                                    </span>
+                                )}
                                 {colFk && (
                                     <Link2
                                         size={12}
@@ -2566,6 +2724,15 @@ export const DataGrid = React.memo(function DataGrid({
                                                 {colComment}
                                             </span>
                                         )}
+                                        {colDecorationTooltip &&
+                                            colDecorationTooltip !== colComment && (
+                                                <span
+                                                    data-testid="column-header-decoration-tooltip"
+                                                    className="mt-1 block whitespace-pre-wrap text-secondary"
+                                                >
+                                                    {colDecorationTooltip}
+                                                </span>
+                                            )}
                                     </span>
                                 )}
                             </div>
@@ -2582,6 +2749,7 @@ export const DataGrid = React.memo(function DataGrid({
             onSort,
             columnTypeMap,
             columnCommentMap,
+            columnHeaderDecorations,
             fksByColumn,
             fkDriverId,
             transposed,
@@ -2978,12 +3146,14 @@ export const DataGrid = React.memo(function DataGrid({
                 : FIT_COLUMN_PADDING;
             const colType = columnTypeMap?.get(colName);
             const colLength = columnLengthMap?.get(colName);
-            const textWidths = mergedRows.map(
-                (row) =>
-                    ctx.measureText(
-                        formatCellValue(row.rowData[colIndex], nullLabel, colType, colLength),
-                    ).width,
-            );
+            const asDateTime = dateTimeColIndices.has(colIndex);
+            const textWidths = mergedRows.map((row) => {
+                const value = row.rowData[colIndex];
+                const text =
+                    (asDateTime ? formatEpochDateTime(value) : null) ??
+                    formatCellValue(value, nullLabel, colType, colLength);
+                return ctx.measureText(text).width;
+            });
             const headerContent = headerCell?.firstElementChild as HTMLElement | null | undefined;
             if (headerContent) {
                 headerContent.style.width = 'max-content';
@@ -3008,6 +3178,7 @@ export const DataGrid = React.memo(function DataGrid({
             resizeColumn,
             renderedWidthIndices,
             nullLabel,
+            dateTimeColIndices,
         ],
     );
     // Don't let the full-width table distribute extra space across locked
@@ -3168,20 +3339,21 @@ export const DataGrid = React.memo(function DataGrid({
         const mergedRow = contextMenu.mergedRow;
         const rowData: Record<string, unknown> = {};
 
-        if (mergedRow?.type === 'insertion' && mergedRow.tempId && pendingInsertions) {
-            const insertion = pendingInsertions[mergedRow.tempId];
+        if (mergedRow?.type === 'insertion' && mergedRow.tempId && pendingInsertionsProp) {
+            const insertion = pendingInsertionsProp[mergedRow.tempId];
             if (insertion) {
                 Object.assign(rowData, insertion.data);
             }
         } else {
+            const storedRow = storedValue(contextMenu.row);
             columns.forEach((col, idx) => {
-                rowData[col] = contextMenu.row[idx];
+                rowData[col] = storedRow[idx];
             });
         }
 
         onDuplicateRow(rowData);
         setContextMenu(null);
-    }, [contextMenu, columns, pendingInsertions, onDuplicateRow]);
+    }, [contextMenu, columns, pendingInsertionsProp, onDuplicateRow]);
 
     const openSidebarEditor = useCallback(() => {
         if (!contextMenu) return;
@@ -3497,9 +3669,11 @@ export const DataGrid = React.memo(function DataGrid({
     // only rows already loaded in the grid are ever exported.
     const exportContextRows = useCallback(
         async (format: 'csv' | 'json' | 'markdown' | 'sql-insert') => {
-            const rows = getContextRows();
-            if (!rows || rows.length === 0) return;
+            const contextRows = getContextRows();
+            if (!contextRows || contextRows.length === 0) return;
             setContextMenu(null);
+            // JSON keeps the stored values, as in the export of the whole result.
+            const rows = format === 'json' ? contextRows.map(storedValue) : contextRows;
 
             // File-facing details per format: extension, MIME type and the save
             // dialog filter all have to agree with the serialisation below.
@@ -3932,7 +4106,10 @@ export const DataGrid = React.memo(function DataGrid({
     // staged when the grid can identify them: without a usable key (raw query
     // results, keyless tables) only pending-insertion rows take a value.
     const stageCellWrites = useCallback(
-        (writes: CellWrite[], source: 'paste-or-bulk' | 'replace' = 'paste-or-bulk'): number => {
+        (
+            writes: CellWrite[],
+            source: 'paste-or-bulk' | 'fill-down' | 'replace' = 'paste-or-bulk',
+        ): number => {
             if (writes.length === 0) return 0;
             const isBatch = source === 'replace' || writes.length > 1;
             if (isBatch) {
@@ -3965,9 +4142,16 @@ export const DataGrid = React.memo(function DataGrid({
                         const pkMapVal = buildPkMap(pkColumns!, mergedRow.rowData, pkIndexMaps);
                         // Replace writes literal text, so e.g. "null" is distinct
                         // from SQL NULL. Keep clipboard/bulk equivalence for other writes.
-                        const original = mergedRow.rowData[colIndex];
+                        // Typed text is compared with what the cell shows, a stored value with
+                        // what it stores: a text id is not the ObjectId that reads the same.
+                        const isStoredWrite = extendedJson && source === 'fill-down';
+                        const original = (
+                            isStoredWrite || isStructuredValue(value)
+                                ? storedValue(mergedRow.rowData)
+                                : mergedRow.rowData
+                        )[colIndex];
                         const isUnchanged =
-                            source === 'replace'
+                            source === 'replace' || isStoredWrite
                                 ? value === original
                                 : isOriginalCellValue(value, original);
                         onPendingChange!(pkMapVal, colName, isUnchanged ? undefined : value);
@@ -3984,6 +4168,7 @@ export const DataGrid = React.memo(function DataGrid({
         [
             onBeginBatchEdit,
             onEndBatchEdit,
+            extendedJson,
             mergedRows,
             columns,
             physicalColumnSet,
@@ -4123,30 +4308,39 @@ export const DataGrid = React.memo(function DataGrid({
         ],
     );
 
-    // Reads the values the grid shows (pending edits included) for the bulk
-    // edits, one row at a time.
-    const createBulkValueReader = useCallback(() => {
-        const rowValues = new Map<number, Record<string, unknown>>();
-        return (rowIndex: number, colIndex: number) => {
-            let row = rowValues.get(rowIndex);
-            if (!row) {
-                const mergedRow = mergedRows[rowIndex];
-                row = mergedRow
-                    ? buildRowDataWithPending(mergedRow.rowData, mergedRow.type === 'insertion')
-                    : {};
-                rowValues.set(rowIndex, row);
-            }
-            return row[columns[colIndex]];
-        };
-    }, [mergedRows, columns, buildRowDataWithPending]);
+    // Reads the values of the grid (pending edits included) for the bulk edits,
+    // one row at a time: as the grid shows them, or as they are stored.
+    const createBulkValueReader = useCallback(
+        (stored: boolean) => {
+            const rowValues = new Map<number, Record<string, unknown>>();
+            return (rowIndex: number, colIndex: number) => {
+                let row = rowValues.get(rowIndex);
+                if (!row) {
+                    const mergedRow = mergedRows[rowIndex];
+                    row = mergedRow
+                        ? buildRowDataWithPending(
+                              mergedRow.rowData,
+                              mergedRow.type === 'insertion',
+                              stored,
+                          )
+                        : {};
+                    rowValues.set(rowIndex, row);
+                }
+                return row[columns[colIndex]];
+            };
+        },
+        [mergedRows, columns, buildRowDataWithPending],
+    );
 
-    // Applies an "Edit selection" action: plans the writes against the values
-    // the grid shows (pending edits included) and stages them like a paste.
+    // Applies an "Edit selection" action: plans the writes against the stored
+    // values (pending edits included), so a filled value keeps its type, and
+    // stages them like a paste.
     const applyBulkEdit = useCallback(
         (edit: BulkEdit, selection: EditSelection) => {
-            const valueAt = createBulkValueReader();
+            const valueAt = createBulkValueReader(true);
             const writes = planBulkEdit(edit, selection, valueAt);
-            const applied = writes.length > 0 ? stageCellWrites(writes) : 0;
+            const source = edit.kind === 'fillDown' ? 'fill-down' : 'paste-or-bulk';
+            const applied = writes.length > 0 ? stageCellWrites(writes, source) : 0;
             if (applied > 0) {
                 showToast(t('dataGrid.editedCells', {count: applied}), {
                     kind: 'success',
@@ -4172,7 +4366,7 @@ export const DataGrid = React.memo(function DataGrid({
     // edit.
     const applyTypedEdit = useCallback(
         (text: string, selection: EditSelection): TypedEditResult => {
-            const valueAt = createBulkValueReader();
+            const valueAt = createBulkValueReader(false);
             const {writes, invalidCols, unsupportedCols} = planTypedEdit(
                 text,
                 selection,
@@ -4443,10 +4637,16 @@ export const DataGrid = React.memo(function DataGrid({
                 }
                 const rowKey = rowKeys[rowIndex];
                 if (rowKey == null || pendingDeletions?.[rowKey] !== undefined) return null;
-                const pending = pendingChanges?.[rowKey]?.changes[colName];
-                const value = pending === undefined ? row.rowData[colIndex] : pending;
+                const changes = pendingChanges?.[rowKey]?.changes;
+                const isPending = changes?.[colName] !== undefined;
+                const value = isPending ? changes[colName] : row.rowData[colIndex];
+                const stored = isPending
+                    ? storedValue(changes)[colName]
+                    : storedValue(row.rowData)[colIndex];
                 const columnType = columnTypeMap?.get(colName);
                 const columnLength = columnLengthMap?.get(colName);
+                // An ObjectId or a date reads as text here, but text would replace its type.
+                if (isStructuredValue(stored)) return null;
                 // Never write the grid's formatted representation back to a typed cell.
                 if (
                     typeof value !== 'string' ||
@@ -5573,6 +5773,7 @@ export const DataGrid = React.memo(function DataGrid({
             frozenOffsets,
             frozenBoundaryColIndex,
             visibleColIndices,
+            dateTimeColIndices,
         }),
         [
             booleanTypeMap,
@@ -5629,6 +5830,7 @@ export const DataGrid = React.memo(function DataGrid({
             frozenOffsets,
             frozenBoundaryColIndex,
             visibleColIndices,
+            dateTimeColIndices,
         ],
     );
 
@@ -5865,6 +6067,33 @@ export const DataGrid = React.memo(function DataGrid({
         if (!columnDrag) return '';
         if (columnDrag.colIndex === colIndex) return 'opacity-50';
         return columnDrag.overColIndex === colIndex ? 'bg-accent-primary/30' : '';
+    };
+    // "Show as date/time" toggle (#693), offered when the host keeps the set,
+    // for integer columns: by declared type, else by the loaded values. A
+    // column already shown as date/time always offers it, to turn it off.
+    const dateTimeItems = (colIndex: number, close: () => void): ContextMenuItem[] => {
+        if (!onDateTimeColumnsChange) return [];
+        const colName = columns[colIndex];
+        if (colName === undefined) return [];
+        const checked = dateTimeColIndices.has(colIndex);
+        const colType = columnTypeMap?.get(colName);
+        const isInteger = colType
+            ? isIntegerColumnType(colType)
+            : hasOnlyIntegerValues(data.map((row) => row[colIndex]));
+        if (!checked && !isInteger) return [];
+        return [
+            {
+                label: t('dataGrid.showAsDateTime'),
+                icon: Clock,
+                checked,
+                action: () => {
+                    onDateTimeColumnsChange(
+                        toggleSetValue(dateTimeColumns, columnLabels[colIndex]),
+                    );
+                    close();
+                },
+            },
+        ];
     };
     // Header cells of the visible columns (#1299): the header, its index in
     // `columns` and its rendered position among the data columns.
@@ -6557,6 +6786,9 @@ export const DataGrid = React.memo(function DataGrid({
                                 contextMenu.rowIndex,
                                 contextMenu.colIndex,
                             );
+                            const storedCellValue = storedValue(contextMenu.row)[
+                                contextMenu.colIndex
+                            ];
                             const isBlobCell =
                                 isBlobColumn(colDataType, columnLengthMap?.get(colName)) ||
                                 isBlobWireFormat(contextCellValue);
@@ -6577,6 +6809,9 @@ export const DataGrid = React.memo(function DataGrid({
                                         ...getCellValueFilterOperators(contextCellValue, {
                                             masked: isContextCellMasked,
                                             columnType: colDataType,
+                                            isText:
+                                                !extendedJson ||
+                                                typeof storedCellValue === 'string',
                                         }).map((op) => ({
                                             label: t(CELL_VALUE_FILTER_LABEL_KEYS[op]),
                                             badge: CELL_VALUE_FILTER_BADGES[op],
@@ -6586,6 +6821,11 @@ export const DataGrid = React.memo(function DataGrid({
                                                     op,
                                                     isContextCellMasked ? null : contextCellValue,
                                                     colDataType || undefined,
+                                                    isContextCellMasked
+                                                        ? undefined
+                                                        : {
+                                                              storedValue: storedCellValue,
+                                                          },
                                                 );
                                                 setContextMenu(null);
                                             },
@@ -7062,6 +7302,13 @@ export const DataGrid = React.memo(function DataGrid({
 
                         menuItems.push({separator: true});
 
+                        // Touch has no header menu, so the actions sheet offers the toggle.
+                        if (contextMenu.compact) {
+                            menuItems.push(
+                                ...dateTimeItems(contextMenu.colIndex, () => setContextMenu(null)),
+                            );
+                        }
+
                         menuItems.push({
                             label:
                                 selectedRowIndices.size === mergedRows.length
@@ -7207,6 +7454,9 @@ export const DataGrid = React.memo(function DataGrid({
                             ),
                             ...columnVisibilityItems(headerContextMenu),
                             ...columnOrderItems(headerContextMenu),
+                            ...dateTimeItems(headerContextMenu.colIndex, () =>
+                                setHeaderContextMenu(null),
+                            ),
                             ...(formatRules.available
                                 ? [
                                       {

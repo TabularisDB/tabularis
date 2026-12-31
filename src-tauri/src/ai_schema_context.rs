@@ -3,8 +3,9 @@ use std::collections::HashSet;
 use futures::future::join_all;
 use serde::Deserialize;
 
+use crate::drivers::common::quote_identifier;
 use crate::drivers::driver_trait::DatabaseDriver;
-use crate::models::{AiSchemaContext, ConnectionParams, TableSchema};
+use crate::models::{AiSchemaContext, ConnectionParams, ForeignKey, TableSchema};
 
 pub const DEFAULT_MAX_TABLES: usize = 20;
 const MAX_ALLOWED_TABLES: usize = 100;
@@ -144,7 +145,7 @@ pub async fn add_referenced<D: DatabaseDriver + ?Sized>(
         .partition(|table| names.contains(&table.name.to_lowercase()));
     tables.extend(named);
     tables.extend(rest);
-    tables.truncate(max_tables.saturating_sub(other_tables.len()).max(1));
+    tables.truncate(max_tables.saturating_sub(other_tables.len()));
     context.tables = tables;
     other_tables
 }
@@ -276,6 +277,7 @@ pub fn format_for_prompt(
     context: &AiSchemaContext,
     other_schemas: &[OtherSchemaTable],
     identifier_quote: &str,
+    schema: Option<&str>,
 ) -> String {
     let quote = if identifier_quote.is_empty() {
         "\""
@@ -287,12 +289,22 @@ pub fn format_for_prompt(
     for OtherSchemaTable { schema, table } in other_schemas {
         push_table(
             &mut lines,
-            format!("{quote}{schema}{quote}.{quote}{}{quote}", table.name),
+            format!(
+                "{}.{}",
+                quote_identifier(schema, quote),
+                quote_identifier(&table.name, quote)
+            ),
             table,
+            Some(schema),
         );
     }
     for table in &context.tables {
-        push_table(&mut lines, format!("{quote}{}{quote}", table.name), table);
+        push_table(
+            &mut lines,
+            quote_identifier(&table.name, quote),
+            table,
+            schema,
+        );
     }
 
     let omitted = context
@@ -305,7 +317,7 @@ pub fn format_for_prompt(
     lines.join("\n")
 }
 
-fn push_table(lines: &mut Vec<String>, name: String, table: &TableSchema) {
+fn push_table(lines: &mut Vec<String>, name: String, table: &TableSchema, schema: Option<&str>) {
     lines.push(format!("Table: {name}"));
     for column in &table.columns {
         let mut description = format!("  - {} {}", column.name, column.data_type);
@@ -323,7 +335,19 @@ fn push_table(lines: &mut Vec<String>, name: String, table: &TableSchema) {
     for foreign_key in &table.foreign_keys {
         lines.push(format!(
             "  FK: {} -> {}.{}",
-            foreign_key.column_name, foreign_key.ref_table, foreign_key.ref_column
+            foreign_key.column_name,
+            referenced_table(foreign_key, schema),
+            foreign_key.ref_column
         ));
+    }
+}
+
+/// The referenced table, qualified when it lives in another schema or database.
+fn referenced_table(foreign_key: &ForeignKey, schema: Option<&str>) -> String {
+    match foreign_key.ref_schema.as_deref() {
+        Some(ref_schema) if !ref_schema.is_empty() && Some(ref_schema) != schema => {
+            format!("{ref_schema}.{}", foreign_key.ref_table)
+        }
+        _ => foreign_key.ref_table.clone(),
     }
 }

@@ -68,10 +68,10 @@ export function validateDbType(raw: string | undefined): DbType {
     throw new Error(`Invalid --db-type "${raw}". Expected one of: network, file, folder, api.`);
 }
 
-export type IdentifierQuote = '"' | '`';
+export type IdentifierQuote = '"' | '`' | '[';
 
 export function validateQuote(raw: string | undefined): IdentifierQuote {
     const value = raw ?? '"';
-    if (value === '"' || value === '`') return value;
-    throw new Error(`Invalid --quote "${raw}". Expected one of: "  |  \``);
+    if (value === '"' || value === '`' || value === '[') return value;
+    throw new Error(`Invalid --quote "${raw}". Expected one of: "  |  \`  |  [`);
 }

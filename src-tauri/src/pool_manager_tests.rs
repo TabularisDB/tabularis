@@ -550,6 +550,22 @@ mod tests {
     }
 
     #[test]
+    fn mysql_pool_key_changes_when_auto_iam_token_changes() {
+        let mut token_a = mysql_params("required");
+        token_a.use_iam_auth = Some(true);
+        token_a.iam_auto_generate_token = Some(true);
+        token_a.password = Some("token-a".to_string());
+
+        let mut token_b = token_a.clone();
+        token_b.password = Some("token-b".to_string());
+
+        assert_ne!(
+            build_connection_key(&token_a, Some("conn-1")),
+            build_connection_key(&token_b, Some("conn-1"))
+        );
+    }
+
+    #[test]
     fn detects_pipes_as_concat_unsupported_error() {
         // Vitess/PlanetScale reject sqlx's forced sql_mode; the message that
         // triggers the auto-fallback retry.
@@ -1024,8 +1040,10 @@ mod sqlite_path_tests {
 mod bounded_close_tests {
     use crate::models::{ConnectionParams, DatabaseSelection};
     use crate::pool_manager::{
-        close_pools_for_connection_id_within, get_sqlite_pool_with_id, has_pool,
+        build_connection_key, close_pools_for_connection_id_within, connection_pool_prefix,
+        get_sqlite_pool_with_id, has_pool,
     };
+    use std::collections::HashMap;
     use std::time::Duration;
     use tempfile::NamedTempFile;
 
@@ -1132,5 +1150,443 @@ mod bounded_close_tests {
         assert!(
             close_pools_for_connection_id_within("sqlite", &kept_id, Duration::from_secs(5)).await
         );
+    }
+
+    #[tokio::test]
+    async fn tenant_scope_partitions_pool_keys_and_isolates_pool_teardown() {
+        use crate::application::access_control::scope_tenant_cache;
+        use crate::pool_manager::{
+            close_pools_for_connection_id, close_pools_for_tenant_connection,
+            get_sqlite_pool_with_id, has_pool, sqlite_pool_count_for_tenant_test,
+        };
+        use tempfile::NamedTempFile;
+
+        let db_file = NamedTempFile::new().expect("temp sqlite file");
+        let conn_id = format!("shared-tenant-sqlite-{}", ulid::Ulid::new());
+        let params = ConnectionParams {
+            driver: "sqlite".to_string(),
+            database: DatabaseSelection::Single(db_file.path().to_str().unwrap().to_string()),
+            connection_id: Some(conn_id.clone()),
+            ..Default::default()
+        };
+
+        // Instance mode key stays unprefixed.
+        let instance_key = build_connection_key(&params, Some(&conn_id));
+        assert!(!instance_key.starts_with("tenant:"));
+
+        // Two tenants get distinct pool keys and distinct sqlx pools for the same connection ID.
+        let key_a = scope_tenant_cache(Some("tenant-a".to_string()), async {
+            let key = build_connection_key(&params, Some(&conn_id));
+            get_sqlite_pool_with_id(&params, Some(&conn_id))
+                .await
+                .unwrap();
+            assert!(has_pool(&params, Some(&conn_id)).await);
+            key
+        })
+        .await;
+        let key_b = scope_tenant_cache(Some("tenant-b".to_string()), async {
+            let key = build_connection_key(&params, Some(&conn_id));
+            // Tenant B does not observe Tenant A's pool before opening its own.
+            assert!(!has_pool(&params, Some(&conn_id)).await);
+            get_sqlite_pool_with_id(&params, Some(&conn_id))
+                .await
+                .unwrap();
+            assert!(has_pool(&params, Some(&conn_id)).await);
+            key
+        })
+        .await;
+
+        assert_ne!(key_a, key_b);
+        assert_ne!(key_a, instance_key);
+        assert_eq!(
+            sqlite_pool_count_for_tenant_test("tenant-a", &conn_id).await,
+            1
+        );
+        assert_eq!(
+            sqlite_pool_count_for_tenant_test("tenant-b", &conn_id).await,
+            1
+        );
+
+        // Closing tenant-a's pool leaves tenant-b's pool open.
+        close_pools_for_tenant_connection("sqlite", "tenant-a", &conn_id).await;
+        assert_eq!(
+            sqlite_pool_count_for_tenant_test("tenant-a", &conn_id).await,
+            0
+        );
+        assert_eq!(
+            sqlite_pool_count_for_tenant_test("tenant-b", &conn_id).await,
+            1
+        );
+
+        // Admin connection close cleans up every tenant partition.
+        close_pools_for_connection_id("sqlite", &conn_id).await;
+        assert_eq!(
+            sqlite_pool_count_for_tenant_test("tenant-b", &conn_id).await,
+            0
+        );
+    }
+
+    #[test]
+    fn tenant_pool_key_and_lru_eviction_stay_bounded() {
+        use crate::pool_manager::strip_tenant_prefix;
+
+        let hash_a = crate::application::access_control::tenant_scope_hash("tenant-a");
+        let hash_b = crate::application::access_control::tenant_scope_hash("tenant-b");
+        let prefixed_a = format!("tenant:{hash_a}:mysql:conn:c1:db1");
+        let prefixed_b = format!("tenant:{hash_b}:read_only:mysql:conn:c1:db1");
+
+        assert_eq!(
+            strip_tenant_prefix(&prefixed_a),
+            (Some(hash_a.as_str()), "mysql:conn:c1:db1")
+        );
+        assert_eq!(
+            strip_tenant_prefix(&prefixed_b),
+            (Some(hash_b.as_str()), "read_only:mysql:conn:c1:db1")
+        );
+        assert_eq!(
+            strip_tenant_prefix("mysql:conn:c1:db1"),
+            (None, "mysql:conn:c1:db1")
+        );
+
+        // Prefix removal filtered to tenant-a leaves tenant-b and unscoped pools intact.
+        let mut map = HashMap::from([
+            (prefixed_a.clone(), 1),
+            (prefixed_b.clone(), 2),
+            ("mysql:conn:c1:db1".to_string(), 3),
+        ]);
+        let removed = crate::pool_manager::remove_pools_matching(
+            &mut map,
+            &connection_pool_prefix("mysql", "c1"),
+            Some(&hash_a),
+        );
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].0, prefixed_a);
+        assert!(map.contains_key(&prefixed_b));
+        assert!(map.contains_key("mysql:conn:c1:db1"));
+    }
+
+    #[tokio::test]
+    async fn detached_tenant_pool_remains_usable_for_active_owner_during_narrowing_and_eviction() {
+        use crate::application::access_control::scope_tenant_cache;
+        use crate::pool_manager::{
+            detach_all_pools_for_tenant_connection, evict_lru_tenant_pool, get_sqlite_pool_with_id,
+            has_pool, PoolEntry,
+        };
+        use tempfile::NamedTempFile;
+
+        let db_file = NamedTempFile::new().expect("temp sqlite file");
+        let conn_id = format!("detach-narrow-sqlite-{}", ulid::Ulid::new());
+        let params = ConnectionParams {
+            driver: "sqlite".to_string(),
+            database: DatabaseSelection::Single(db_file.path().to_str().unwrap().to_string()),
+            connection_id: Some(conn_id.clone()),
+            ..Default::default()
+        };
+
+        // Simulate a still-authorized request obtaining a tenant pool right before
+        // concurrent grant narrowing runs teardown, then acquiring a connection.
+        let held_pool = scope_tenant_cache(Some("tenant-narrow".to_string()), async {
+            get_sqlite_pool_with_id(&params, Some(&conn_id))
+                .await
+                .unwrap()
+        })
+        .await;
+
+        detach_all_pools_for_tenant_connection("tenant-narrow", &conn_id).await;
+
+        // Registry entry is removed so new lookups open a fresh pool...
+        scope_tenant_cache(Some("tenant-narrow".to_string()), async {
+            assert!(!has_pool(&params, Some(&conn_id)).await);
+        })
+        .await;
+
+        // ...while the already-obtained Pool clone still acquires cleanly without PoolClosed.
+        assert!(!held_pool.is_closed());
+        let mut conn = held_pool
+            .acquire()
+            .await
+            .expect("detached pool must remain acquirable by an existing owner");
+        let row: (i64,) = sqlx::query_as("SELECT 1")
+            .fetch_one(&mut *conn)
+            .await
+            .expect("query on detached pool must succeed");
+        assert_eq!(row.0, 1);
+        drop(conn);
+
+        // Likewise, dropping an LRU-evicted cache entry without `.close()` keeps an
+        // actively held pool handle usable until the owner drops it.
+        let tenant_hash = crate::application::access_control::tenant_scope_hash("tenant-evict");
+        let mut map = HashMap::new();
+        map.insert(
+            format!("tenant:{tenant_hash}:sqlite:conn:{conn_id}:db"),
+            PoolEntry::new(held_pool.clone()),
+        );
+        let evicted = evict_lru_tenant_pool(&mut map, 1);
+        assert!(evicted.is_some());
+        drop(evicted);
+        assert!(!held_pool.is_closed());
+        let _conn_after_evict = held_pool
+            .acquire()
+            .await
+            .expect("LRU-detached pool must remain acquirable by an existing owner");
+    }
+
+    #[tokio::test]
+    async fn mysql_session_ids_stay_tracked_while_detached_pool_is_live_and_clear_on_drop() {
+        use crate::application::access_control::scope_tenant_cache;
+        use crate::pool_manager::{
+            close_pools_for_connection_id, detach_all_pools_for_tenant_connection,
+            evict_mysql_pool_for_session_test, mysql_pool_session_ids,
+            register_lazy_mysql_pool_for_session_test,
+        };
+
+        let conn_id = format!("mysql-session-life-{}", ulid::Ulid::new());
+        let params = ConnectionParams {
+            driver: "mysql".to_string(),
+            host: Some("127.0.0.1".to_string()),
+            port: Some(3306),
+            username: Some("root".to_string()),
+            password: Some("secret".to_string()),
+            database: DatabaseSelection::Single("app_db".to_string()),
+            ssl_mode: Some("disabled".to_string()),
+            connection_id: Some(conn_id.clone()),
+            ..Default::default()
+        };
+
+        let held_detached = scope_tenant_cache(Some("tenant-mysql-sess".to_string()), async {
+            let pool =
+                register_lazy_mysql_pool_for_session_test(&params, Some(&conn_id), &[4101, 4102])
+                    .await;
+            let ids = mysql_pool_session_ids(&params).await;
+            assert!(ids.contains(&4101) && ids.contains(&4102), "{ids:?}");
+            pool
+        })
+        .await;
+
+        // 1. Tenant detach removes the registry entry, but the held Pool handle
+        // keeps physical connections live so its session IDs must remain tracked.
+        detach_all_pools_for_tenant_connection("tenant-mysql-sess", &conn_id).await;
+        scope_tenant_cache(Some("tenant-mysql-sess".to_string()), async {
+            assert!(!has_pool(&params, Some(&conn_id)).await);
+            let ids = mysql_pool_session_ids(&params).await;
+            assert!(
+                ids.contains(&4101) && ids.contains(&4102),
+                "detached MySQL pool session IDs must stay tracked while handle is alive: {ids:?}"
+            );
+        })
+        .await;
+
+        // 2. Opening a replacement pool for the same key tracks its own session IDs
+        // independently; dropping the old detached handle must not wipe the new pool's IDs.
+        let held_replacement = scope_tenant_cache(Some("tenant-mysql-sess".to_string()), async {
+            let replacement =
+                register_lazy_mysql_pool_for_session_test(&params, Some(&conn_id), &[5201]).await;
+            let ids = mysql_pool_session_ids(&params).await;
+            assert!(
+                ids.contains(&4101) && ids.contains(&4102) && ids.contains(&5201),
+                "{ids:?}"
+            );
+            replacement
+        })
+        .await;
+
+        drop(held_detached);
+        scope_tenant_cache(Some("tenant-mysql-sess".to_string()), async {
+            let ids = mysql_pool_session_ids(&params).await;
+            assert!(
+                !ids.contains(&4101) && !ids.contains(&4102),
+                "dropped detached MySQL pool must remove its session IDs: {ids:?}"
+            );
+            assert!(
+                ids.contains(&5201),
+                "replacement MySQL pool session IDs must remain intact: {ids:?}"
+            );
+        })
+        .await;
+
+        // 3. LRU eviction likewise preserves session IDs while a caller holds the
+        // evicted handle, then drops them once the last handle is released.
+        let evicted = evict_mysql_pool_for_session_test(&conn_id, 1).await;
+        assert!(evicted.is_some(), "expected own MySQL pool to be evicted");
+        drop(evicted);
+        scope_tenant_cache(Some("tenant-mysql-sess".to_string()), async {
+            assert!(!has_pool(&params, Some(&conn_id)).await);
+            let ids = mysql_pool_session_ids(&params).await;
+            assert!(
+                ids.contains(&5201),
+                "LRU-evicted MySQL pool session IDs must stay tracked while held: {ids:?}"
+            );
+        })
+        .await;
+
+        drop(held_replacement);
+        close_pools_for_connection_id("mysql", &conn_id).await;
+        scope_tenant_cache(Some("tenant-mysql-sess".to_string()), async {
+            let ids = mysql_pool_session_ids(&params).await;
+            assert!(
+                !ids.contains(&5201),
+                "dropped LRU-evicted MySQL pool must remove its session IDs: {ids:?}"
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn close_mysql_pools_for_iam_token_is_scoped_to_tenant_partition() {
+        use crate::application::access_control::{scope_tenant_cache, tenant_scope_hash};
+        use crate::pool_manager::{
+            close_mysql_pools_for_iam_token, close_pools_for_connection_id,
+            register_lazy_mysql_pool_for_session_test,
+        };
+
+        let conn_id = format!("mysql-iam-scope-{}", ulid::Ulid::new());
+        let shared_token = "shared-iam-token-digest-value";
+        let params = ConnectionParams {
+            driver: "mysql".to_string(),
+            host: Some("127.0.0.1".to_string()),
+            port: Some(3306),
+            username: Some("iam_user".to_string()),
+            password: Some(shared_token.to_string()),
+            database: DatabaseSelection::Single("app_db".to_string()),
+            ssl_mode: Some("required".to_string()),
+            use_iam_auth: Some(true),
+            iam_auto_generate_token: Some(true),
+            connection_id: Some(conn_id.clone()),
+            ..Default::default()
+        };
+
+        // Register identical-token pools for Tenant A, Tenant B, and unscoped instance mode.
+        let _pool_a = scope_tenant_cache(Some("tenant-iam-a".to_string()), async {
+            register_lazy_mysql_pool_for_session_test(&params, Some(&conn_id), &[]).await
+        })
+        .await;
+        let _pool_b = scope_tenant_cache(Some("tenant-iam-b".to_string()), async {
+            register_lazy_mysql_pool_for_session_test(&params, Some(&conn_id), &[]).await
+        })
+        .await;
+        let _pool_unscoped =
+            register_lazy_mysql_pool_for_session_test(&params, Some(&conn_id), &[]).await;
+
+        // Retiring Tenant A's IAM token must ONLY close Tenant A's pool.
+        let hash_a = tenant_scope_hash("tenant-iam-a");
+        let retired_a =
+            close_mysql_pools_for_iam_token(&conn_id, shared_token, Some(&hash_a)).await;
+        assert_eq!(retired_a, 1);
+
+        scope_tenant_cache(Some("tenant-iam-a".to_string()), async {
+            assert!(!has_pool(&params, Some(&conn_id)).await);
+        })
+        .await;
+        scope_tenant_cache(Some("tenant-iam-b".to_string()), async {
+            assert!(
+                has_pool(&params, Some(&conn_id)).await,
+                "Tenant A IAM token retirement must not close Tenant B's pool"
+            );
+        })
+        .await;
+        assert!(
+            has_pool(&params, Some(&conn_id)).await,
+            "Tenant A IAM token retirement must not close unscoped pool"
+        );
+
+        // Retiring with `None` (desktop/instance scope) must ONLY close the unscoped pool
+        // and leave Tenant B's pool untouched.
+        let retired_unscoped = close_mysql_pools_for_iam_token(&conn_id, shared_token, None).await;
+        assert_eq!(retired_unscoped, 1);
+        assert!(!has_pool(&params, Some(&conn_id)).await);
+        scope_tenant_cache(Some("tenant-iam-b".to_string()), async {
+            assert!(
+                has_pool(&params, Some(&conn_id)).await,
+                "Unscoped IAM token retirement must not close Tenant B's pool"
+            );
+        })
+        .await;
+
+        close_pools_for_connection_id("mysql", &conn_id).await;
+    }
+
+    #[tokio::test]
+    async fn close_pools_for_connection_id_does_not_block_unrelated_tenant_pool_publish() {
+        use crate::application::access_control::scope_tenant_cache;
+        use crate::pool_manager::{
+            close_pools_for_connection_id, get_sqlite_pool_with_id, install_sqlite_publish_hook,
+        };
+        use tempfile::NamedTempFile;
+
+        let db_file = NamedTempFile::new().unwrap();
+        let db_path = db_file.path().to_str().unwrap().to_string();
+        let tenant = format!("tenant-detach-iso-{}", ulid::Ulid::new());
+
+        // 1. Closing an unrelated connection Y while tenant pool X is paused at
+        // the publish hook must NOT stop X from being cached.
+        let conn_x = format!("detach-iso-x-{}", ulid::Ulid::new());
+        let conn_y = format!("detach-iso-y-{}", ulid::Ulid::new());
+        let params_x = ConnectionParams {
+            driver: "sqlite".into(),
+            database: DatabaseSelection::Single(db_path.clone()),
+            connection_id: Some(conn_x.clone()),
+            ..Default::default()
+        };
+
+        let hook_x = install_sqlite_publish_hook(&conn_x);
+        let params_x_task = params_x.clone();
+        let conn_x_task = conn_x.clone();
+        let tenant_task = tenant.clone();
+        let open_x = tokio::spawn(async move {
+            scope_tenant_cache(Some(tenant_task), async move {
+                get_sqlite_pool_with_id(&params_x_task, Some(&conn_x_task))
+                    .await
+                    .unwrap()
+            })
+            .await
+        });
+
+        tokio::time::timeout(Duration::from_secs(5), hook_x.reached)
+            .await
+            .expect("pool X should reach publish hook")
+            .expect("hook_x sender dropped");
+        close_pools_for_connection_id("sqlite", &conn_y).await;
+        let _ = hook_x.release.send(());
+        let _pool_x = open_x.await.unwrap();
+
+        scope_tenant_cache(Some(tenant.clone()), async {
+            assert!(
+                has_pool(&params_x, Some(&conn_x)).await,
+                "closing unrelated connection Y must not block caching tenant pool X"
+            );
+        })
+        .await;
+        close_pools_for_connection_id("sqlite", &conn_x).await;
+
+        // 2. Closing the SAME connection X while its tenant pool is paused at
+        // the publish hook MUST still prevent X from being cached.
+        let hook_same = install_sqlite_publish_hook(&conn_x);
+        let params_same_task = params_x.clone();
+        let conn_same_task = conn_x.clone();
+        let tenant_same_task = tenant.clone();
+        let open_same = tokio::spawn(async move {
+            scope_tenant_cache(Some(tenant_same_task), async move {
+                get_sqlite_pool_with_id(&params_same_task, Some(&conn_same_task))
+                    .await
+                    .unwrap()
+            })
+            .await
+        });
+
+        tokio::time::timeout(Duration::from_secs(5), hook_same.reached)
+            .await
+            .expect("pool X should reach publish hook")
+            .expect("hook_same sender dropped");
+        close_pools_for_connection_id("sqlite", &conn_x).await;
+        let _ = hook_same.release.send(());
+        let _pool_same = open_same.await.unwrap();
+
+        scope_tenant_cache(Some(tenant), async {
+            assert!(
+                !has_pool(&params_x, Some(&conn_x)).await,
+                "closing connection X must prevent concurrent in-flight pool X from publishing"
+            );
+        })
+        .await;
     }
 }

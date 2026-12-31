@@ -51,7 +51,10 @@ const makeThemeContext = (): ThemeContextType => ({
 const makeSettingsContext = (settings: Settings): SettingsContextType => ({
     settings,
     updateSetting: vi.fn(),
+    updateSettings: vi.fn(),
     isLoading: false,
+    isLanguageReady: true,
+    isLanguageSettled: true,
 });
 
 const renderWithProviders = (settings: Settings) => {

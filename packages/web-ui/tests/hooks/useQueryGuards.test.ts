@@ -136,6 +136,49 @@ describe('useQueryGuards', () => {
         });
     });
 
+    it('reads PostgreSQL dollar-quoted strings from driver capabilities under a custom plugin ID', async () => {
+        guardState.connections = [
+            {
+                id: 'postgres-plugin',
+                environment: 'development',
+                params: {driver: 'custom-postgres-plugin'},
+            },
+        ];
+        guardState.connectionDataMap = {
+            'postgres-plugin': {capabilities: {sql_dialect: 'postgres'}},
+        };
+        const {result} = renderHook(() => useQueryGuards('postgres-plugin'));
+
+        let confirmation!: Promise<boolean>;
+        await act(async () => {
+            confirmation = result.current.guardQuery(
+                'UPDATE notes SET body = $$see where it went$$',
+            );
+            await Promise.resolve();
+        });
+
+        expect(result.current.pending).toMatchObject({kind: 'no-where', count: 1});
+
+        await act(async () => {
+            result.current.resolve(false);
+            await confirmation;
+        });
+
+        // The unknown-dialect fallback reads dollar quotes too, so the prompt
+        // above does not show which reading was used. This statement does:
+        // PostgreSQL ends `'x\'` at its second quote and sees the WHERE, and
+        // the fallback's backslash reading would ask.
+        let allowed: boolean | undefined;
+        await act(async () => {
+            allowed = await result.current.guardQuery(
+                "UPDATE t SET a = 'x\\' WHERE id = 1 AND b = ' '",
+            );
+        });
+
+        expect(allowed).toBe(true);
+        expect(result.current.pending).toBeNull();
+    });
+
     it('keeps the conservative fallback when driver capabilities omit sql_dialect', async () => {
         guardState.connections = [
             {id: 'opaque-plugin', environment: 'development', params: {driver: 'opaque-plugin'}},

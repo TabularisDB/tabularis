@@ -345,15 +345,16 @@ async fn driver_and_params(
 ) -> Result<(Arc<dyn DatabaseDriver>, ConnectionParams), String> {
     let runtime_for_resolution = runtime.clone();
     let connection_id_for_resolution = connection_id.to_string();
-    let (_driver_id, mut params) = tokio::task::spawn_blocking(move || {
-        crate::application::connections::resolve_saved_connection_params(
-            &runtime_for_resolution,
-            session_id,
-            &connection_id_for_resolution,
-        )
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let (_driver_id, mut params) =
+        crate::application::access_control::spawn_blocking_in_tenant_scope(move || {
+            crate::application::connections::resolve_saved_connection_params(
+                &runtime_for_resolution,
+                session_id,
+                &connection_id_for_resolution,
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())??;
     if let Some(db) = database.filter(|db| !db.is_empty()) {
         params.database = crate::models::DatabaseSelection::Single(db);
     }
@@ -419,7 +420,12 @@ pub async fn get_ai_schema_context(
         &mut context,
     )
     .await;
-    let mut prompt = format_for_prompt(&context, &other_schemas, identifier_quote);
+    let mut prompt = format_for_prompt(
+        &context,
+        &other_schemas,
+        identifier_quote,
+        schema.as_deref(),
+    );
     let tables: Vec<String> = context
         .tables
         .iter()

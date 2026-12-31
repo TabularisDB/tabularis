@@ -1,5 +1,5 @@
 import {useCallback, useRef, useState} from 'react';
-import {act, fireEvent, render} from '@testing-library/react';
+import {act, fireEvent, render, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {invoke} from '@tauri-apps/api/core';
 import {Editor} from '@/pages/Editor';
@@ -8,7 +8,12 @@ import {SettingsContext, DEFAULT_SETTINGS} from '@/contexts/SettingsContext';
 import {PluginSlotContext} from '@/contexts/PluginSlotContext';
 import {createAutoRefreshSchedule, type AutoRefreshSchedule} from '@/utils/autoRefresh';
 import {UI_STATE_KEYS, uiStateStore} from '@/utils/uiStateStore';
-import {tableLayoutScope, updateTableLayout} from '@/utils/tableLayout';
+import {
+    getTableLayout,
+    sanitizeTableLayouts,
+    tableLayoutScope,
+    updateTableLayout,
+} from '@/utils/tableLayout';
 import type {Tab, TableColumn} from '@/types/editor';
 
 const mocks = vi.hoisted(() => {
@@ -201,7 +206,10 @@ function Harness({
             value={{
                 settings: {...DEFAULT_SETTINGS, rememberTableLayout: true},
                 updateSetting: mocks.noop,
+                updateSettings: mocks.noop,
                 isLoading: false,
+                isLanguageReady: true,
+                isLanguageSettled: true,
             }}
         >
             <PluginSlotContext.Provider value={null}>
@@ -475,5 +483,78 @@ describe('Editor table layout restore with deferred get_columns', () => {
                 ),
             ),
         ).toBe(true);
+    });
+
+    describe('for a driver with query documents', () => {
+        const {capabilities} = mocks;
+        const scope = tableLayoutScope('app', 'public', 'orders');
+
+        beforeEach(() => {
+            mocks.capabilities = {schemas: false, identifier_quote: '`', query_documents: true};
+            vi.mocked(invoke).mockImplementation(async (cmd) => {
+                if (cmd === 'get_columns') return ORDERS_COLUMNS;
+                if (cmd === 'execute_query') {
+                    return {columns: ['id', 'status'], rows: [[1, 'open']], affected_rows: 0};
+                }
+                return [];
+            });
+        });
+        afterEach(() => {
+            mocks.capabilities = capabilities;
+        });
+
+        /** Opens the collection with a saved layout: the query sent and the sort saved after it. */
+        const reopenWith = async (saved: Parameters<typeof updateTableLayout>[3]) => {
+            uiStateStore.set(
+                UI_STATE_KEYS.tableLayouts.key,
+                updateTableLayout({}, mocks.connectionId, scope, saved, 100),
+            );
+            mocks.location = {
+                state: {
+                    kind: 'table',
+                    tableName: 'orders',
+                    initialQuery: 'SELECT * FROM `orders`',
+                },
+                pathname: '/editor',
+                key: 'open-orders-documents',
+            };
+            await act(async () => {
+                render(<Harness />);
+            });
+            const queries = () =>
+                vi
+                    .mocked(invoke)
+                    .mock.calls.filter(([cmd]) => cmd === 'execute_query')
+                    .map(([, args]) => (args as {query: string}).query);
+            await waitFor(() => expect(queries()).toHaveLength(1));
+            const layouts = sanitizeTableLayouts(
+                uiStateStore.get<unknown>(UI_STATE_KEYS.tableLayouts.key, {}),
+            );
+            return {
+                query: queries()[0],
+                savedSort: getTableLayout(layouts, mocks.connectionId, scope)?.sortClause,
+            };
+        };
+
+        it.each([
+            '{status:1,id:-1}',
+            '{status:1}',
+            '{ status: 1, id: -1 }',
+            '{"address.city":1,missing:-1}',
+        ])('restores the sort %s as it was typed', async (sortClause) => {
+            const {query, savedSort} = await reopenWith({sortClause});
+            expect(query).toContain(`ORDER BY ${sortClause}`);
+            expect(savedSort).toBe(sortClause);
+        });
+
+        it('drops SQL saved before the driver took query documents', async () => {
+            const {query} = await reopenWith({
+                sortClause: '`status` DESC',
+                structuredFilters: [
+                    {id: 'f1', column: 'status', operator: '=', value: 'open', enabled: true},
+                ],
+            });
+            expect(query).not.toMatch(/ORDER BY|WHERE/);
+        });
     });
 });

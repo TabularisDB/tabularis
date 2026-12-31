@@ -11,6 +11,7 @@ import {
     type ColumnOrder,
 } from '@/utils/columnOrder';
 import {NO_HIDDEN_COLUMNS} from '@/utils/hiddenColumns';
+import {uniqueColumnLabels} from '@/utils/columnEditability';
 
 type DataGridProps = ComponentProps<typeof DataGrid>;
 
@@ -50,6 +51,12 @@ export function OrderedDataGrid({
         () => (order ? applyColumnOrder(columns, data, order) : null),
         [order, columns, data],
     );
+    // Repeated names are numbered in result order, so a moved column keeps its label.
+    const displayLabels = useMemo(() => {
+        if (!order) return undefined;
+        const labels = uniqueColumnLabels(columns);
+        return order.map((colIndex) => labels[colIndex]);
+    }, [order, columns]);
     const displayHidden = useMemo(
         () => (order && hiddenColumns ? toDisplayIndices(hiddenColumns, order) : hiddenColumns),
         [order, hiddenColumns],
@@ -134,6 +141,7 @@ export function OrderedDataGrid({
             onScrollLeftChange={handleScrollLeftChange}
             columns={view ? view.columns : columns}
             data={view ? view.data : data}
+            columnLabels={displayLabels}
             hiddenColumns={displayHidden}
             onHiddenColumnsChange={onHiddenColumnsChange ? handleHiddenChange : undefined}
             onMoveColumn={onColumnOrderChange ? handleMoveColumn : undefined}

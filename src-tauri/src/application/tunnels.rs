@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -957,6 +957,34 @@ pub fn resolve_connection_params(
     params: &ConnectionParams,
     session_id: Option<Uuid>,
 ) -> Result<ConnectionParams, String> {
+    resolve_connection_params_with_lease(runtime, params, session_id).map(without_lease)
+}
+
+/// Resolved params and the lease on the local Docker relay they point at,
+/// if they go through one.
+pub type LeasedParams = (ConnectionParams, Option<crate::docker_relay::RelayLease>);
+
+fn unleased(params: ConnectionParams) -> LeasedParams {
+    (params, None)
+}
+
+/// For a caller that dials the params only after it returns and so cannot
+/// hold the lease: a Docker relay they point at stays up for it.
+fn without_lease((params, lease): LeasedParams) -> ConnectionParams {
+    if let Some(lease) = lease {
+        lease.keep_until_shutdown();
+    }
+    params
+}
+
+/// [`resolve_connection_params`] for an operation that dials the result
+/// right away: while it holds the lease, disconnecting a saved connection
+/// that shares the relay does not stop it.
+pub fn resolve_connection_params_with_lease(
+    runtime: &RuntimeContext,
+    params: &ConnectionParams,
+    session_id: Option<Uuid>,
+) -> Result<LeasedParams, String> {
     let params = expand_connection_params(runtime, params)?;
     let askpass = scoped_askpass(runtime, &params, session_id)?;
     let events = runtime.events.clone();
@@ -968,7 +996,7 @@ pub fn resolve_expanded_connection_params(
     params: &ConnectionParams,
     askpass_server: Option<crate::askpass::AskpassServer>,
 ) -> Result<ConnectionParams, String> {
-    resolve_expanded_connection_params_with_hops(params, askpass_server, None)
+    resolve_expanded_connection_params_with_hops(params, askpass_server, None).map(without_lease)
 }
 
 type HopAskpassFactory<'a> = &'a (dyn Fn(&SshJumpHop) -> Result<Option<crate::askpass::AskpassServer>, String>
@@ -1016,14 +1044,15 @@ fn resolve_expanded_connection_params_with_hops(
     params: &ConnectionParams,
     askpass_server: Option<crate::askpass::AskpassServer>,
     hop_askpass: Option<HopAskpassFactory<'_>>,
-) -> Result<ConnectionParams, String> {
-    let mut resolved = resolve_connection_transport_with_hops(params, askpass_server, hop_askpass)?;
+) -> Result<LeasedParams, String> {
+    let (mut resolved, relay_lease) =
+        resolve_connection_transport_with_hops(params, askpass_server, hop_askpass)?;
     // Only file/folder drivers store a path in `database`; for network drivers
     // it is a schema name and must be passed through untouched.
     if crate::drivers::registry::is_local_path_driver(&resolved.driver) {
         resolved.database = crate::fs_path::sanitize_database_selection(&resolved.database);
     }
-    Ok(resolved)
+    Ok((resolved, relay_lease))
 }
 
 /// SSH, Kubernetes and AWS SSM each rewrite host/port to a local tunnel, so at
@@ -1053,7 +1082,7 @@ fn resolve_connection_transport(
     params: &ConnectionParams,
     askpass_server: Option<crate::askpass::AskpassServer>,
 ) -> Result<ConnectionParams, String> {
-    resolve_connection_transport_with_hops(params, askpass_server, None)
+    resolve_connection_transport_with_hops(params, askpass_server, None).map(|(params, _)| params)
 }
 
 /// Resolve the tunnel / proxy transport for a connection (K8s, SSM, SSH or a
@@ -1062,14 +1091,14 @@ fn resolve_connection_transport_with_hops(
     params: &ConnectionParams,
     askpass_server: Option<crate::askpass::AskpassServer>,
     hop_askpass: Option<HopAskpassFactory<'_>>,
-) -> Result<ConnectionParams, String> {
+) -> Result<LeasedParams, String> {
     ensure_single_tunnel(params)?;
     let params = without_socks5_proxy(params);
     let params = params.as_ref();
 
     // K8s results are already on localhost; do not re-proxy.
     if params.k8s_enabled.unwrap_or(false) {
-        return match k8s_ssh_mode(params)? {
+        let resolved = match k8s_ssh_mode(params)? {
             None => resolve_k8s_params(params),
             // The SSH tunnel's target is the port-forward on the SSH host.
             Some(K8sSshMode::Remote) => {
@@ -1085,12 +1114,13 @@ fn resolve_connection_transport_with_hops(
                 resolve_k8s_params_with(params, options)
             }
         };
+        return resolved.map(unleased);
     }
     if params.ssm_enabled.unwrap_or(false) {
-        return resolve_ssm_params(params);
+        return resolve_ssm_params(params).map(unleased);
     }
     if params.ssh_enabled.unwrap_or(false) {
-        return resolve_ssh_params_with_hops(params, askpass_server, hop_askpass);
+        return resolve_ssh_params_with_hops(params, askpass_server, hop_askpass).map(unleased);
     }
     if let Some(target) = docker_target(params) {
         return resolve_local_docker_params(params, &target);
@@ -1099,7 +1129,7 @@ fn resolve_connection_transport_with_hops(
     // A local Unix socket is a file on this machine: there is no host:port to
     // proxy, so the database-scope proxy does not apply.
     if params.local_unix_socket_path().is_some() {
-        return Ok(params.clone());
+        return Ok(unleased(params.clone()));
     }
 
     // Direct DB connection — apply database-scope proxy when configured.
@@ -1123,7 +1153,7 @@ fn resolve_connection_transport_with_hops(
             resolved.port = Some(fwd_port);
         }
     }
-    Ok(resolved)
+    Ok(unleased(resolved))
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -1155,15 +1185,14 @@ fn docker_target(params: &ConnectionParams) -> Option<crate::ssh_docker::DockerT
 fn resolve_local_docker_params(
     params: &ConnectionParams,
     target: &crate::ssh_docker::DockerTarget,
-) -> Result<ConnectionParams, String> {
+) -> Result<LeasedParams, String> {
     let mode = crate::docker_relay::RelayMode::parse(params.docker_relay.as_deref())?;
-    let local_port =
-        crate::docker_relay::ensure_relay(target, mode, params.connection_id.as_deref())?;
+    let lease = crate::docker_relay::ensure_relay(target, mode, params.connection_id.as_deref())?;
     let mut resolved = params.clone();
     resolved.host = Some("127.0.0.1".to_string());
-    resolved.port = Some(local_port);
+    resolved.port = Some(lease.port());
     resolved.unix_socket_path = None;
-    Ok(resolved)
+    Ok((resolved, Some(lease)))
 }
 
 /// How a Kubernetes connection uses the connection's SSH login.
@@ -1285,8 +1314,11 @@ fn resolve_ssh_params_with_hops(
     Ok(point_at_tunnel(params, &tunnel, &target))
 }
 
+type TunnelsGuard<'a> = MutexGuard<'a, HashMap<String, crate::ssh_tunnel::SshTunnel>>;
+
 /// Active in-flight hop leases keyed by `(hop_key, generation)`.
-/// Always lock `crate::ssh_tunnel::get_tunnels()` before locking this map.
+/// Callers pass a [`TunnelsGuard`] so the compiler enforces locking
+/// `crate::ssh_tunnel::get_tunnels()` before this map.
 fn in_flight_hop_leases() -> &'static Mutex<HashMap<(String, u64), usize>> {
     static LEASES: OnceLock<Mutex<HashMap<(String, u64), usize>>> = OnceLock::new();
     LEASES.get_or_init(Default::default)
@@ -1304,7 +1336,7 @@ impl HopLeaseGuard {
         Self { leased: Vec::new() }
     }
 
-    fn acquire_under_lock(&mut self, key: String, generation: u64) {
+    fn acquire_under_lock(&mut self, _tunnels: &TunnelsGuard<'_>, key: String, generation: u64) {
         let mut leases = in_flight_hop_leases()
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
@@ -1312,7 +1344,7 @@ impl HopLeaseGuard {
         self.leased.push((key, generation));
     }
 
-    fn release_under_lock(&mut self) {
+    fn release_under_lock(&mut self, _tunnels: &TunnelsGuard<'_>) {
         if self.leased.is_empty() {
             return;
         }
@@ -1334,14 +1366,18 @@ impl HopLeaseGuard {
 impl Drop for HopLeaseGuard {
     fn drop(&mut self) {
         if !self.leased.is_empty() {
-            let _tunnels = crate::ssh_tunnel::get_tunnels()
+            let tunnels = crate::ssh_tunnel::get_tunnels()
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            self.release_under_lock();
+            self.release_under_lock(&tunnels);
         }
     }
 }
 
+/// The live cached tunnel for `key`, or one opened with `open` and cached while
+/// releasing parent hop `leases` under the tunnels lock. Callers for the same
+/// key take turns, and each re-checks the cache once it has the key's lock, so
+/// concurrent callers share one SSH login. Callers for other keys do not wait.
 fn open_shared_tunnel_with_leases(
     key: &str,
     open: impl FnOnce() -> Result<(crate::ssh_tunnel::SshTunnel, HopLeaseGuard), String>,
@@ -1389,28 +1425,14 @@ fn open_shared_hop_leased(
     Ok(cache_tunnel_leased(key.to_string(), tunnel, leases))
 }
 
-/// The live cached tunnel for `key`, or one opened with `open` and cached.
-/// Callers for the same key take turns, and each re-checks the cache once it
-/// has the key's lock, so concurrent callers share one SSH login. Callers for
-/// other keys do not wait.
-pub(crate) fn open_shared_tunnel(
+/// Test wrapper around [`open_shared_tunnel_with_leases`] for callers without
+/// parent hop leases.
+#[cfg(test)]
+fn open_shared_tunnel(
     key: &str,
     open: impl FnOnce() -> Result<crate::ssh_tunnel::SshTunnel, String>,
 ) -> Result<crate::ssh_tunnel::SshTunnel, String> {
-    if let Some(tunnel) = live_tunnel(key) {
-        log::debug!("Reusing existing SSH tunnel on port {}", tunnel.local_port);
-        return Ok(tunnel);
-    }
-    let lock = tunnel_open_lock(key);
-    let _opening = lock.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(tunnel) = live_tunnel(key) {
-        log::debug!(
-            "Reusing SSH tunnel on port {} opened by another caller",
-            tunnel.local_port
-        );
-        return Ok(tunnel);
-    }
-    Ok(cache_tunnel(key.to_string(), open()?))
+    open_shared_tunnel_with_leases(key, || open().map(|tunnel| (tunnel, HopLeaseGuard::new())))
 }
 
 /// The lock held while the tunnel for `key` is being opened. Entries are
@@ -1559,8 +1581,9 @@ fn open_ephemeral_ssh_jump_chain(
 }
 
 /// The cached jump hops a route goes through, outermost first, and the local
-/// endpoint of the last one. `new_hops` are the hops this call opened rather
-/// than reused, which a failed route must release.
+/// endpoint of the last one. `leases` holds in-flight leases on every hop in
+/// `hops` until the leaf tunnel is cached or fails, keeping concurrent
+/// teardown from stopping a hop while the next dial is still in progress.
 struct OpenedJumpChain {
     endpoint: (String, u16),
     hops: Vec<(String, u64)>,
@@ -1651,7 +1674,7 @@ fn open_ssh_jump_chain(
                 let mut tunnels = crate::ssh_tunnel::get_tunnels()
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
-                leases.release_under_lock();
+                leases.release_under_lock(&tunnels);
                 release_unshared_hops(&mut tunnels, &opened_hops);
                 return Err(error);
             }
@@ -1748,7 +1771,7 @@ fn open_ssh_tunnel_leased(
         let mut tunnels = crate::ssh_tunnel::get_tunnels()
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        leases.release_under_lock();
+        leases.release_under_lock(&tunnels);
         release_unshared_hops(&mut tunnels, &parent_hops);
         e
     })?;
@@ -1836,10 +1859,7 @@ pub(crate) fn discard_ssh_tunnel(lease: &TunnelLease) -> bool {
 /// cached tunnel still dials through it, when another route holds an in-flight
 /// lease on it while dialing a child, or when its key now holds a newer
 /// generation.
-fn release_unshared_hops(
-    tunnels: &mut HashMap<String, crate::ssh_tunnel::SshTunnel>,
-    hops: &[(String, u64)],
-) {
+fn release_unshared_hops(tunnels: &mut TunnelsGuard<'_>, hops: &[(String, u64)]) {
     let leases = in_flight_hop_leases()
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
@@ -1879,7 +1899,7 @@ fn live_tunnel_leased(
         .unwrap_or_else(PoisonError::into_inner);
     let tunnel = tunnels.get(key)?;
     if tunnel.is_alive() {
-        leases.acquire_under_lock(key.to_string(), tunnel.generation);
+        leases.acquire_under_lock(&tunnels, key.to_string(), tunnel.generation);
         return Some(tunnel.clone());
     }
     log::info!(
@@ -1901,14 +1921,14 @@ fn cache_tunnel_leased(
         .unwrap_or_else(PoisonError::into_inner);
     if let Some(existing) = tunnels.get(&key).filter(|t| t.is_alive()) {
         tunnel.stop();
-        leases.acquire_under_lock(key, existing.generation);
+        leases.acquire_under_lock(&tunnels, key, existing.generation);
         return existing.clone();
     }
     let generation = tunnel.generation;
     if let Some(dead) = tunnels.insert(key.clone(), tunnel.clone()) {
         dead.stop();
     }
-    leases.acquire_under_lock(key, generation);
+    leases.acquire_under_lock(&tunnels, key, generation);
     tunnel
 }
 
@@ -1929,7 +1949,7 @@ fn cache_tunnel_releasing_leases(
         }
         tunnel
     };
-    leases.release_under_lock();
+    leases.release_under_lock(&tunnels);
     cached
 }
 
@@ -1952,23 +1972,11 @@ pub(crate) fn live_tunnel(key: &str) -> Option<crate::ssh_tunnel::SshTunnel> {
     None
 }
 
-/// Caches `tunnel` under `key` and returns the tunnel to use. When another
-/// connection cached a live tunnel for the same key while this one was
-/// being opened, that one wins and `tunnel` is stopped, so connections
-/// through one bastion keep sharing a single tunnel.
-pub(crate) fn cache_tunnel(
-    key: String,
-    tunnel: crate::ssh_tunnel::SshTunnel,
-) -> crate::ssh_tunnel::SshTunnel {
-    let mut tunnels = crate::ssh_tunnel::get_tunnels().lock().unwrap();
-    if let Some(existing) = tunnels.get(&key).filter(|t| t.is_alive()) {
-        tunnel.stop();
-        return existing.clone();
-    }
-    if let Some(dead) = tunnels.insert(key, tunnel.clone()) {
-        dead.stop();
-    }
-    tunnel
+/// Test wrapper around [`cache_tunnel_releasing_leases`] for callers without
+/// parent hop leases.
+#[cfg(test)]
+fn cache_tunnel(key: String, tunnel: crate::ssh_tunnel::SshTunnel) -> crate::ssh_tunnel::SshTunnel {
+    cache_tunnel_releasing_leases(key, tunnel, HopLeaseGuard::new())
 }
 
 /// Params that reach the database through `tunnel`: a SOCKS5 proxy (with

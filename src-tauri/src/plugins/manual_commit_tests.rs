@@ -321,3 +321,58 @@ async fn a_manual_commit_reply_needs_the_session_aware_envelope() {
 
     assert_eq!(error, MANUAL_COMMIT_UNREPORTED);
 }
+
+#[test]
+fn remember_session_state_preserves_open_transactions_at_capacity() {
+    let mut states = HashMap::new();
+    remember_session_state_in(&mut states, "live-tx", true, MAX_PLUGIN_SESSION_STATES);
+    for i in 0..(MAX_PLUGIN_SESSION_STATES - 1) {
+        remember_session_state_in(
+            &mut states,
+            &format!("idle-{i}"),
+            false,
+            MAX_PLUGIN_SESSION_STATES,
+        );
+    }
+
+    // Inserting past MAX_PLUGIN_SESSION_STATES evicts idle (false) entries
+    // while keeping live open-transaction (true) entries intact.
+    remember_session_state_in(&mut states, "extra", false, MAX_PLUGIN_SESSION_STATES);
+
+    assert_eq!(
+        states.get("live-tx").copied(),
+        Some(true),
+        "live open-transaction state must not be wiped when map reaches capacity"
+    );
+    assert_eq!(states.get("extra").copied(), Some(false));
+    assert_eq!(states.len(), 2);
+}
+
+#[test]
+fn remember_session_state_preserves_newly_reported_closed_state_when_full_of_open_transactions() {
+    let mut states = HashMap::new();
+    for i in 0..MAX_PLUGIN_SESSION_STATES {
+        remember_session_state_in(
+            &mut states,
+            &format!("open-tx-{i}"),
+            true,
+            MAX_PLUGIN_SESSION_STATES,
+        );
+    }
+    assert_eq!(states.len(), MAX_PLUGIN_SESSION_STATES);
+
+    // Even when all capacity slots are occupied by open transactions, a newly
+    // reported closed (`false`) state is preserved rather than discarded.
+    remember_session_state_in(&mut states, "closed-1", false, MAX_PLUGIN_SESSION_STATES);
+    assert_eq!(states.get("closed-1").copied(), Some(false));
+    assert_eq!(states.get("open-tx-0").copied(), Some(true));
+    assert_eq!(states.len(), MAX_PLUGIN_SESSION_STATES + 1);
+
+    // A subsequent closed report prunes the earlier closed entry while keeping
+    // all open transactions and recording the new closed state.
+    remember_session_state_in(&mut states, "closed-2", false, MAX_PLUGIN_SESSION_STATES);
+    assert_eq!(states.get("closed-1"), None);
+    assert_eq!(states.get("closed-2").copied(), Some(false));
+    assert_eq!(states.get("open-tx-0").copied(), Some(true));
+    assert_eq!(states.len(), MAX_PLUGIN_SESSION_STATES + 1);
+}

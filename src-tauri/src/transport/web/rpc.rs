@@ -60,6 +60,8 @@ pub const RPC_CANCELLATION_HEADER_NAME: &str = "x-tabularis-cancellation-id";
 pub const RPC_WINDOW_HEADER_NAME: &str = "x-tabularis-window-id";
 
 const DEFAULT_DEADLINE: Duration = Duration::from_secs(30);
+/// Room for a model to answer. The configurable AI call timeout ends it earlier.
+const AI_REPLY_DEADLINE: Duration = Duration::from_secs(10 * 60);
 const MAX_DEADLINE: Duration = Duration::from_secs(6 * 60 * 60);
 const MAX_CANCELLATION_ID_LENGTH: usize = 128;
 const DEFAULT_MAX_CONCURRENT_RPC_REQUESTS: usize = 64;
@@ -291,6 +293,7 @@ enum AiRpcCommand {
     ListPendingApprovals,
     DecidePendingApproval,
     PreviewPendingApproval,
+    UndoWrite,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -556,6 +559,7 @@ enum ConnectionRpcCommand {
     TestConnection,
     ListDatabases,
     OpenSavedConnection,
+    RespondIamMfaPrompt,
 }
 
 #[derive(Clone, Copy)]
@@ -678,6 +682,12 @@ struct AiApprovalDecisionRequest {
 struct AiApprovalPreviewRequest {
     approval_id: String,
     edited_query: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AiUndoWriteRequest {
+    event_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1277,6 +1287,8 @@ struct ExecuteQueryRequest {
     session_id: Option<String>,
     #[serde(default)]
     manual_commit: bool,
+    #[serde(default)]
+    read_only: bool,
     database: Option<String>,
 }
 
@@ -1608,6 +1620,13 @@ struct AskpassResponseRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct IamMfaResponseRequest {
+    id: u64,
+    code: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SaveK8sRequest {
     k8s: K8sConnectionInput,
 }
@@ -1744,11 +1763,19 @@ impl RpcDispatcher {
         }
     }
 
+    pub(crate) fn access_grants(&self) -> Option<Arc<crate::application::AccessGrantStore>> {
+        self.application.access_grants()
+    }
+
     pub fn clear_session(&self, session_id: uuid::Uuid) {
+        if let Some(grant_store) = self.application.access_grants() {
+            grant_store.cancel_tasks_for_session(session_id);
+        }
         self.application.clear_session(session_id);
     }
 
     /// Runs one RPC for a session holding `granted_authorization`.
+    #[cfg(test)]
     pub(crate) async fn dispatch(
         &self,
         command_name: &str,
@@ -1827,7 +1854,7 @@ impl RpcDispatcher {
             );
         }
 
-        let deadline = match request_deadline(headers) {
+        let deadline = match request_deadline(headers, command) {
             Ok(deadline) => deadline,
             Err(message) => {
                 return failure(
@@ -1945,30 +1972,73 @@ impl RpcDispatcher {
             };
             match targets {
                 None => {
-                    let invocation = async {
-                        match caller {
-                            Some(caller) => {
-                                crate::application::read_only::scope(
-                                    caller,
-                                    self.invoke(command, context, &body, granted_authorization),
-                                )
-                                .await
-                            }
-                            None => {
-                                self.invoke(command, context, &body, granted_authorization)
-                                    .await
-                            }
+                    if let (Some(grant_store), Some(sid)) =
+                        (self.application.access_grants(), session_id)
+                    {
+                        if grant_store.is_session_invalidated(sid) {
+                            return tenant_denial(request_id.0);
                         }
-                    };
-                    tokio::time::timeout(deadline, invocation).await
+                    }
+                    let invocation =
+                        crate::application::access_control::scope_tenant_request_with_targets(
+                            session_id,
+                            principal.clone(),
+                            self.application.access_grants(),
+                            Vec::new(),
+                            async {
+                                match caller {
+                                    Some(caller) => {
+                                        crate::application::read_only::scope(
+                                            caller,
+                                            self.invoke(
+                                                command,
+                                                context,
+                                                &body,
+                                                granted_authorization,
+                                            ),
+                                        )
+                                        .await
+                                    }
+                                    None => {
+                                        self.invoke(command, context, &body, granted_authorization)
+                                            .await
+                                    }
+                                }
+                            },
+                        );
+                    let outcome = tokio::time::timeout(deadline, invocation).await;
+                    if let (Some(grant_store), Some(sid)) =
+                        (self.application.access_grants(), session_id)
+                    {
+                        #[cfg(test)]
+                        grant_store
+                            .run_test_hook(
+                                &request_id.0,
+                                crate::application::access_control::TenantHookPoint::BeforeResultCheck,
+                            )
+                            .await;
+                        if grant_store.is_session_invalidated(sid) {
+                            return tenant_denial(request_id.0);
+                        }
+                    }
+                    outcome
                 }
-                Some(targets) => {
+                Some(resolved_targets) => {
                     let Some(grant_store) = self.application.access_grants() else {
                         return tenant_denial(request_id.0);
                     };
-                    let Some(_sid) = session_id else {
+                    let Some(sid) = session_id else {
                         return tenant_denial(request_id.0);
                     };
+                    #[cfg(test)]
+                    grant_store
+                        .run_test_hook(
+                            &request_id.0,
+                            crate::application::access_control::TenantHookPoint::BeforeRegistration,
+                        )
+                        .await;
+                    let targets = resolved_targets.checks;
+                    let admitted_targets = resolved_targets.admitted;
                     let conn_ids: Vec<String> =
                         targets.iter().map(|t| t.connection_id.clone()).collect();
                     let dispatcher = self.clone();
@@ -2034,11 +2104,18 @@ impl RpcDispatcher {
                                 }
                             }
                         };
-                        let outcome = crate::application::query_sessions::scope_grant_epoch(
-                            Some(admitted_epoch),
-                            run,
-                        )
-                        .await;
+                        let outcome =
+                            crate::application::access_control::scope_tenant_request_with_targets(
+                                Some(sid),
+                                principal_for_task.clone(),
+                                Some(grant_store_for_task.clone()),
+                                admitted_targets,
+                                crate::application::query_sessions::scope_grant_epoch(
+                                    Some(admitted_epoch),
+                                    run,
+                                ),
+                            )
+                            .await;
                         #[cfg(test)]
                         grant_store_for_task
                             .run_test_hook(
@@ -2046,13 +2123,33 @@ impl RpcDispatcher {
                                 crate::application::access_control::TenantHookPoint::BeforeResultCheck,
                             )
                             .await;
-                        if !grant_store_for_task.check_result(&principal_for_task, &targets) {
+                        if !grant_store_for_task.check_result_for_task(
+                            &registration,
+                            &principal_for_task,
+                            &targets,
+                        ) {
                             return Err(InvocationError::TenantAccessDenied);
                         }
-                        outcome
+                        match outcome {
+                            Err(InvocationError::Application(ref err))
+                                if err.message
+                                    == crate::application::access_control::TENANT_ACCESS_DENIED =>
+                            {
+                                Err(InvocationError::TenantAccessDenied)
+                            }
+                            other => other,
+                        }
                     });
-                    let registration =
-                        grant_store.register_task(principal, conn_ids, join_handle.abort_handle());
+                    let Some(registration) = grant_store.register_task(
+                        sid,
+                        principal,
+                        conn_ids,
+                        join_handle.abort_handle(),
+                    ) else {
+                        join_handle.abort();
+                        drop(ready_tx);
+                        return tenant_denial(request_id.0);
+                    };
                     let _ = ready_tx.send(registration);
                     let abort_on_timeout = join_handle.abort_handle();
                     match tokio::time::timeout(deadline, join_handle).await {
@@ -2865,6 +2962,7 @@ impl AiRpcCommand {
             "list_pending_approvals" => Self::ListPendingApprovals,
             "decide_pending_approval" => Self::DecidePendingApproval,
             "preview_pending_approval" => Self::PreviewPendingApproval,
+            "undo_ai_write" => Self::UndoWrite,
             _ => return None,
         })
     }
@@ -3249,6 +3347,7 @@ impl ConnectionRpcCommand {
             "test_connection" => Self::TestConnection,
             "list_databases" => Self::ListDatabases,
             "open_saved_connection" => Self::OpenSavedConnection,
+            "respond_iam_mfa_prompt" => Self::RespondIamMfaPrompt,
             _ => return None,
         })
     }
@@ -3259,6 +3358,7 @@ impl ConnectionRpcCommand {
             | Self::CreateCredentialProfile
             | Self::UpdateCredentialProfile
             | Self::DeleteCredentialProfile => AuthorizationLevel::LocalAdmin,
+            Self::RespondIamMfaPrompt => AuthorizationLevel::Sensitive,
             _ => AuthorizationLevel::Database,
         }
     }
@@ -3407,6 +3507,12 @@ fn decode_ai_command(command: AiRpcCommand, body: &[u8]) -> Result<AiCommand, St
             AiCommand::PreviewPendingApproval {
                 approval_id: request.approval_id,
                 edited_query: request.edited_query,
+            }
+        }
+        AiRpcCommand::UndoWrite => {
+            let request: AiUndoWriteRequest = decode_payload(body)?;
+            AiCommand::UndoWrite {
+                event_id: request.event_id,
             }
         }
     })
@@ -4155,6 +4261,7 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 schema: request.schema,
                 query_session_id: request.session_id,
                 manual_commit: request.manual_commit,
+                read_only: request.read_only,
                 database: request.database,
             }
         }
@@ -5277,6 +5384,13 @@ fn decode_connection_command(
                 connection_id: request.connection_id,
             }
         }
+        ConnectionRpcCommand::RespondIamMfaPrompt => {
+            let request: IamMfaResponseRequest = decode_payload(body)?;
+            ConnectionCommand::RespondIamMfaPrompt {
+                id: request.id,
+                code: request.code,
+            }
+        }
     })
 }
 
@@ -5305,9 +5419,26 @@ fn decode_payload<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, String
     serde_json::from_slice(body).map_err(|error| format!("Invalid command payload: {error}"))
 }
 
-fn request_deadline(headers: &HeaderMap) -> Result<Duration, String> {
+/// Deadline of a request that does not ask for one.
+fn default_deadline(command: RpcCommand) -> Duration {
+    match command {
+        RpcCommand::Ai(
+            AiRpcCommand::GenerateQuery
+            | AiRpcCommand::ExplainQuery
+            | AiRpcCommand::AnalyzeExplainPlan
+            | AiRpcCommand::AnalyzeCrashReport
+            | AiRpcCommand::GenerateCellName
+            | AiRpcCommand::GenerateTabRename
+            | AiRpcCommand::SuggestTableName
+            | AiRpcCommand::UndoWrite,
+        ) => AI_REPLY_DEADLINE,
+        _ => DEFAULT_DEADLINE,
+    }
+}
+
+fn request_deadline(headers: &HeaderMap, command: RpcCommand) -> Result<Duration, String> {
     let Some(value) = headers.get(RPC_DEADLINE_HEADER_NAME) else {
-        return Ok(DEFAULT_DEADLINE);
+        return Ok(default_deadline(command));
     };
     let milliseconds = value
         .to_str()

@@ -6,6 +6,7 @@ use sqlx::{
     sqlite::SqliteConnectOptions, ConnectOptions, Connection, Executor, MySql, Pool, Sqlite,
 };
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
@@ -23,12 +24,252 @@ pub(crate) fn format_error_chain<E: std::error::Error + ?Sized>(err: &E) -> Stri
     out
 }
 
-type PoolMap<T> = Arc<RwLock<HashMap<String, Pool<T>>>>;
+pub(crate) struct PoolEntry<T: sqlx::Database> {
+    pub(crate) pool: Pool<T>,
+    last_access: AtomicU64,
+    mysql_session_guard: Option<Arc<MysqlPoolSessionGuard>>,
+}
 
-static MYSQL_POOLS: Lazy<PoolMap<MySql>> = Lazy::new(|| Arc::new(RwLock::new(HashMap::new())));
-static MYSQL_POOL_SESSION_IDS: Lazy<Arc<RwLock<HashMap<String, HashSet<u64>>>>> =
-    Lazy::new(|| Arc::new(RwLock::new(HashMap::new())));
-static SQLITE_POOLS: Lazy<PoolMap<Sqlite>> = Lazy::new(|| Arc::new(RwLock::new(HashMap::new())));
+impl<T: sqlx::Database> PoolEntry<T> {
+    pub(crate) fn new(pool: Pool<T>) -> Self {
+        Self {
+            pool,
+            last_access: AtomicU64::new(next_access_seq()),
+            mysql_session_guard: None,
+        }
+    }
+
+    fn touch(&self) {
+        self.last_access.store(next_access_seq(), Ordering::Relaxed);
+    }
+
+    fn last_access(&self) -> u64 {
+        self.last_access.load(Ordering::Relaxed)
+    }
+}
+
+impl PoolEntry<MySql> {
+    fn with_mysql_session_guard(pool: Pool<MySql>, guard: Arc<MysqlPoolSessionGuard>) -> Self {
+        Self {
+            pool,
+            last_access: AtomicU64::new(next_access_seq()),
+            mysql_session_guard: Some(guard),
+        }
+    }
+}
+
+const MAX_DETACH_EPOCH_ENTRIES: usize = 4096;
+
+struct PoolRegistry<T: sqlx::Database> {
+    pools: HashMap<String, PoolEntry<T>>,
+    detach_seq: u64,
+    detach_by_scope: HashMap<(String, String), u64>,
+    detach_by_connection: HashMap<String, u64>,
+    min_untracked_detach_seq: u64,
+}
+
+impl<T: sqlx::Database> PoolRegistry<T> {
+    fn new() -> Self {
+        Self {
+            pools: HashMap::new(),
+            detach_seq: 0,
+            detach_by_scope: HashMap::new(),
+            detach_by_connection: HashMap::new(),
+            min_untracked_detach_seq: 0,
+        }
+    }
+
+    fn detach_seq_for(&self, tenant_hash: Option<&str>, connection_id: Option<&str>) -> u64 {
+        let mut seq = self.min_untracked_detach_seq;
+        if let Some(connection_id) = connection_id {
+            if let Some(&conn_seq) = self.detach_by_connection.get(connection_id) {
+                seq = seq.max(conn_seq);
+            }
+            if let Some(tenant_hash) = tenant_hash {
+                if let Some(&scope_seq) = self
+                    .detach_by_scope
+                    .get(&(tenant_hash.to_string(), connection_id.to_string()))
+                {
+                    seq = seq.max(scope_seq);
+                }
+            }
+        }
+        seq
+    }
+
+    fn record_detach(&mut self, tenant_hash: Option<&str>, connection_id: Option<&str>) {
+        self.detach_seq = self.detach_seq.wrapping_add(1).max(1);
+        match (tenant_hash, connection_id) {
+            (Some(tenant_hash), Some(connection_id)) => {
+                let scope_key = (tenant_hash.to_string(), connection_id.to_string());
+                if self.detach_by_scope.len() >= MAX_DETACH_EPOCH_ENTRIES
+                    && !self.detach_by_scope.contains_key(&scope_key)
+                {
+                    self.detach_by_scope.clear();
+                    self.min_untracked_detach_seq = self.detach_seq;
+                }
+                self.detach_by_scope.insert(scope_key, self.detach_seq);
+            }
+            (None, Some(connection_id)) => {
+                if self.detach_by_connection.len() >= MAX_DETACH_EPOCH_ENTRIES
+                    && !self.detach_by_connection.contains_key(connection_id)
+                {
+                    self.detach_by_connection.clear();
+                    self.min_untracked_detach_seq = self.detach_seq;
+                }
+                self.detach_by_connection
+                    .insert(connection_id.to_string(), self.detach_seq);
+            }
+            _ => {
+                self.detach_by_scope.clear();
+                self.detach_by_connection.clear();
+                self.min_untracked_detach_seq = self.detach_seq;
+            }
+        }
+    }
+}
+
+type PoolMap<T> = Arc<RwLock<PoolRegistry<T>>>;
+
+static ACCESS_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn next_access_seq() -> u64 {
+    ACCESS_SEQ.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Maximum number of tenant-scoped connection pools retained simultaneously per
+/// built-in driver (`--access-scope tenant`). Least-recently-used tenant pools
+/// are evicted and closed outside the registry lock when this cap is reached.
+/// Unscoped (`--access-scope instance` / desktop) pools are never evicted.
+pub(crate) const MAX_TENANT_POOLS_PER_DRIVER: usize = 128;
+
+struct MysqlPoolSessionEntry {
+    pool_key: String,
+    session_ids: HashSet<u64>,
+}
+
+static NEXT_MYSQL_POOL_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
+static MYSQL_POOL_SESSION_IDS: Lazy<std::sync::RwLock<HashMap<u64, MysqlPoolSessionEntry>>> =
+    Lazy::new(|| std::sync::RwLock::new(HashMap::new()));
+
+/// Ties a MySQL pool instance's tracked server session IDs to the lifetime of
+/// its underlying `sqlx::Pool` (via `PoolOptions` closures inside `PoolInner`).
+/// Detached or LRU-evicted pools keep their session IDs tracked while any
+/// `Pool` clone or checked-out connection stays alive, and drop them once the
+/// last handle is released.
+struct MysqlPoolSessionGuard {
+    pool_instance_id: u64,
+}
+
+impl MysqlPoolSessionGuard {
+    fn new(pool_key: String) -> Arc<Self> {
+        let pool_instance_id = NEXT_MYSQL_POOL_INSTANCE_ID.fetch_add(1, Ordering::Relaxed);
+        let mut sessions = MYSQL_POOL_SESSION_IDS
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        sessions.insert(
+            pool_instance_id,
+            MysqlPoolSessionEntry {
+                pool_key,
+                session_ids: HashSet::new(),
+            },
+        );
+        Arc::new(Self { pool_instance_id })
+    }
+
+    fn record_session(&self, conn_id: u64) {
+        let mut sessions = MYSQL_POOL_SESSION_IDS
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = sessions.get_mut(&self.pool_instance_id) {
+            entry.session_ids.insert(conn_id);
+        }
+    }
+
+    fn remove_session(&self, conn_id: u64) {
+        let mut sessions = MYSQL_POOL_SESSION_IDS
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = sessions.get_mut(&self.pool_instance_id) {
+            entry.session_ids.remove(&conn_id);
+        }
+    }
+
+    fn clear_sessions(&self) {
+        let mut sessions = MYSQL_POOL_SESSION_IDS
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = sessions.get_mut(&self.pool_instance_id) {
+            entry.session_ids.clear();
+        }
+    }
+}
+
+impl Drop for MysqlPoolSessionGuard {
+    fn drop(&mut self) {
+        let mut sessions = MYSQL_POOL_SESSION_IDS
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        sessions.remove(&self.pool_instance_id);
+    }
+}
+
+static MYSQL_POOLS: Lazy<PoolMap<MySql>> = Lazy::new(|| Arc::new(RwLock::new(PoolRegistry::new())));
+static SQLITE_POOLS: Lazy<PoolMap<Sqlite>> =
+    Lazy::new(|| Arc::new(RwLock::new(PoolRegistry::new())));
+
+/// Split an optional leading `tenant:<64-hex-hash>:` partition prefix from a pool key.
+pub(crate) fn strip_tenant_prefix(key: &str) -> (Option<&str>, &str) {
+    let Some(rest) = key.strip_prefix("tenant:") else {
+        return (None, key);
+    };
+    let Some((hash, remainder)) = rest.split_once(':') else {
+        return (None, key);
+    };
+    if hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        (Some(hash), remainder)
+    } else {
+        (None, key)
+    }
+}
+
+fn active_tenant_hash() -> Option<String> {
+    crate::application::access_control::current_tenant_cache_scope()
+        .map(|tenant_id| crate::application::access_control::tenant_scope_hash(&tenant_id))
+}
+
+fn matches_connection_pool_key(key: &str, prefix: &str, tenant_hash: Option<&str>) -> bool {
+    let (key_tenant, rest) = strip_tenant_prefix(key);
+    if let Some(expected_hash) = tenant_hash {
+        if key_tenant != Some(expected_hash) {
+            return false;
+        }
+    }
+    rest.strip_prefix("read_only:")
+        .unwrap_or(rest)
+        .starts_with(prefix)
+}
+
+pub(crate) fn evict_lru_tenant_pool<T: sqlx::Database>(
+    pools: &mut HashMap<String, PoolEntry<T>>,
+    max_tenant_pools: usize,
+) -> Option<(String, Pool<T>)> {
+    let tenant_count = pools
+        .keys()
+        .filter(|key| strip_tenant_prefix(key).0.is_some())
+        .count();
+    if tenant_count < max_tenant_pools {
+        return None;
+    }
+    let victim_key = pools
+        .iter()
+        .filter(|(key, _)| strip_tenant_prefix(key).0.is_some())
+        .min_by_key(|(_, entry)| entry.last_access())
+        .map(|(key, _)| key.clone())?;
+    pools
+        .remove(&victim_key)
+        .map(|entry| (victim_key, entry.pool))
+}
 
 const DEFAULT_MYSQL_CONNECT_TIMEOUT_MS: u64 = 60_000;
 
@@ -240,8 +481,32 @@ pub(crate) fn build_connection_key(
     };
 
     // Same for the connect timeout: the pool applies it when it is built.
-    match connect_timeout(params) {
+    let key = match connect_timeout(params) {
         Some(timeout) => format!("{key}:connect_timeout:{}", timeout.as_secs()),
+        None => key,
+    };
+
+    // Auto-generated AWS RDS IAM tokens expire every 15 minutes and are scoped
+    // per session. Fold a digest of the active token into the MySQL pool key so
+    // each freshly minted token opens its own pool without retiring another
+    // session's warm pool or reusing a pool built on an expired token.
+    let key = if crate::rds_iam_auth::is_auto_generate_enabled(params) {
+        if let Some(token) = params.password.as_deref().filter(|t| !t.is_empty()) {
+            let digest = Sha256::digest(token.as_bytes());
+            format!("{key}:iam_token:{digest:x}")
+        } else {
+            key
+        }
+    } else {
+        key
+    };
+
+    // In `--access-scope tenant`, partition pool keys by the active tenant ID so
+    // two tenants sharing a provisioned connection never share pooled server
+    // connections or session state. In `--access-scope instance` and desktop
+    // contexts, `active_tenant_hash()` is `None` and the key is unchanged.
+    match active_tenant_hash() {
+        Some(hash) => format!("tenant:{hash}:{key}"),
         None => key,
     }
 }
@@ -331,11 +596,10 @@ pub(crate) fn build_mysql_options(
         if matches!(ssl_mode, MySqlSslMode::Preferred) {
             ssl_mode = MySqlSslMode::Required;
         }
-        // Empty token is rejected unconditionally: `find_connection_by_id` and
-        // `duplicate_connection` deliberately skip the keychain for IAM
-        // connections (tokens are 15-minute pre-signed RDS auth tokens that
-        // must come from the form on every connect), so there is no path that
-        // injects the password after this builder returns.
+        // Empty token is rejected unconditionally: manual IAM connections
+        // never read from the keychain (tokens are 15-minute pre-signed RDS
+        // auth tokens), while auto-generated IAM connections inject their
+        // in-memory session token before reaching this builder.
         if password.is_empty() {
             return Err(
                 "AWS IAM authentication is enabled but the password field is \
@@ -436,25 +700,28 @@ pub(crate) fn build_mysql_options(
 }
 
 pub(crate) async fn mysql_pool_session_ids(params: &ConnectionParams) -> HashSet<u64> {
-    let sessions = MYSQL_POOL_SESSION_IDS.read().await;
+    let sessions = MYSQL_POOL_SESSION_IDS
+        .read()
+        .unwrap_or_else(|e| e.into_inner());
+    let tenant_hash = active_tenant_hash();
     if let Some(conn_id) = params.connection_id.as_deref() {
         let prefix = connection_pool_prefix("mysql", conn_id);
         sessions
-            .iter()
-            .filter(|(k, _)| {
-                k.strip_prefix("read_only:")
-                    .unwrap_or(k)
-                    .starts_with(&prefix)
+            .values()
+            .filter(|entry| {
+                matches_connection_pool_key(&entry.pool_key, &prefix, tenant_hash.as_deref())
             })
-            .flat_map(|(_, ids)| ids.iter().copied())
+            .flat_map(|entry| entry.session_ids.iter().copied())
             .collect()
     } else {
         let base_key = build_connection_key(params, None);
         let override_prefix = format!("{base_key}:");
         sessions
-            .iter()
-            .filter(|(k, _)| *k == &base_key || k.starts_with(&override_prefix))
-            .flat_map(|(_, ids)| ids.iter().copied())
+            .values()
+            .filter(|entry| {
+                entry.pool_key == base_key || entry.pool_key.starts_with(&override_prefix)
+            })
+            .flat_map(|entry| entry.session_ids.iter().copied())
             .collect()
     }
 }
@@ -466,23 +733,23 @@ pub(crate) async fn remove_mysql_pool_session_ids(
     if stale_ids.is_empty() {
         return;
     }
-    let mut sessions = MYSQL_POOL_SESSION_IDS.write().await;
+    let mut sessions = MYSQL_POOL_SESSION_IDS
+        .write()
+        .unwrap_or_else(|e| e.into_inner());
+    let tenant_hash = active_tenant_hash();
     if let Some(conn_id) = params.connection_id.as_deref() {
         let prefix = connection_pool_prefix("mysql", conn_id);
-        for (k, ids) in sessions.iter_mut() {
-            if k.strip_prefix("read_only:")
-                .unwrap_or(k)
-                .starts_with(&prefix)
-            {
-                ids.retain(|id| !stale_ids.contains(id));
+        for entry in sessions.values_mut() {
+            if matches_connection_pool_key(&entry.pool_key, &prefix, tenant_hash.as_deref()) {
+                entry.session_ids.retain(|id| !stale_ids.contains(id));
             }
         }
     } else {
         let base_key = build_connection_key(params, None);
         let override_prefix = format!("{base_key}:");
-        for (k, ids) in sessions.iter_mut() {
-            if *k == base_key || k.starts_with(&override_prefix) {
-                ids.retain(|id| !stale_ids.contains(id));
+        for entry in sessions.values_mut() {
+            if entry.pool_key == base_key || entry.pool_key.starts_with(&override_prefix) {
+                entry.session_ids.retain(|id| !stale_ids.contains(id));
             }
         }
     }
@@ -499,7 +766,7 @@ async fn build_and_connect_mysql_pool(
     override_db: Option<&str>,
     connect_timeout: Duration,
     script: Option<&str>,
-) -> Result<Pool<MySql>, String> {
+) -> Result<(Pool<MySql>, Arc<MysqlPoolSessionGuard>), String> {
     let options = build_mysql_options(params, override_db)?;
     let script = if params.read_only { None } else { script };
 
@@ -520,8 +787,9 @@ async fn build_and_connect_mysql_pool(
 
     let read_only = params.read_only;
     let script = script.map(str::to_owned);
-    let acquire_session_key = pool_key.to_owned();
-    let connect_session_key = pool_key.to_owned();
+    let session_guard = MysqlPoolSessionGuard::new(pool_key.to_owned());
+    let acquire_guard = Arc::clone(&session_guard);
+    let connect_guard = Arc::clone(&session_guard);
     let pool_options = sqlx::mysql::MySqlPoolOptions::new()
         .max_connections(10)
         // The pool's own test pings every connection it hands out: a round
@@ -529,22 +797,19 @@ async fn build_and_connect_mysql_pool(
         // the socket instead, and pings only a connection that sat idle.
         .test_before_acquire(false)
         .before_acquire(move |conn, meta| {
-            let session_key = acquire_session_key.clone();
+            let guard = Arc::clone(&acquire_guard);
             Box::pin(async move {
                 let conn_id = u64::from(conn.handshake_connection_id());
                 let res = mysql_connection_usable(conn, meta.idle_for).await;
                 if !matches!(res, Ok(true)) {
-                    let mut map = MYSQL_POOL_SESSION_IDS.write().await;
-                    if let Some(ids) = map.get_mut(&session_key) {
-                        ids.remove(&conn_id);
-                    }
+                    guard.remove_session(conn_id);
                 }
                 res
             })
         })
         .after_connect(move |conn, _meta| {
             let script = script.clone();
-            let session_key = connect_session_key.clone();
+            let guard = Arc::clone(&connect_guard);
             Box::pin(async move {
                 if read_only {
                     conn.execute("SET SESSION TRANSACTION READ ONLY").await?;
@@ -553,13 +818,12 @@ async fn build_and_connect_mysql_pool(
                     conn.execute(script.as_str()).await?;
                 }
                 let conn_id = u64::from(conn.handshake_connection_id());
-                let mut map = MYSQL_POOL_SESSION_IDS.write().await;
-                map.entry(session_key).or_default().insert(conn_id);
+                guard.record_session(conn_id);
                 Ok(())
             })
         });
 
-    tokio::time::timeout(connect_timeout, pool_options.connect_with(options))
+    let pool = tokio::time::timeout(connect_timeout, pool_options.connect_with(options))
         .await
         .map_err(|_| {
             format!(
@@ -567,7 +831,8 @@ async fn build_and_connect_mysql_pool(
                 connect_timeout.as_millis()
             )
         })?
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok((pool, session_guard))
 }
 
 /// How long a pooled MySQL connection may sit idle and still be handed out
@@ -714,29 +979,64 @@ pub async fn get_mysql_pool_for_database(
     get_mysql_pool_for_database_with_id(params, override_db, connection_id).await
 }
 
+pub(crate) async fn reopen_mysql_pool_if_allowed<F>(
+    params: &ConnectionParams,
+    connection_id: Option<&str>,
+    allow_publish: F,
+) -> Result<bool, String>
+where
+    F: Fn() -> bool,
+{
+    let (pool, published) =
+        get_mysql_pool_for_database_with_id_inner(params, None, connection_id, &allow_publish)
+            .await?;
+    if !published {
+        pool.close().await;
+    }
+    Ok(published)
+}
+
 async fn get_mysql_pool_for_database_with_id(
     params: &ConnectionParams,
     override_db: Option<&str>,
     connection_id: Option<&str>,
 ) -> Result<Pool<MySql>, String> {
+    let (pool, _) =
+        get_mysql_pool_for_database_with_id_inner(params, override_db, connection_id, &|| true)
+            .await?;
+    Ok(pool)
+}
+
+async fn get_mysql_pool_for_database_with_id_inner<F>(
+    params: &ConnectionParams,
+    override_db: Option<&str>,
+    connection_id: Option<&str>,
+    allow_publish: &F,
+) -> Result<(Pool<MySql>, bool), String>
+where
+    F: Fn() -> bool,
+{
     let key = if let Some(db) = override_db {
         format!("{}:{}", build_connection_key(params, connection_id), db)
     } else {
         build_connection_key(params, connection_id)
     };
+    let tenant_hash = strip_tenant_prefix(&key).0.map(str::to_owned);
 
     // Try to get existing pool
-    {
-        let pools = MYSQL_POOLS.read().await;
-        if let Some(pool) = pools.get(&key) {
+    let started_detach_seq = {
+        let reg = MYSQL_POOLS.read().await;
+        if let Some(entry) = reg.pools.get(&key) {
+            entry.touch();
             log::debug!(
                 "Using existing MySQL connection pool for: {} (key: {})",
                 override_db.unwrap_or_else(|| params.database.primary()),
                 key
             );
-            return Ok(pool.clone());
+            return Ok((entry.pool.clone(), true));
         }
-    }
+        reg.detach_seq_for(tenant_hash.as_deref(), connection_id)
+    };
 
     // Create new pool
     log::info!(
@@ -751,7 +1051,7 @@ async fn get_mysql_pool_for_database_with_id(
     let connect_timeout = mysql_connect_timeout(params);
     let script = startup_script(params);
 
-    let pool = match build_and_connect_mysql_pool(
+    let (pool, session_guard) = match build_and_connect_mysql_pool(
         &key,
         params,
         override_db,
@@ -760,7 +1060,7 @@ async fn get_mysql_pool_for_database_with_id(
     )
     .await
     {
-        Ok(pool) => pool,
+        Ok(created) => created,
         // Auto mode (`pipes_as_concat` unset): the first attempt forces the
         // sql_mode like sqlx does by default. Vitess/PlanetScale reject that, so
         // transparently retry without it — matching how native MySQL clients
@@ -796,13 +1096,38 @@ async fn get_mysql_pool_for_database_with_id(
         key
     );
 
-    // Store pool
-    {
-        let mut pools = MYSQL_POOLS.write().await;
-        pools.insert(key, pool.clone());
+    // Store pool (evicting LRU tenant pool when tenant pool cap is reached).
+    // Detach the evicted cache handle without calling `.close().await` so any
+    // active operation still holding a cloned `Pool` handle can finish cleanly;
+    // `sqlx::Pool` closes idle connections automatically when its last clone drops.
+    // Session IDs stay tied to the evicted pool's `MysqlPoolSessionGuard` until
+    // its last handle drops.
+    let (published, evicted) = {
+        let mut reg = MYSQL_POOLS.write().await;
+        let detached = tenant_hash.is_some()
+            && reg.detach_seq_for(tenant_hash.as_deref(), connection_id) != started_detach_seq;
+        if detached || !allow_publish() {
+            (false, None)
+        } else {
+            let evicted = if strip_tenant_prefix(&key).0.is_some() && !reg.pools.contains_key(&key)
+            {
+                evict_lru_tenant_pool(&mut reg.pools, MAX_TENANT_POOLS_PER_DRIVER)
+            } else {
+                None
+            };
+            reg.pools.insert(
+                key,
+                PoolEntry::with_mysql_session_guard(pool.clone(), session_guard),
+            );
+            (true, evicted)
+        }
+    };
+    if let Some((evicted_key, evicted_pool)) = evicted {
+        log::info!("Detaching LRU-evicted tenant MySQL pool (key: {evicted_key})");
+        drop(evicted_pool);
     }
 
-    Ok(pool)
+    Ok((pool, published))
 }
 
 pub async fn get_sqlite_pool(params: &ConnectionParams) -> Result<Pool<Sqlite>, String> {
@@ -814,20 +1139,51 @@ pub async fn get_sqlite_pool_with_id(
     params: &ConnectionParams,
     connection_id: Option<&str>,
 ) -> Result<Pool<Sqlite>, String> {
+    let (pool, _) = get_sqlite_pool_with_id_inner(params, connection_id, &|| true).await?;
+    Ok(pool)
+}
+
+pub(crate) async fn reopen_sqlite_pool_if_allowed<F>(
+    params: &ConnectionParams,
+    connection_id: Option<&str>,
+    allow_publish: F,
+) -> Result<bool, String>
+where
+    F: Fn() -> bool,
+{
+    let (pool, published) =
+        get_sqlite_pool_with_id_inner(params, connection_id, &allow_publish).await?;
+    if !published {
+        pool.close().await;
+    }
+    Ok(published)
+}
+
+async fn get_sqlite_pool_with_id_inner<F>(
+    params: &ConnectionParams,
+    connection_id: Option<&str>,
+    allow_publish: &F,
+) -> Result<(Pool<Sqlite>, bool), String>
+where
+    F: Fn() -> bool,
+{
     let key = build_connection_key(params, connection_id);
+    let tenant_hash = strip_tenant_prefix(&key).0.map(str::to_owned);
 
     // Try to get existing pool
-    {
-        let pools = SQLITE_POOLS.read().await;
-        if let Some(pool) = pools.get(&key) {
+    let started_detach_seq = {
+        let reg = SQLITE_POOLS.read().await;
+        if let Some(entry) = reg.pools.get(&key) {
+            entry.touch();
             log::debug!(
                 "Using existing SQLite connection pool for: {} (key: {})",
                 params.database,
                 key
             );
-            return Ok(pool.clone());
+            return Ok((entry.pool.clone(), true));
         }
-    }
+        reg.detach_seq_for(tenant_hash.as_deref(), connection_id)
+    };
 
     // Create new pool
     log::info!(
@@ -860,19 +1216,44 @@ pub async fn get_sqlite_pool_with_id(
         e.to_string()
     })?;
 
+    #[cfg(test)]
+    if let Some(conn_id) = connection_id {
+        wait_for_sqlite_publish_hook(conn_id).await;
+    }
+
     log::info!(
         "SQLite connection pool created successfully for: {} (key: {})",
         params.database,
         key
     );
 
-    // Store pool
-    {
-        let mut pools = SQLITE_POOLS.write().await;
-        pools.insert(key, pool.clone());
+    // Store pool (evicting LRU tenant pool when tenant pool cap is reached).
+    // Detach the evicted cache handle without calling `.close().await` so any
+    // active operation still holding a cloned `Pool` handle can finish cleanly;
+    // `sqlx::Pool` closes idle connections automatically when its last clone drops.
+    let (published, evicted) = {
+        let mut reg = SQLITE_POOLS.write().await;
+        let detached = tenant_hash.is_some()
+            && reg.detach_seq_for(tenant_hash.as_deref(), connection_id) != started_detach_seq;
+        if detached || !allow_publish() {
+            (false, None)
+        } else {
+            let evicted = if strip_tenant_prefix(&key).0.is_some() && !reg.pools.contains_key(&key)
+            {
+                evict_lru_tenant_pool(&mut reg.pools, MAX_TENANT_POOLS_PER_DRIVER)
+            } else {
+                None
+            };
+            reg.pools.insert(key, PoolEntry::new(pool.clone()));
+            (true, evicted)
+        }
+    };
+    if let Some((evicted_key, evicted_pool)) = evicted {
+        log::info!("Detaching LRU-evicted tenant SQLite pool (key: {evicted_key})");
+        drop(evicted_pool);
     }
 
-    Ok(pool)
+    Ok((pool, published))
 }
 
 /// Check whether a connection pool exists for the given params without creating one.
@@ -892,8 +1273,8 @@ pub async fn has_pool_for_database(
         build_connection_key(params, connection_id)
     };
     match params.driver.as_str() {
-        "mysql" => MYSQL_POOLS.read().await.contains_key(&key),
-        "sqlite" => SQLITE_POOLS.read().await.contains_key(&key),
+        "mysql" => MYSQL_POOLS.read().await.pools.contains_key(&key),
+        "sqlite" => SQLITE_POOLS.read().await.pools.contains_key(&key),
         _ => false,
     }
 }
@@ -910,15 +1291,14 @@ pub async fn close_pool_with_id(params: &ConnectionParams, connection_id: Option
 
     match params.driver.as_str() {
         "mysql" => {
-            MYSQL_POOL_SESSION_IDS.write().await.remove(&key);
-            let mut pools = MYSQL_POOLS.write().await;
-            if let Some(pool) = pools.remove(&key) {
+            let removed = MYSQL_POOLS.write().await.pools.remove(&key);
+            if let Some(entry) = removed {
                 log::info!(
                     "Closing MySQL connection pool for: {} (key: {})",
                     params.database,
                     key
                 );
-                pool.close().await;
+                entry.close_pool().await;
                 log::info!(
                     "MySQL connection pool closed for: {} (key: {})",
                     params.database,
@@ -927,14 +1307,14 @@ pub async fn close_pool_with_id(params: &ConnectionParams, connection_id: Option
             }
         }
         "sqlite" => {
-            let mut pools = SQLITE_POOLS.write().await;
-            if let Some(pool) = pools.remove(&key) {
+            let removed = SQLITE_POOLS.write().await.pools.remove(&key);
+            if let Some(entry) = removed {
                 log::info!(
                     "Closing SQLite connection pool for: {} (key: {})",
                     params.database,
                     key
                 );
-                pool.close().await;
+                entry.close_pool().await;
                 log::info!(
                     "SQLite connection pool closed for: {} (key: {})",
                     params.database,
@@ -967,17 +1347,18 @@ pub async fn close_database_pool(params: &ConnectionParams, database: &str) {
     let close_primary = params.database.primary() == database;
     let primary_key = build_connection_key(params, connection_id);
     let override_key = format!("{primary_key}:{database}");
-    let read_only_key = format!("read_only:{override_key}");
+    let read_only_key = {
+        let mut ro = params.clone();
+        ro.read_only = true;
+        format!("{}:{database}", build_connection_key(&ro, connection_id))
+    };
 
     match params.driver.as_str() {
         "mysql" => {
-            if close_primary {
-                MYSQL_POOL_SESSION_IDS.write().await.remove(&primary_key);
-            }
             let removed = {
-                let mut pools = MYSQL_POOLS.write().await;
+                let mut reg = MYSQL_POOLS.write().await;
                 take_database_pools(
-                    &mut pools,
+                    &mut reg.pools,
                     close_primary,
                     &primary_key,
                     &override_key,
@@ -985,17 +1366,17 @@ pub async fn close_database_pool(params: &ConnectionParams, database: &str) {
                 )
             };
             finish_pool_close("MySQL", async move {
-                for pool in removed {
-                    pool.close().await;
+                for entry in removed {
+                    entry.close_pool().await;
                 }
             })
             .await;
         }
         "sqlite" => {
             let removed = {
-                let mut pools = SQLITE_POOLS.write().await;
+                let mut reg = SQLITE_POOLS.write().await;
                 take_database_pools(
-                    &mut pools,
+                    &mut reg.pools,
                     close_primary,
                     &primary_key,
                     &override_key,
@@ -1003,8 +1384,8 @@ pub async fn close_database_pool(params: &ConnectionParams, database: &str) {
                 )
             };
             finish_pool_close("SQLite", async move {
-                for pool in removed {
-                    pool.close().await;
+                for entry in removed {
+                    entry.close_pool().await;
                 }
             })
             .await;
@@ -1061,20 +1442,25 @@ pub(crate) fn connection_pool_prefix(driver: &str, connection_id: &str) -> Strin
     format!("{driver}:conn:{connection_id}:")
 }
 
-/// Remove every matching entry, including the isolated `read_only:` namespace. The pools
-/// are collected under a short-lived write lock and closed by the caller after
-/// the lock is released, so closing N pools never blocks other pool access.
+/// Remove every matching entry, including both the isolated `read_only:`
+/// namespace and any `tenant:<hash>:` partitions. The pools are collected under
+/// a short-lived write lock and closed by the caller after the lock is released,
+/// so closing N pools never blocks other pool access.
 pub(crate) fn remove_pools_with_prefix<P>(
     pools: &mut HashMap<String, P>,
     prefix: &str,
 ) -> Vec<(String, P)> {
+    remove_pools_matching(pools, prefix, None)
+}
+
+pub(crate) fn remove_pools_matching<P>(
+    pools: &mut HashMap<String, P>,
+    prefix: &str,
+    tenant_hash: Option<&str>,
+) -> Vec<(String, P)> {
     let keys: Vec<String> = pools
         .keys()
-        .filter(|k| {
-            k.strip_prefix("read_only:")
-                .unwrap_or(k)
-                .starts_with(prefix)
-        })
+        .filter(|k| matches_connection_pool_key(k, prefix, tenant_hash))
         .cloned()
         .collect();
     keys.into_iter()
@@ -1088,30 +1474,38 @@ trait PoolClose {
     async fn close_pool(&self);
 }
 
-impl PoolClose for Pool<MySql> {
+impl PoolClose for PoolEntry<MySql> {
     async fn close_pool(&self) {
-        self.close().await;
+        self.pool.close().await;
+        if let Some(guard) = &self.mysql_session_guard {
+            guard.clear_sessions();
+        }
     }
 }
 
-impl PoolClose for Pool<Sqlite> {
+impl PoolClose for PoolEntry<Sqlite> {
     async fn close_pool(&self) {
-        self.close().await;
+        self.pool.close().await;
     }
 }
 
-/// Remove every pool keyed under `prefix` from `pools`, then close each one
-/// after releasing the write lock — so closing N pools never blocks other
-/// pool access. Each close is wrapped in a matching log/close/log pair, like
-/// [`close_pool_with_id`].
-async fn close_pools_with_prefix<P: PoolClose>(
-    pools: &Arc<RwLock<HashMap<String, P>>>,
+/// Remove every pool keyed under `prefix` (optionally restricted to one
+/// `tenant_hash`) from `pools`, then close each one after releasing the write
+/// lock — so closing N pools never blocks other pool access. Each close is
+/// wrapped in a matching log/close/log pair, like [`close_pool_with_id`].
+async fn close_pools_matching<T: sqlx::Database>(
+    pools: &PoolMap<T>,
     prefix: &str,
+    tenant_hash: Option<&str>,
+    connection_id: Option<&str>,
     label: &str,
-) {
+) where
+    PoolEntry<T>: PoolClose,
+{
     let removed = {
-        let mut pools = pools.write().await;
-        remove_pools_with_prefix(&mut pools, prefix)
+        let mut reg = pools.write().await;
+        reg.record_detach(tenant_hash, connection_id);
+        remove_pools_matching(&mut reg.pools, prefix, tenant_hash)
     };
     for (key, pool) in removed {
         log::info!("Closing {label} connection pool (key: {key})");
@@ -1132,20 +1526,20 @@ pub async fn close_writable_pools_for_connection_id(driver: &str, connection_id:
     }
 }
 
-async fn close_writable_pools<P: PoolClose>(
-    pools: &Arc<RwLock<HashMap<String, P>>>,
-    prefix: &str,
-    label: &str,
-) {
+async fn close_writable_pools<T: sqlx::Database>(pools: &PoolMap<T>, prefix: &str, label: &str)
+where
+    PoolEntry<T>: PoolClose,
+{
     let removed = {
-        let mut pools = pools.write().await;
-        let keys: Vec<String> = pools
+        let mut reg = pools.write().await;
+        let keys: Vec<String> = reg
+            .pools
             .keys()
-            .filter(|key| key.starts_with(prefix))
+            .filter(|key| strip_tenant_prefix(key).1.starts_with(prefix))
             .cloned()
             .collect();
         keys.into_iter()
-            .filter_map(|key| pools.remove(&key).map(|pool| (key, pool)))
+            .filter_map(|key| reg.pools.remove(&key).map(|pool| (key, pool)))
             .collect::<Vec<_>>()
     };
     for (key, pool) in removed {
@@ -1155,28 +1549,85 @@ async fn close_writable_pools<P: PoolClose>(
     }
 }
 
-/// Close every pool belonging to a saved connection, including the
-/// per-database override pools created while browsing multiple databases.
-///
-/// Only saved connections (with a `connection_id`) use the `conn:` key scheme,
-/// so this does not apply to ad-hoc connections — those have a single pool
-/// keyed by `host:port:user:database`, closed by `close_pool` /
-/// `close_pool_with_id`. On a single-database connection this closes exactly
-/// one pool (the primary), so it is a safe, backward-compatible replacement for
-/// `close_pool_with_id` at disconnect time.
+/// Close every pool belonging to a saved connection across all scopes (instance
+/// and every tenant partition), including per-database override pools.
 pub async fn close_pools_for_connection_id(driver: &str, connection_id: &str) {
     let prefix = connection_pool_prefix(driver, connection_id);
 
     match driver {
         "mysql" => {
-            {
-                let mut sessions = MYSQL_POOL_SESSION_IDS.write().await;
-                remove_pools_with_prefix(&mut sessions, &prefix);
-            }
-            close_pools_with_prefix(&MYSQL_POOLS, &prefix, "MySQL").await;
+            close_pools_matching(&MYSQL_POOLS, &prefix, None, Some(connection_id), "MySQL").await
         }
-        "sqlite" => close_pools_with_prefix(&SQLITE_POOLS, &prefix, "SQLite").await,
+        "sqlite" => {
+            close_pools_matching(&SQLITE_POOLS, &prefix, None, Some(connection_id), "SQLite").await
+        }
         _ => {}
+    }
+}
+
+/// Close only the pools belonging to `(tenant_id, connection_id)` for `driver`,
+/// leaving every other tenant's pools untouched.
+pub async fn close_pools_for_tenant_connection(driver: &str, tenant_id: &str, connection_id: &str) {
+    let prefix = connection_pool_prefix(driver, connection_id);
+    let tenant_hash = crate::application::access_control::tenant_scope_hash(tenant_id);
+
+    match driver {
+        "mysql" => {
+            close_pools_matching(
+                &MYSQL_POOLS,
+                &prefix,
+                Some(&tenant_hash),
+                Some(connection_id),
+                "MySQL",
+            )
+            .await;
+        }
+        "sqlite" => {
+            close_pools_matching(
+                &SQLITE_POOLS,
+                &prefix,
+                Some(&tenant_hash),
+                Some(connection_id),
+                "SQLite",
+            )
+            .await
+        }
+        _ => {}
+    }
+}
+
+/// Detach every built-in driver pool (MySQL and SQLite) belonging to
+/// `(tenant_id, connection_id)` without calling `.close().await`.
+///
+/// Removing the registry entries ensures subsequent lookups open fresh pools
+/// while any still-authorized request that already obtained a `Pool` handle
+/// before concurrent grant narrowing can still acquire a connection without
+/// hitting a transient `PoolClosed` error. Once all live clones drop, `sqlx`
+/// closes the underlying connections automatically and drops the MySQL
+/// session-ID guard.
+pub async fn detach_all_pools_for_tenant_connection(tenant_id: &str, connection_id: &str) {
+    let tenant_hash = crate::application::access_control::tenant_scope_hash(tenant_id);
+    let mysql_prefix = connection_pool_prefix("mysql", connection_id);
+    let sqlite_prefix = connection_pool_prefix("sqlite", connection_id);
+
+    let detached_mysql = {
+        let mut reg = MYSQL_POOLS.write().await;
+        reg.record_detach(Some(&tenant_hash), Some(connection_id));
+        remove_pools_matching(&mut reg.pools, &mysql_prefix, Some(&tenant_hash))
+    };
+    for (key, entry) in detached_mysql {
+        log::info!("Detaching tenant MySQL connection pool (key: {key})");
+        drop(entry);
+    }
+
+    let detached_sqlite = {
+        let mut reg = SQLITE_POOLS.write().await;
+        reg.record_detach(Some(&tenant_hash), Some(connection_id));
+        remove_pools_matching(&mut reg.pools, &sqlite_prefix, Some(&tenant_hash))
+    };
+    for (key, entry) in detached_sqlite {
+        log::info!("Detaching tenant SQLite connection pool (key: {key})");
+        drop(entry);
     }
 }
 
@@ -1197,19 +1648,187 @@ pub async fn close_pools_for_connection_id_within(
     tokio::time::timeout(limit, close).await.is_ok()
 }
 
+/// Closes only the MySQL pools for `connection_id` in the exact `tenant_hash`
+/// partition (`Some(hash)` for a tenant scope, `None` for desktop/instance
+/// scope) whose key carries the SHA-256 digest of `token`. Used when an
+/// auto-generated RDS IAM token is refreshed so expired-token pools do not
+/// linger without disturbing other tenants or web sessions that hold their own
+/// tokens for the same connection.
+///
+/// Returns the number of pools removed from the registry.
+pub async fn close_mysql_pools_for_iam_token(
+    connection_id: &str,
+    token: &str,
+    tenant_hash: Option<&str>,
+) -> usize {
+    if token.is_empty() {
+        return 0;
+    }
+    let prefix = connection_pool_prefix("mysql", connection_id);
+    let digest = Sha256::digest(token.as_bytes());
+    let token_suffix = format!(":iam_token:{digest:x}");
+    let matches_key = |key: &str| {
+        let (key_tenant, _) = strip_tenant_prefix(key);
+        key_tenant == tenant_hash
+            && matches_connection_pool_key(key, &prefix, tenant_hash)
+            && key.ends_with(&token_suffix)
+    };
+
+    let removed: Vec<(String, PoolEntry<MySql>)> = {
+        let mut reg = MYSQL_POOLS.write().await;
+        let keys: Vec<String> = reg
+            .pools
+            .keys()
+            .filter(|k| matches_key(k))
+            .cloned()
+            .collect();
+        let removed: Vec<(String, PoolEntry<MySql>)> = keys
+            .into_iter()
+            .filter_map(|k| reg.pools.remove(&k).map(|entry| (k, entry)))
+            .collect();
+        if !removed.is_empty() {
+            crate::rds_iam_auth::global_cache().mark_retired_old_pool(connection_id, token);
+        }
+        removed
+    };
+    let count = removed.len();
+    for (key, entry) in removed {
+        log::info!("Closing expired-token MySQL pool (key: {key})");
+        entry.close_pool().await;
+    }
+    count
+}
+
 /// Close all connection pools (useful on app shutdown)
 pub async fn close_all_pools() {
     {
-        MYSQL_POOL_SESSION_IDS.write().await.clear();
-        let mut pools = MYSQL_POOLS.write().await;
-        for (_, pool) in pools.drain() {
-            pool.close().await;
+        let mut reg = MYSQL_POOLS.write().await;
+        reg.record_detach(None, None);
+        for (_, entry) in reg.pools.drain() {
+            entry.close_pool().await;
         }
     }
     {
-        let mut pools = SQLITE_POOLS.write().await;
-        for (_, pool) in pools.drain() {
-            pool.close().await;
+        let mut reg = SQLITE_POOLS.write().await;
+        reg.record_detach(None, None);
+        for (_, entry) in reg.pools.drain() {
+            entry.close_pool().await;
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) async fn sqlite_pool_count_for_tenant_test(
+    tenant_id: &str,
+    connection_id: &str,
+) -> usize {
+    let prefix = connection_pool_prefix("sqlite", connection_id);
+    let tenant_hash = crate::application::access_control::tenant_scope_hash(tenant_id);
+    SQLITE_POOLS
+        .read()
+        .await
+        .pools
+        .keys()
+        .filter(|key| matches_connection_pool_key(key, &prefix, Some(&tenant_hash)))
+        .count()
+}
+
+#[cfg(test)]
+struct SqlitePublishHook {
+    reached: tokio::sync::oneshot::Sender<()>,
+    release: tokio::sync::oneshot::Receiver<()>,
+}
+
+#[cfg(test)]
+static SQLITE_PUBLISH_HOOKS: Lazy<std::sync::Mutex<HashMap<String, SqlitePublishHook>>> =
+    Lazy::new(|| std::sync::Mutex::new(HashMap::new()));
+
+#[cfg(test)]
+pub(crate) struct SqlitePublishHookHandle {
+    pub reached: tokio::sync::oneshot::Receiver<()>,
+    pub release: tokio::sync::oneshot::Sender<()>,
+}
+
+#[cfg(test)]
+pub(crate) fn install_sqlite_publish_hook(connection_id: &str) -> SqlitePublishHookHandle {
+    let (reached_tx, reached_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    SQLITE_PUBLISH_HOOKS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(
+            connection_id.to_string(),
+            SqlitePublishHook {
+                reached: reached_tx,
+                release: release_rx,
+            },
+        );
+    SqlitePublishHookHandle {
+        reached: reached_rx,
+        release: release_tx,
+    }
+}
+
+#[cfg(test)]
+async fn wait_for_sqlite_publish_hook(connection_id: &str) {
+    let hook = SQLITE_PUBLISH_HOOKS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(connection_id);
+    if let Some(hook) = hook {
+        let _ = hook.reached.send(());
+        let _ = hook.release.await;
+    }
+}
+
+#[cfg(test)]
+pub(crate) async fn register_lazy_mysql_pool_for_session_test(
+    params: &ConnectionParams,
+    connection_id: Option<&str>,
+    session_ids: &[u64],
+) -> Pool<MySql> {
+    let key = build_connection_key(params, connection_id);
+    let options = build_mysql_options(params, None).expect("valid mysql test options");
+    let guard = MysqlPoolSessionGuard::new(key.clone());
+    for &id in session_ids {
+        guard.record_session(id);
+    }
+    let hook_guard = Arc::clone(&guard);
+    let pool = sqlx::mysql::MySqlPoolOptions::new()
+        .max_connections(1)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .after_connect(move |_conn, _meta| {
+            let _keep = Arc::clone(&hook_guard);
+            Box::pin(async move { Ok(()) })
+        })
+        .connect_lazy_with(options);
+    let mut reg = MYSQL_POOLS.write().await;
+    reg.pools.insert(
+        key,
+        PoolEntry::with_mysql_session_guard(pool.clone(), guard),
+    );
+    pool
+}
+
+#[cfg(test)]
+pub(crate) async fn evict_mysql_pool_for_session_test(
+    connection_id: &str,
+    max_tenant_pools: usize,
+) -> Option<(String, Pool<MySql>)> {
+    let prefix = connection_pool_prefix("mysql", connection_id);
+    let mut reg = MYSQL_POOLS.write().await;
+    let matching_keys: Vec<String> = reg
+        .pools
+        .keys()
+        .filter(|key| matches_connection_pool_key(key, &prefix, None))
+        .cloned()
+        .collect();
+    let mut local: HashMap<String, PoolEntry<MySql>> = matching_keys
+        .into_iter()
+        .filter_map(|key| reg.pools.remove(&key).map(|entry| (key, entry)))
+        .collect();
+    let evicted = evict_lru_tenant_pool(&mut local, max_tenant_pools);
+    reg.pools.extend(local);
+    evicted
 }

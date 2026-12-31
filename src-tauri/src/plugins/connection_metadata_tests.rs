@@ -96,6 +96,29 @@ fn metadata_cannot_change_connection_setup_or_lift_readonly() {
 }
 
 #[test]
+fn metadata_cannot_enable_server_session_cancel_beyond_manifest() {
+    let mut base = manifest().capabilities;
+    for (manifest_cancel, override_cancel, expected) in [
+        (false, Some(true), false),
+        (true, Some(false), false),
+        (true, Some(true), true),
+        (true, None, true),
+        (false, None, false),
+    ] {
+        base.server_session_cancel = manifest_cancel;
+        let overrides = ConnectionCapabilityOverrides {
+            server_session_cancel: override_cancel,
+            ..Default::default()
+        };
+        assert_eq!(
+            overrides.apply(&base).unwrap().server_session_cancel,
+            expected,
+            "manifest={manifest_cancel}, override={override_cancel:?}"
+        );
+    }
+}
+
+#[test]
 fn invalid_types_quotes_and_dialects_are_rejected() {
     for payload in [
         json!({"capabilities": {"schemas": "yes"}}),
@@ -107,10 +130,28 @@ fn invalid_types_quotes_and_dialects_are_rejected() {
     }
     for payload in [
         json!({"capabilities": {"identifier_quote": " "}}),
+        json!({"capabilities": {"identifier_quote": "]"}}),
+        json!({"capabilities": {"identifier_quote": "[]"}}),
         json!({"data_types": [{"name": "", "category": "string", "requires_length": false, "requires_precision": false}]}),
     ] {
         let overrides: ConnectionMetadataOverrides = serde_json::from_value(payload).unwrap();
         assert!(overrides.resolve(&manifest(), &types()).is_err());
+    }
+}
+
+#[test]
+fn metadata_accepts_the_identifier_quotes_of_the_manifest_schema() {
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../../../plugins/manifest.schema.json")).unwrap();
+    let quotes = schema["properties"]["capabilities"]["properties"]["identifier_quote"]["enum"]
+        .as_array()
+        .unwrap();
+    assert!(quotes.contains(&json!("[")));
+    for quote in quotes {
+        let overrides: ConnectionMetadataOverrides =
+            serde_json::from_value(json!({"capabilities": {"identifier_quote": quote}})).unwrap();
+        let resolved = overrides.resolve(&manifest(), &types()).unwrap();
+        assert_eq!(json!(resolved.capabilities.identifier_quote), *quote);
     }
 }
 
@@ -224,7 +265,7 @@ async fn clearing_cache_detaches_inflight_results_and_bounds_temporary_connectio
         next.connection_id = Some(i.to_string());
         cache.entry(&next).await.unwrap();
     }
-    assert!(cache.entries.lock().await.len() <= 128);
+    assert!(cache.len().await <= 128);
 }
 
 async fn rpc_driver(enabled: bool) -> RpcDriver {
@@ -366,4 +407,58 @@ async fn only_remote_method_not_found_falls_back() {
     driver.for_connection(&params).await.err().unwrap();
     assert_eq!(driver.get_databases(&params).await.unwrap(), ["5"]);
     driver.shutdown().await;
+}
+
+#[tokio::test]
+async fn metadata_cache_isolates_tenants_and_prevents_cross_tenant_eviction() {
+    use crate::application::access_control::scope_tenant_cache;
+
+    let cache = ConnectionMetadataCache::default();
+    let shared_params = params("jdbc:postgresql://localhost/shared");
+
+    // Two tenants get distinct OnceCells for identical connection parameters.
+    let cell_a = scope_tenant_cache(Some("tenant-a".into()), async {
+        cache.entry(&shared_params).await.unwrap()
+    })
+    .await;
+    let cell_b = scope_tenant_cache(Some("tenant-b".into()), async {
+        cache.entry(&shared_params).await.unwrap()
+    })
+    .await;
+    let cell_instance = cache.entry(&shared_params).await.unwrap();
+
+    assert!(!Arc::ptr_eq(&cell_a, &cell_b));
+    assert!(!Arc::ptr_eq(&cell_a, &cell_instance));
+    assert!(!Arc::ptr_eq(&cell_b, &cell_instance));
+
+    // Invalidating tenant-a does not touch tenant-b or instance entries.
+    cache
+        .invalidate_for_tenant("tenant-a", shared_params.connection_id.as_deref())
+        .await;
+    let cell_a_after = scope_tenant_cache(Some("tenant-a".into()), async {
+        cache.entry(&shared_params).await.unwrap()
+    })
+    .await;
+    let cell_b_after = scope_tenant_cache(Some("tenant-b".into()), async {
+        cache.entry(&shared_params).await.unwrap()
+    })
+    .await;
+    assert!(!Arc::ptr_eq(&cell_a, &cell_a_after));
+    assert!(Arc::ptr_eq(&cell_b, &cell_b_after));
+
+    // Tenant-a filling up its own per-tenant quota does not evict tenant-b's warm entry.
+    scope_tenant_cache(Some("tenant-a".into()), async {
+        for i in 0..100 {
+            let mut next = shared_params.clone();
+            next.connection_id = Some(format!("tenant-a-conn-{i}"));
+            cache.entry(&next).await.unwrap();
+        }
+    })
+    .await;
+    let cell_b_still_warm = scope_tenant_cache(Some("tenant-b".into()), async {
+        cache.entry(&shared_params).await.unwrap()
+    })
+    .await;
+    assert!(Arc::ptr_eq(&cell_b, &cell_b_still_warm));
+    assert!(cache.len().await <= MAX_TOTAL_TENANT_METADATA_ENTRIES + MAX_INSTANCE_METADATA_ENTRIES);
 }

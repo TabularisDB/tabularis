@@ -28,7 +28,7 @@ pub async fn execute_with_affected(
     runtime: &RuntimeContext,
     state: &Arc<ApplicationState>,
     command: ProvisionCommand,
-) -> Result<(Value, Vec<crate::application::AuthenticatedPrincipal>), String> {
+) -> Result<(Value, Vec<crate::application::AccessGrantSubject>), String> {
     // All machine writes are serialized, including their runtime cleanup.
     // Deterministic IDs also make retries after process restarts idempotent.
     let _guard = state.provisioning_lock.lock().await;
@@ -178,6 +178,7 @@ async fn invalidate(
     let id = &previous.id;
     crate::credential_cache::invalidate_all_for_connection(&state.credential_cache, id);
     state.connection_cache.invalidate();
+    super::super::missing_database::clear_all_live_selections_for_connection(runtime, id);
     let owners: Vec<_> = state
         .web_active_connections
         .lock()
