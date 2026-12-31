@@ -200,6 +200,13 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
                         finalSettings.erDiagramDefaultLayout =
                             DEFAULT_SETTINGS.erDiagramDefaultLayout;
                     }
+
+                    // A missing Rust Option serializes as null; normalize it so
+                    // the settings array is always iterable.
+                    if (!Array.isArray(finalSettings.cliAllowedConnections)) {
+                        finalSettings.cliAllowedConnections =
+                            DEFAULT_SETTINGS.cliAllowedConnections;
+                    }
                 }
 
                 const languageAlreadyApplied = isLanguageApplied(finalSettings.language);

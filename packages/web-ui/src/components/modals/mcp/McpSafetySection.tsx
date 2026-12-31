@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
-import {Braces, Database, Loader2, Lock, Plug, ShieldCheck} from 'lucide-react';
+import {Braces, Database, Loader2, Lock, Plug, ShieldCheck, Terminal} from 'lucide-react';
 import {useSettings} from '@/hooks/useSettings';
 import {
     SettingRow,
@@ -58,6 +58,7 @@ export function McpSafetySection() {
     const disabledList = settings.mcpDisabledConnections ?? [];
     const allowedList = settings.mcpAllowedConnections ?? [];
     const connectionAccessList = disabledDefault ? allowedList : disabledList;
+    const cliAllowedList = settings.cliAllowedConnections ?? [];
     const readonlyDefault = settings.mcpReadonlyDefault ?? false;
     const overrideList = settings.mcpReadonlyConnections ?? [];
     const approvalMode = (settings.mcpApprovalMode ?? 'writes_only') as McpApprovalMode;
@@ -92,6 +93,10 @@ export function McpSafetySection() {
         } else {
             updateSetting('mcpDisabledConnections', toggleConnectionOverride(disabledList, id));
         }
+    };
+
+    const toggleCliConnectionAccess = (id: string) => {
+        updateSetting('cliAllowedConnections', toggleConnectionOverride(cliAllowedList, id));
     };
 
     return (
@@ -207,6 +212,37 @@ export function McpSafetySection() {
                         </button>
                     </div>
                 )}
+            </SettingSection>
+
+            <SettingSection
+                title={t('mcp.safety.cliAccessTitle')}
+                icon={<Terminal size={14} className="text-accent" />}
+            >
+                <SettingRow
+                    label={t('mcp.safety.cliAccessList')}
+                    description={t('mcp.safety.cliAccessDesc')}
+                    vertical
+                >
+                    {connections.length > 0 && (
+                        <div className="space-y-1.5 max-h-48 overflow-auto pr-2">
+                            {connections.map((c) => (
+                                <label
+                                    key={c.id}
+                                    className="flex items-center gap-2 text-sm text-secondary cursor-pointer hover:text-primary"
+                                >
+                                    <input
+                                        type="checkbox"
+                                        checked={cliAllowedList.includes(c.id)}
+                                        onChange={() => toggleCliConnectionAccess(c.id)}
+                                        aria-label={`${t('mcp.safety.cliAccessTitle')}: ${c.name}`}
+                                        className="accent-accent-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                    />
+                                    <span className="font-mono text-xs">{c.name}</span>
+                                </label>
+                            ))}
+                        </div>
+                    )}
+                </SettingRow>
             </SettingSection>
 
             <SettingSection

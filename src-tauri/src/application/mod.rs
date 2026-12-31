@@ -1,6 +1,9 @@
 pub mod access_control;
 pub mod ai;
 pub mod api;
+pub mod cli_access;
+#[cfg(test)]
+mod cli_access_tests;
 pub mod connection_files;
 pub mod connection_lifecycle;
 pub mod connections;

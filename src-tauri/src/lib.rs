@@ -297,6 +297,15 @@ pub fn run() {
         return;
     }
 
+    if matches!(
+        &args.command,
+        Some(cli::Command::Connections(_)) | Some(cli::Command::Capabilities(_))
+    ) {
+        let rt = tokio::runtime::Runtime::new().expect("Failed to create Tokio runtime");
+        let exit_code = rt.block_on(cli::commands::run(args.command.as_ref().unwrap()));
+        std::process::exit(exit_code);
+    }
+
     #[cfg(feature = "desktop")]
     transport::desktop::run(args, log_buffer);
     #[cfg(not(feature = "desktop"))]

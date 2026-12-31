@@ -427,11 +427,33 @@ async fn get_or_generate_mcp_iam_token(
 /// Full connection resolution for MCP: DB password + SSH expansion + tunnel setup.
 /// `conn` is the connection as [`find_connection`] returned it for `conn_id`.
 async fn resolve_db_params(
-    mut conn: crate::models::SavedConnection,
+    conn: crate::models::SavedConnection,
     conn_id: &str,
     config: &AppConfig,
 ) -> Result<(crate::models::SavedConnection, ConnectionParams), JsonRpcError> {
-    connection_access::ensure_connection_enabled(&conn, config, conn_id)?;
+    resolve_db_params_with_access(conn, conn_id, config, true).await
+}
+
+/// The same credential, tunnel and driver resolution for the local CLI.
+/// CLI access is governed by its own allow-list, so the MCP visibility gate
+/// is not applied here.
+pub(crate) async fn resolve_db_params_for_cli(
+    conn: crate::models::SavedConnection,
+    conn_id: &str,
+    config: &AppConfig,
+) -> Result<(crate::models::SavedConnection, ConnectionParams), JsonRpcError> {
+    resolve_db_params_with_access(conn, conn_id, config, false).await
+}
+
+async fn resolve_db_params_with_access(
+    mut conn: crate::models::SavedConnection,
+    conn_id: &str,
+    config: &AppConfig,
+    enforce_mcp_access: bool,
+) -> Result<(crate::models::SavedConnection, ConnectionParams), JsonRpcError> {
+    if enforce_mcp_access {
+        connection_access::ensure_connection_enabled(&conn, config, conn_id)?;
+    }
 
     // A managed connection (the team share) has no credentials in the
     // keychain or the file: its source lives in the app, which this process is

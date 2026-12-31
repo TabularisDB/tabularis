@@ -579,6 +579,23 @@ describe('SettingsProvider', () => {
         expect(result.current.settings.aiEnabled).toBe(false);
     });
 
+    it.each([null, undefined])(
+        'normalizes a missing CLI allow-list (%s) to an empty array',
+        async (saved) => {
+            vi.mocked(invoke).mockImplementation((cmd: string) =>
+                Promise.resolve(cmd === 'get_config' ? {cliAllowedConnections: saved} : undefined),
+            );
+            const {result} = renderHook(() => useSettings(), {
+                wrapper: ({children}: {children: React.ReactNode}) =>
+                    React.createElement(SettingsProvider, null, children),
+            });
+
+            await waitFor(() => expect(result.current.isLoading).toBe(false));
+            expect(Array.isArray(result.current.settings.cliAllowedConnections)).toBe(true);
+            expect(result.current.settings.cliAllowedConnections).toEqual([]);
+        },
+    );
+
     it('should auto-detect AI provider when aiEnabled but provider not set', async () => {
         vi.mocked(invoke).mockImplementation((cmd: string, args?: any) => {
             if (cmd === 'get_config') {

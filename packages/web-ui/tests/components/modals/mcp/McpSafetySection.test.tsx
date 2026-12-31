@@ -2,6 +2,7 @@ import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {McpSafetySection} from '@/components/modals/mcp/McpSafetySection';
 import {useSettings} from '@/hooks/useSettings';
+import {DEFAULT_SETTINGS} from '@/contexts/SettingsContext';
 
 const {mockInvoke, mockShowAlert} = vi.hoisted(() => ({
     mockInvoke: vi.fn().mockResolvedValue([]),
@@ -232,6 +233,73 @@ describe('McpSafetySection connection access', () => {
             expect(screen.queryByRole('alert')).not.toBeInTheDocument();
             expect(screen.getAllByRole('checkbox', {name: 'Production'})[0]).toBeInTheDocument();
         });
+    });
+});
+
+describe('McpSafetySection CLI access', () => {
+    const updateSetting = vi.fn();
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockInvoke.mockResolvedValue([
+            {id: 'prod-1', name: 'Production'},
+            {id: 'stage-1', name: 'Staging'},
+        ]);
+    });
+
+    it('is off by default and toggles the separate CLI allow-list', async () => {
+        vi.mocked(useSettings).mockReturnValue({
+            settings: {},
+            updateSetting,
+        } as never);
+
+        render(<McpSafetySection />);
+        await waitFor(() =>
+            expect(
+                screen.getByRole('checkbox', {name: 'mcp.safety.cliAccessTitle: Staging'}),
+            ).toBeInTheDocument(),
+        );
+
+        expect(DEFAULT_SETTINGS.cliAllowedConnections).toEqual([]);
+        const staging = screen.getByRole('checkbox', {
+            name: 'mcp.safety.cliAccessTitle: Staging',
+        });
+        expect(staging).not.toBeChecked();
+        fireEvent.click(staging);
+        expect(updateSetting).toHaveBeenCalledWith('cliAllowedConnections', ['stage-1']);
+    });
+
+    it('keeps the CLI allow-list independent from MCP connection access', async () => {
+        vi.mocked(useSettings).mockReturnValue({
+            settings: {mcpDisabledConnections: ['prod-1'], cliAllowedConnections: ['stage-1']},
+            updateSetting,
+        } as never);
+
+        render(<McpSafetySection />);
+        await waitFor(() =>
+            expect(
+                screen.getByRole('checkbox', {name: 'mcp.safety.cliAccessTitle: Staging'}),
+            ).toBeInTheDocument(),
+        );
+        expect(screen.getAllByRole('checkbox', {name: 'Staging'})[0]).not.toBeChecked();
+        expect(
+            screen.getByRole('checkbox', {name: 'mcp.safety.cliAccessTitle: Staging'}),
+        ).toBeChecked();
+    });
+
+    it('toggles a connection off and preserves the other allow-listed ids', async () => {
+        vi.mocked(useSettings).mockReturnValue({
+            settings: {cliAllowedConnections: ['stage-1', 'prod-1']},
+            updateSetting,
+        } as never);
+
+        render(<McpSafetySection />);
+        const stage = await screen.findByRole('checkbox', {
+            name: 'mcp.safety.cliAccessTitle: Staging',
+        });
+        expect(stage).toBeChecked();
+        fireEvent.click(stage);
+        expect(updateSetting).toHaveBeenCalledWith('cliAllowedConnections', ['prod-1']);
     });
 });
 
