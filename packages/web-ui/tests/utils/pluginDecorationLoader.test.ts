@@ -83,7 +83,11 @@ beforeEach(() => {
                 if (method === 'decoration.resolve') {
                     const resolver = guestResolvers.get(modulePath);
                     if (!resolver) return [];
-                    return await resolver(args[1] as TableDecorationContext[]);
+                    const results = await resolver(args[1] as TableDecorationContext[]);
+                    if (!Array.isArray(results)) return results;
+                    return results.map((entry) =>
+                        entry instanceof Error ? {ok: false} : {ok: true, value: entry ?? null},
+                    );
                 }
                 throw new Error(`Unexpected method: ${method}`);
             }),
@@ -306,7 +310,7 @@ describe('pluginDecorationLoader', () => {
             attempt += 1;
             return contexts.map(({table}) => {
                 if (table.name === 'audit_log') return null;
-                if (attempt === 1) return {__decorationError: true};
+                if (attempt === 1) return new Error('boom');
                 return {secondaryText: 'recovered-users'};
             });
         });
@@ -343,6 +347,33 @@ describe('pluginDecorationLoader', () => {
         expect(
             (resolveCalls[1].args[1] as TableDecorationContext[]).map((c) => c.table.name),
         ).toEqual(['users']);
+    });
+
+    it('caches resolved objects shaped like error sentinels instead of retrying them', async () => {
+        guestDescriptors.set('dist/sentinel-shape.js', [{slot: 'explorer.table.decoration'}]);
+        guestResolvers.set('dist/sentinel-shape.js', (contexts) =>
+            contexts.map(({table}) =>
+                table.name === 'legacy' ? {__decorationError: true} : {ok: false},
+            ),
+        );
+
+        const ids = await loadPluginDecorations(
+            createManifest('sentinel-shape-plugin', [
+                {
+                    slot: 'explorer.table.decoration',
+                    module: 'dist/sentinel-shape.js',
+                    api_version: '0.4.3',
+                },
+            ]),
+        );
+        ids.forEach((id) => activeIds.add(id));
+
+        const tables = [{name: 'legacy'}, {name: 'status'}];
+        await resolveTableDecorations({connectionId: 'conn-1', driver: 'mysql'}, tables);
+        await resolveTableDecorations({connectionId: 'conn-1', driver: 'mysql'}, tables);
+
+        const resolveCalls = rpcCalls.filter((c) => c.method === 'decoration.resolve');
+        expect(resolveCalls).toHaveLength(1);
     });
 
     it('does not cache a lower-priority fallback badge when a higher-priority provider timed out', async () => {

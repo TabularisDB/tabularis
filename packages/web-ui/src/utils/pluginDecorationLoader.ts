@@ -119,8 +119,8 @@ function sanitizeText(value: unknown, maxLength: number): string | undefined {
     return cleaned.length > maxLength ? cleaned.slice(0, maxLength).trimEnd() : cleaned;
 }
 
-function isDecorationErrorMarker(value: unknown): boolean {
-    return isRecord(value) && value.__decorationError === true;
+function isDecorationResolvedEntry(value: unknown): value is {ok: true; value: unknown} {
+    return isRecord(value) && value.ok === true && 'value' in value;
 }
 
 export function sanitizeDecorationResult(value: unknown): DecorationResult | null {
@@ -448,11 +448,11 @@ async function resolveDecorationsForSlot<TItem extends {name: string}, TContext>
             }
             for (let index = 0; index < pending.length; index += 1) {
                 const entry = raw[index];
-                if (isDecorationErrorMarker(entry)) {
+                if (!isDecorationResolvedEntry(entry)) {
                     failedItems.add(pending[index].name);
                     continue;
                 }
-                const sanitized = sanitizeDecorationResult(entry);
+                const sanitized = sanitizeDecorationResult(entry.value);
                 if (sanitized) {
                     resolvedMissing.set(pending[index].name, sanitized);
                 }
