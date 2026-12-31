@@ -440,7 +440,7 @@ async fn dump_database_job(
     };
     let runtime_for_task = runtime.clone();
     let connection_for_task = connection_id.clone();
-    let task = tokio::spawn(async move {
+    let task = crate::application::access_control::spawn_in_tenant_scope(async move {
         write_dump(
             &runtime_for_task,
             session_id,
@@ -522,7 +522,7 @@ pub async fn import_database(
     let (file_path, file_name, claimed_upload) = resolve_import_source(runtime, source)?;
     let runtime_for_task = runtime.clone();
     let connection_for_task = connection_id.clone();
-    let task = tokio::spawn(async move {
+    let task = crate::application::access_control::spawn_in_tenant_scope(async move {
         let _claimed_upload = claimed_upload;
         execute_import(
             &runtime_for_task,

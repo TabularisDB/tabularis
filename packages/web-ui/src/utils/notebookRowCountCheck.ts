@@ -47,9 +47,9 @@ export function evaluateRowCountCheck(
     /** A referenced cell loaded only part of its rows, so this result proves nothing. */
     partialInput = false,
 ): RowCountCheckVerdict {
-    // Drivers take column names from the first row, so an empty SELECT has no
-    // columns either. Only a read query counts as zero rows: the missing output
-    // of an UPDATE, a CTE write or SELECT INTO never does.
+    // An empty SELECT can still have no columns, as on MySQL behind a bastion.
+    // Only a read query counts as zero rows: the missing output of an UPDATE,
+    // a CTE write or SELECT INTO never does.
     if (
         result.columns.length === 0 &&
         (result.affected_rows > 0 || !readsRows(sql) || isDataModifyingQuery(sql))

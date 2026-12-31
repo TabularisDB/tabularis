@@ -740,6 +740,21 @@ pub async fn get_table_ddl(params: &ConnectionParams, table_name: &str) -> Resul
     Ok(ddl)
 }
 
+/// Column names of a statement that returned no rows. `describe` prepares it
+/// without the statement cache, which keeps the names from before an
+/// `ALTER TABLE`. It steps only read-only statements, so no write runs twice.
+async fn statement_column_names(conn: &mut sqlx::SqliteConnection, sql: &str) -> Vec<String> {
+    use sqlx::Executor;
+    match conn.describe(sql).await {
+        Ok(described) => described
+            .columns()
+            .iter()
+            .map(|c| c.name().to_string())
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
 /// The part of a dump that creates the triggers of `tables` again, or an
 /// empty string if they have none.
 pub async fn dump_triggers(params: &ConnectionParams, tables: &[String]) -> Result<String, String> {
@@ -905,6 +920,10 @@ async fn exec_on_sqlite_conn(
 
     let (server_time, fetch_time) =
         crate::drivers::common::calculate_query_timing_from_start(start_instant, server_time_ms);
+
+    if columns.is_empty() {
+        columns = statement_column_names(conn, &final_query).await;
+    }
 
     // Apply LIMIT +1 result: if we got page_size+1 rows, has_more=true
     if let Some(ref mut p) = pagination {

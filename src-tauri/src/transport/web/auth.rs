@@ -1,4 +1,7 @@
-use crate::application::{AuthenticatedPrincipal, AuthorizationLevel};
+use crate::application::{
+    access_control::parse_groups_header, AccessGrantSubject, AuthenticatedPrincipal,
+    AuthorizationLevel,
+};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use hmac::{Hmac, Mac};
@@ -16,6 +19,7 @@ pub const CSRF_HEADER_NAME: &str = "x-tabularis-csrf";
 pub const PROXY_SECRET_HEADER_NAME: &str = "x-tabularis-proxy-secret";
 pub const PROXY_USER_HEADER_NAME: &str = "x-tabularis-user";
 pub const PROXY_TENANT_HEADER_NAME: &str = "x-tabularis-tenant";
+pub const PROXY_GROUPS_HEADER_NAME: &str = "x-tabularis-groups";
 pub(crate) const MAX_SESSIONS: usize = 1024;
 
 #[derive(Clone, Debug)]
@@ -61,6 +65,9 @@ pub struct RemoteSessionSecurityConfig {
     pub max_body_bytes: usize,
     pub authorization: AuthorizationLevel,
     pub rate_limit: LoginRateLimitConfig,
+    /// Explicit opt-in to trust `x-tabularis-groups` from the reverse proxy in
+    /// `--access-scope tenant` mode. Defaults to `false` (ignored).
+    pub trust_proxy_groups: bool,
 }
 
 pub enum RemoteAuthentication {
@@ -105,6 +112,7 @@ struct SecurityInner {
     allowed_hosts: HashSet<String>,
     secure_cookie: bool,
     remote: bool,
+    trust_proxy_groups: bool,
     authorization: AuthorizationLevel,
     authentication: Authentication,
     config: SessionSecurityConfig,
@@ -197,6 +205,7 @@ impl LocalSessionSecurity {
                 allowed_hosts: HashSet::from([host]),
                 secure_cookie: false,
                 remote: false,
+                trust_proxy_groups: false,
                 authorization: AuthorizationLevel::LocalAdmin,
                 authentication: Authentication::LocalBootstrap,
                 config: SessionSecurityConfig {
@@ -264,6 +273,7 @@ impl LocalSessionSecurity {
                 allowed_hosts,
                 secure_cookie,
                 remote: true,
+                trust_proxy_groups: config.trust_proxy_groups,
                 authorization: config.authorization,
                 authentication,
                 config: SessionSecurityConfig {
@@ -318,6 +328,10 @@ impl LocalSessionSecurity {
 
     pub fn proxy_authentication(&self) -> bool {
         matches!(self.inner.authentication, Authentication::Proxy(_))
+    }
+
+    pub fn trust_proxy_groups(&self) -> bool {
+        self.inner.trust_proxy_groups
     }
 
     pub fn consume_bootstrap(&self, candidate: &str) -> Option<IssuedSession> {
@@ -375,11 +389,14 @@ impl LocalSessionSecurity {
         candidate: &str,
         user: &str,
         tenant: &str,
+        groups: Option<&str>,
     ) -> Result<(IssuedSession, AuthenticatedPrincipal), AuthenticationError> {
         if !self.proxy_authentication() {
             return Err(AuthenticationError::UnsupportedMode);
         }
-        let Some(principal) = self.verify_proxy_request_with_tenant(candidate, user, tenant) else {
+        let Some(principal) =
+            self.verify_proxy_request_with_tenant(candidate, user, tenant, groups)
+        else {
             return Err(AuthenticationError::InvalidCredentials);
         };
         let mut state = self.lock_state();
@@ -397,12 +414,13 @@ impl LocalSessionSecurity {
         valid_user && hash_token(candidate) == expected
     }
 
-    /// Authenticate the gateway and validate `(tenant_id, user_id)` in tenant scope mode.
+    /// Authenticate the gateway and validate `(tenant_id, user_id, groups)` in tenant scope mode.
     pub(crate) fn verify_proxy_request_with_tenant(
         &self,
         candidate: &str,
         user: &str,
         tenant: &str,
+        groups: Option<&str>,
     ) -> Option<AuthenticatedPrincipal> {
         let Authentication::Proxy(expected) = self.inner.authentication else {
             return None;
@@ -410,7 +428,15 @@ impl LocalSessionSecurity {
         if hash_token(candidate) != expected {
             return None;
         }
-        AuthenticatedPrincipal::new(tenant, user).ok()
+        let parsed_groups = if self.inner.trust_proxy_groups {
+            match groups {
+                Some(raw) => parse_groups_header(raw).ok()?,
+                None => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+        AuthenticatedPrincipal::with_groups(tenant, user, parsed_groups).ok()
     }
 
     pub fn session_ids_for_principal(&self, principal: &AuthenticatedPrincipal) -> Vec<Uuid> {
@@ -420,8 +446,42 @@ impl LocalSessionSecurity {
             .sessions
             .iter()
             .filter_map(|(hash, session)| {
-                (session.expires_at > now && session.principal.as_ref() == Some(principal))
-                    .then_some(session_id(*hash))
+                (session.expires_at > now
+                    && session
+                        .principal
+                        .as_ref()
+                        .is_some_and(|p| p.same_user(principal)))
+                .then_some(session_id(*hash))
+            })
+            .collect()
+    }
+
+    /// Active sessions matching a user or group grant subject.
+    pub fn session_ids_for_subject(&self, subject: &AccessGrantSubject) -> Vec<Uuid> {
+        self.sessions_for_subject(subject)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// Active `(session_id, principal)` pairs matching a user or group grant subject.
+    pub fn sessions_for_subject(
+        &self,
+        subject: &AccessGrantSubject,
+    ) -> Vec<(Uuid, AuthenticatedPrincipal)> {
+        let now = Instant::now();
+        let state = self.lock_state();
+        state
+            .sessions
+            .iter()
+            .filter_map(|(hash, session)| {
+                if session.expires_at <= now {
+                    return None;
+                }
+                let principal = session.principal.as_ref()?;
+                subject
+                    .matches_principal(principal)
+                    .then(|| (session_id(*hash), principal.clone()))
             })
             .collect()
     }
@@ -460,6 +520,14 @@ impl LocalSessionSecurity {
 
     pub fn logout(&self, session: &AuthenticatedSession) {
         self.lock_state().sessions.remove(&session.token_hash);
+    }
+
+    pub fn is_session_active(&self, session: &AuthenticatedSession) -> bool {
+        let now = Instant::now();
+        self.lock_state()
+            .sessions
+            .get(&session.token_hash)
+            .is_some_and(|record| record.expires_at > now)
     }
 
     /// Verify a read-only asset capability against an active session and plugin.

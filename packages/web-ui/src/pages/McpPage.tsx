@@ -8,6 +8,7 @@ import {
     AntigravityIcon,
     CursorIcon,
     DevinIcon,
+    GrokIcon,
     OpenAIIcon,
 } from '@/components/icons/ClientIcons';
 import {AiActivityPanel} from '@/components/settings/AiActivityPanel';
@@ -35,6 +36,8 @@ const ClientIcon = ({clientId, size = 20}: {clientId: string; size?: number}) =>
             return <AntigravityIcon size={size} />;
         case 'codex':
             return <OpenAIIcon size={size} className="text-[#10a37f]" />;
+        case 'grok':
+            return <GrokIcon size={size} className="text-primary" />;
         default:
             return <Cpu size={size} />;
     }
