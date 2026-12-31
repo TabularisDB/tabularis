@@ -1,7 +1,7 @@
 //! Tests for the CLI per-connection access gate and capabilities report.
 
 use super::cli_access::*;
-use crate::config::{is_connection_mcp_enabled, AppConfig};
+use crate::config::{is_connection_cli_enabled, is_connection_mcp_enabled, AppConfig};
 use crate::drivers::driver_trait::DriverCapabilities;
 use crate::models::{ConnectionParams, SavedConnection};
 
