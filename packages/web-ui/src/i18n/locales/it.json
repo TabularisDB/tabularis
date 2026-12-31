@@ -663,7 +663,7 @@
       "chooseProject": "Scegli una cartella di progetto",
       "destination": "Destinazione",
       "linked": "Questo è un collegamento. Il file verrà scritto in {{path}}, che potrebbe essere usato anche da altri strumenti.",
-      "conflict": "È già presente un file diverso dalla versione inclusa in Tabularis. Potresti averlo modificato o provenire da un'altra versione.",
+      "conflict": "È già presente un file diverso dalla versione inclusa in Tabularis. Potresti averlo modificato oppure potrebbe provenire da un'altra versione.",
       "replaceConfirm": "Sostituisci il file esistente",
       "replace": "Sostituisci file",
       "done": "Skill installata. Riavvia {{client}} se non compare.",

@@ -187,7 +187,8 @@ function McpSetupPanel() {
 
     const isCommandClient = selectedClient?.client_type === 'command';
 
-    if (loading) {
+    // Only the first load: a later refresh must not unmount the skill dialog.
+    if (loading && clients.length === 0) {
         return (
             <div className="rounded-lg border border-default bg-surface-secondary/25 py-12 text-center text-sm text-muted">
                 {t('mcp.checking')}

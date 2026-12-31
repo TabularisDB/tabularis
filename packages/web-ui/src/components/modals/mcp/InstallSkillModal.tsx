@@ -41,6 +41,8 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
     const [replace, setReplace] = useState(false);
     const [installed, setInstalled] = useState(false);
     const [busy, setBusy] = useState(false);
+    // Bumped by every folder choice, so choosing the same one reads it again.
+    const [attempt, setAttempt] = useState(0);
     const {copied, copy} = useCopyFeedback();
 
     const titleId = useId();
@@ -70,7 +72,7 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
         return () => {
             stale = true;
         };
-    }, [client, skillClient.id, scope, projectDir, manualOnly, needsProject]);
+    }, [client, skillClient.id, scope, projectDir, attempt, manualOnly, needsProject]);
 
     // Everything known about the previous destination is void for a new one.
     const resetTarget = () => {
@@ -86,9 +88,10 @@ export function InstallSkillModal({client: skillClient, onClose}: InstallSkillMo
                 kind: 'directory',
                 title: t('mcp.skill.projectFolder'),
             });
-            if (!chosen || chosen.reference === projectDir) return;
+            if (!chosen) return;
             resetTarget();
             setProjectDir(chosen.reference);
+            setAttempt((count) => count + 1);
         } catch (cause) {
             setError(String(cause));
         }

@@ -264,6 +264,46 @@ describe('McpPage database skill', () => {
         });
     });
 
+    it('reads a folder again when it is chosen a second time', async () => {
+        const inspect = vi.fn().mockResolvedValue(skillTarget('missing'));
+        mockHost({inspect});
+        mocks.platform.chooseServerPath.mockResolvedValue({reference: '/work/project'});
+        render(<McpPage />);
+
+        const dialog = await openSkillDialog();
+        await within(dialog).findByText(destination);
+        inspect.mockRejectedValueOnce(new Error('Permission denied'));
+        fireEvent.click(within(dialog).getByRole('radio', {name: en.mcp.skill.scopes.project}));
+        const browse = within(dialog).getByRole('button', {name: en.mcp.skill.browse});
+        fireEvent.click(browse);
+        await within(dialog).findByText(/Permission denied/);
+        fireEvent.click(browse);
+
+        await waitFor(() => expect(confirmButton(dialog)).toBeEnabled());
+        expect(within(dialog).queryByText(/Permission denied/)).not.toBeInTheDocument();
+    });
+
+    it('keeps the dialog open while the MCP status reloads', async () => {
+        let finishInstall: (name: string) => void = () => {};
+        mocks.call.mockImplementation((command: string) => {
+            if (command === 'get_mcp_status') return Promise.resolve([codex]);
+            if (command === 'inspect_agent_skill') {
+                return Promise.resolve(skillTarget('missing'));
+            }
+            return new Promise((resolve) => {
+                finishInstall = resolve;
+            });
+        });
+        render(<McpPage />);
+
+        fireEvent.click(await screen.findByRole('button', {name: en.mcp.install}));
+        const dialog = await openSkillDialog();
+        finishInstall('Codex');
+
+        await waitFor(() => expect(called('get_mcp_status')).toHaveLength(2));
+        expect(screen.getByRole('dialog', {name: en.mcp.skill.title})).toBe(dialog);
+    });
+
     it('falls back to the manual command when the host is denied access', async () => {
         mockHost({inspect: () => Promise.reject(new Error('Permission denied'))});
         render(<McpPage />);
