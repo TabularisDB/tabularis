@@ -2112,12 +2112,12 @@ pub async fn temporary_write_status<R: Runtime>(
 ///
 /// This workaround should be removed once the upstream issue is resolved.
 #[tauri::command]
-pub async fn set_window_title(app: AppHandle, title: String) -> Result<(), String> {
-    // Get the main window
-    let window = app
-        .get_webview_window("main")
-        .ok_or("Failed to get main window")?;
-
+pub async fn set_window_title<R: Runtime>(
+    // The invoking webview window, injected by Tauri: each window must update
+    // only its own title, so never resolve a fixed label like "main" here.
+    window: tauri::WebviewWindow<R>,
+    title: String,
+) -> Result<(), String> {
     // Set title using standard Tauri API (works on all platforms)
     window
         .set_title(&title)
