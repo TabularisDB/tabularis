@@ -3880,7 +3880,19 @@
     "collapse": "Collapse right sidebar",
     "expand": "Expand right sidebar"
   },
+  "cellValueView": {
+    "auto": "Auto",
+    "empty": "This cell has no text to show.",
+    "previousRow": "Previous row",
+    "nextRow": "Next row",
+    "resize": "Resize panel",
+    "format": "Format",
+    "text": "Text",
+    "invalidJson": "Not valid JSON. Showing the original text.",
+    "invalidXml": "Not well-formed XML. Showing the original text."
+  },
   "contextMenu": {
+    "viewValue": "View value",
     "openSidebar": "Open Sidebar Editor",
     "openJsonEditor": "Open in JSON Editor",
     "openLink": "Open link",

@@ -3933,7 +3933,19 @@
     "collapse": "طي الشريط الجانبي الأيمن",
     "expand": "توسيع الشريط الجانبي الأيمن"
   },
+  "cellValueView": {
+    "auto": "تلقائي",
+    "empty": "لا يوجد نص لعرضه في هذه الخلية.",
+    "previousRow": "الصف السابق",
+    "nextRow": "الصف التالي",
+    "resize": "تغيير حجم اللوحة",
+    "format": "التنسيق",
+    "text": "نص",
+    "invalidJson": "JSON غير صالح. يُعرض النص الأصلي.",
+    "invalidXml": "XML غير سليم البنية. يُعرض النص الأصلي."
+  },
   "contextMenu": {
+    "viewValue": "عرض القيمة",
     "openSidebar": "فتح محرر الشريط الجانبي",
     "openJsonEditor": "فتح في محرر JSON",
     "openLink": "فتح الرابط",

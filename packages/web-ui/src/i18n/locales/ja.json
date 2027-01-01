@@ -3782,7 +3782,19 @@
     "collapse": "折りたたむ",
     "expand": "展開する"
   },
+  "cellValueView": {
+    "auto": "自動",
+    "empty": "このセルに表示できるテキストはありません。",
+    "previousRow": "前の行",
+    "nextRow": "次の行",
+    "resize": "パネルのサイズを変更",
+    "format": "形式",
+    "text": "テキスト",
+    "invalidJson": "有効な JSON ではありません。元のテキストを表示しています。",
+    "invalidXml": "整形式の XML ではありません。元のテキストを表示しています。"
+  },
   "contextMenu": {
+    "viewValue": "値を表示",
     "openSidebar": "サイドバーエディタで開く",
     "openLink": "リンクを開く",
     "openLinkFailed": "リンクを開けませんでした: {{error}}"

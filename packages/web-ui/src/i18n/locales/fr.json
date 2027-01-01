@@ -3883,7 +3883,19 @@
     "collapse": "Réduire",
     "expand": "Développer"
   },
+  "cellValueView": {
+    "auto": "Auto",
+    "empty": "Cette cellule ne contient aucun texte à afficher.",
+    "previousRow": "Ligne précédente",
+    "nextRow": "Ligne suivante",
+    "resize": "Redimensionner le panneau",
+    "format": "Format",
+    "text": "Texte",
+    "invalidJson": "JSON non valide. Le texte d’origine est affiché.",
+    "invalidXml": "XML mal formé. Le texte d’origine est affiché."
+  },
   "contextMenu": {
+    "viewValue": "Afficher la valeur",
     "openSidebar": "Ouvrir l’éditeur latéral",
     "openJsonEditor": "Ouvrir dans l’éditeur JSON",
     "openLink": "Ouvrir le lien",

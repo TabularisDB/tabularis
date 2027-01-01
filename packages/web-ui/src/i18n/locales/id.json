@@ -3835,7 +3835,19 @@
     "collapse": "Ciutkan sidebar kanan",
     "expand": "Bentangkan sidebar kanan"
   },
+  "cellValueView": {
+    "auto": "Otomatis",
+    "empty": "Sel ini tidak memiliki teks untuk ditampilkan.",
+    "previousRow": "Baris sebelumnya",
+    "nextRow": "Baris berikutnya",
+    "resize": "Ubah ukuran panel",
+    "format": "Format",
+    "text": "Teks",
+    "invalidJson": "Bukan JSON yang valid. Menampilkan teks asli.",
+    "invalidXml": "Bukan XML yang terbentuk dengan benar. Menampilkan teks asli."
+  },
   "contextMenu": {
+    "viewValue": "Lihat nilai",
     "openSidebar": "Buka Editor Sidebar",
     "openJsonEditor": "Buka di Editor JSON",
     "openLink": "Buka tautan",

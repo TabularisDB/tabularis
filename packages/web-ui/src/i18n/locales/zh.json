@@ -3702,7 +3702,19 @@
     "collapse": "折叠",
     "expand": "展开"
   },
+  "cellValueView": {
+    "auto": "自动",
+    "empty": "此单元格没有可显示的文本。",
+    "previousRow": "上一行",
+    "nextRow": "下一行",
+    "resize": "调整面板大小",
+    "format": "格式",
+    "text": "文本",
+    "invalidJson": "不是有效的 JSON，显示原始文本。",
+    "invalidXml": "不是格式正确的 XML，显示原始文本。"
+  },
   "contextMenu": {
+    "viewValue": "查看值",
     "openSidebar": "打开侧边栏编辑器",
     "openJsonEditor": "在 JSON 编辑器中打开",
     "openLink": "打开链接",
