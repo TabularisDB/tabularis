@@ -10,7 +10,7 @@
 // column names.
 
 import type {DialectOptions} from './index';
-import {scanComment} from './tokenizer';
+import {scanComment, scanToken} from './tokenizer';
 
 type RoutineHeaderPhase =
     | ''
@@ -83,12 +83,20 @@ export interface CompoundBodyState {
     seenParamsParen: boolean;
     /** End offset before an optional quoted/unquoted header argument. */
     expectEnd: number;
+    /** End offset (closing marker) of the executable comment currently being scanned, or -1. */
+    execCommentEnd: number;
+    /** `execCommentEnd` active when `dotEnd` was recorded. */
+    dotCommentEnd: number;
+    /** `execCommentEnd` active when `expectEnd` was recorded. */
+    expectCommentEnd: number;
+    /** `execCommentEnd` active when `handlerEnd` was recorded. */
+    handlerCommentEnd: number;
 }
 
 // Enough for `CREATE [TEMP | TEMPORARY] TRIGGER` and `CREATE [OR REPLACE] FUNCTION`.
 const LEADING_WORDS = 10;
-const WORD_RE = /[A-Za-z_][A-Za-z0-9_$]*/y;
-const WORD_CHAR_RE = /[A-Za-z0-9_$]/;
+const WORD_RE = /[\p{L}_$][\p{L}\p{N}\p{M}_$]*/uy;
+const WORD_CHAR_RE = /[\p{L}\p{N}\p{M}_$]/u;
 
 export function createCompoundBodyState(): CompoundBodyState {
     return {
@@ -108,6 +116,10 @@ export function createCompoundBodyState(): CompoundBodyState {
         headerSubstep: '',
         seenParamsParen: false,
         expectEnd: 0,
+        execCommentEnd: -1,
+        dotCommentEnd: -1,
+        expectCommentEnd: -1,
+        handlerCommentEnd: -1,
     };
 }
 
@@ -134,6 +146,10 @@ export function resetCompoundBodyState(state: CompoundBodyState): void {
     state.headerSubstep = '';
     state.seenParamsParen = false;
     state.expectEnd = 0;
+    state.execCommentEnd = -1;
+    state.dotCommentEnd = -1;
+    state.expectCommentEnd = -1;
+    state.handlerCommentEnd = -1;
 }
 
 /** `CREATE [TEMP | TEMPORARY] TRIGGER`. */
@@ -185,43 +201,135 @@ const RETURN_TYPE_CONTINUATIONS = new Set([
     'ASCII',
     'UNICODE',
     'TYPE',
+    'ROWTYPE',
 ]);
 const FLOW_CONTROL_ENDS = new Set(['IF', 'LOOP', 'WHILE', 'REPEAT']);
 // Words after which a MySQL body starts a new statement.
 const STATEMENT_OPENERS = new Set(['BEGIN', 'THEN', 'ELSE', 'DO', 'REPEAT', 'LOOP']);
 
-/** The index of the next code after `position`, past whitespace and comments. */
-function skipTrivia(source: string, position: number, options: DialectOptions): number {
+interface TriviaSkipResult {
+    readonly index: number;
+    readonly commentEnd: number;
+}
+
+function isWordCharAt(source: string, index: number): boolean {
+    const code = source.charCodeAt(index);
+    if (code < 0xd800 || code > 0xdfff) {
+        return WORD_CHAR_RE.test(source[index]);
+    }
+    let start = index;
+    if (code >= 0xdc00 && index > 0) {
+        const prev = source.charCodeAt(index - 1);
+        if (prev >= 0xd800 && prev <= 0xdbff) start = index - 1;
+    }
+    const codePoint = source.codePointAt(start);
+    return codePoint !== undefined && WORD_CHAR_RE.test(String.fromCodePoint(codePoint));
+}
+
+function skipExecCommentOpen(source: string, index: number, options: DialectOptions): number {
+    if (
+        !options.executableComments ||
+        !options.blockComments ||
+        source[index] !== '/' ||
+        source[index + 1] !== '*' ||
+        source[index + 2] !== '!'
+    ) {
+        return index;
+    }
+    let next = index + 3;
+    while (next < source.length) {
+        const code = source.charCodeAt(next);
+        if (code < 0x30 || code > 0x39) break;
+        next++;
+    }
+    return next;
+}
+
+/**
+ * The index of the next code after `position`, stepping through whitespace,
+ * comments, and executable-comment boundaries (`/*!digits ... *\/`).
+ */
+function skipTriviaState(
+    source: string,
+    position: number,
+    options: DialectOptions,
+    execCommentEnd = -1,
+): TriviaSkipResult {
     let index = position;
+    let commentEnd = execCommentEnd;
     while (index < source.length) {
         if (/\s/.test(source[index])) {
             index++;
             continue;
         }
+        if (
+            commentEnd >= 0 &&
+            index === commentEnd &&
+            source[index] === '*' &&
+            source[index + 1] === '/'
+        ) {
+            index += 2;
+            commentEnd = -1;
+            continue;
+        }
         // The tokenizer's rules: `END--1` is a subtraction, not a comment.
         const comment = scanComment(source, index, options);
-        if (comment === null || comment.kind === 'data') break;
-        index += comment.length;
+        if (comment !== null) {
+            if (comment.kind !== 'data') {
+                index += comment.length;
+                continue;
+            }
+            const afterExecOpen = skipExecCommentOpen(source, index, options);
+            if (afterExecOpen > index) {
+                const end = index + comment.length;
+                const hasClose =
+                    end >= index + 5 && source[end - 2] === '*' && source[end - 1] === '/';
+                commentEnd = hasClose ? end - 2 : -1;
+                index = afterExecOpen;
+                continue;
+            }
+        }
+        break;
     }
-    return index;
+    return {index, commentEnd};
+}
+
+/** The index of the next code after `position`, past whitespace and comments. */
+function skipTrivia(
+    source: string,
+    position: number,
+    options: DialectOptions,
+    execCommentEnd = -1,
+): number {
+    return skipTriviaState(source, position, options, execCommentEnd).index;
 }
 
 /** The `.` at `position` ends a number (`1.`), not a qualifier. */
-function isAfterNumber(source: string, position: number): boolean {
+function isAfterNumber(source: string, position: number, minPosition = 0): boolean {
     let start = position;
-    while (start > 0 && WORD_CHAR_RE.test(source[start - 1])) start--;
+    while (start > minPosition && isWordCharAt(source, start - 1)) start--;
     return start < position && /[0-9]/.test(source[start]);
 }
 
 /** The upper-cased word after `position`, past whitespace and comments, or ''. */
-function nextWord(source: string, position: number, options: DialectOptions): string {
-    WORD_RE.lastIndex = skipTrivia(source, position, options);
+function nextWord(
+    source: string,
+    position: number,
+    options: DialectOptions,
+    execCommentEnd = -1,
+): string {
+    WORD_RE.lastIndex = skipTrivia(source, position, options, execCommentEnd);
     const match = WORD_RE.exec(source);
     return match ? match[0].toUpperCase() : '';
 }
 
-function isLabelColon(source: string, end: number, options: DialectOptions): boolean {
-    const next = skipTrivia(source, end, options);
+function isLabelColon(
+    source: string,
+    end: number,
+    options: DialectOptions,
+    execCommentEnd = -1,
+): boolean {
+    const next = skipTrivia(source, end, options, execCommentEnd);
     return source[next] === ':' && source[next + 1] !== '=';
 }
 
@@ -242,14 +350,16 @@ function onCreateHeadWord(
     state: CompoundBodyState,
 ): void {
     if (state.definer === 'EXPECT_USER') {
-        const isUser = skipTrivia(source, state.expectEnd, options) === position;
+        const isUser =
+            skipTrivia(source, state.expectEnd, options, state.expectCommentEnd) === position;
         if (isUser) {
             state.definer = 'AFTER_USER';
             return;
         }
         state.definer = '';
     } else if (state.definer === 'EXPECT_HOST') {
-        const isHost = skipTrivia(source, state.expectEnd, options) === position;
+        const isHost =
+            skipTrivia(source, state.expectEnd, options, state.expectCommentEnd) === position;
         state.definer = '';
         if (isHost) return;
     } else {
@@ -368,9 +478,20 @@ function onRoutineHeaderWord(
         onCreateHeadWord(source, position, word, options, state);
         return;
     }
-    if (state.routineHeader === 'PROC_PARAMS' || state.routineHeader === 'FUNC_PARAMS') return;
+    if (state.routineHeader === 'PROC_PARAMS') {
+        if (!state.seenParamsParen && (word === 'AS' || word === 'IS')) {
+            state.routineHeader = 'BODY_START';
+        }
+        return;
+    }
+    if (state.routineHeader === 'FUNC_PARAMS') {
+        if (!state.seenParamsParen && (word === 'RETURNS' || word === 'RETURN')) {
+            state.routineHeader = 'FUNC_RETURNS_HEAD';
+        }
+        return;
+    }
     if (state.routineHeader === 'FUNC_EXPECT_RETURNS') {
-        state.routineHeader = word === 'RETURNS' ? 'FUNC_RETURNS_HEAD' : '';
+        state.routineHeader = word === 'RETURNS' || word === 'RETURN' ? 'FUNC_RETURNS_HEAD' : '';
         return;
     }
     if (state.routineHeader === 'FUNC_RETURNS_HEAD') {
@@ -378,7 +499,8 @@ function onRoutineHeaderWord(
         return;
     }
     if (state.routineHeader === 'FUNC_RETURNS_ARG') {
-        const isArg = skipTrivia(source, state.expectEnd, options) === position;
+        const isArg =
+            skipTrivia(source, state.expectEnd, options, state.expectCommentEnd) === position;
         state.routineHeader = 'FUNC_RETURNS_TAIL';
         if (isArg) return;
     }
@@ -391,6 +513,16 @@ function onRoutineHeaderWord(
         ) {
             state.routineHeader = 'FUNC_RETURNS_ARG';
             state.expectEnd = end;
+            state.expectCommentEnd = state.execCommentEnd;
+            return;
+        }
+        if (word === 'COMPRESSED') {
+            const next = skipTriviaState(source, end, options, state.execCommentEnd);
+            if (source[next.index] === '=') {
+                state.routineHeader = 'FUNC_RETURNS_ARG';
+                state.expectEnd = next.index + 1;
+                state.expectCommentEnd = next.commentEnd;
+            }
             return;
         }
         if (RETURN_TYPE_CONTINUATIONS.has(word)) return;
@@ -405,12 +537,14 @@ function onRoutineHeaderWord(
         if (word === 'FOLLOWS' || word === 'PRECEDES') {
             state.routineHeader = 'TRIGGER_ORDER_NAME';
             state.expectEnd = end;
+            state.expectCommentEnd = state.execCommentEnd;
             return;
         }
         state.routineHeader = 'BODY_START';
     }
     if (state.routineHeader === 'TRIGGER_ORDER_NAME') {
-        const isName = skipTrivia(source, state.expectEnd, options) === position;
+        const isName =
+            skipTrivia(source, state.expectEnd, options, state.expectCommentEnd) === position;
         state.routineHeader = 'BODY_START';
         if (isName) return;
     }
@@ -432,7 +566,11 @@ function onRoutineHeaderWord(
     }
     if (state.routineHeader === 'BODY_OPTIONS') {
         if (advanceBodyOption(word, state)) return;
-        if (isLabelColon(source, end, options)) {
+        if (isLabelColon(source, end, options, state.execCommentEnd)) {
+            state.routineHeader = 'BODY_START';
+            return;
+        }
+        if (word === 'AS' || word === 'IS') {
             state.routineHeader = 'BODY_START';
             return;
         }
@@ -440,7 +578,7 @@ function onRoutineHeaderWord(
         state.routineHeader = 'BODY_START';
     }
     if (state.routineHeader === 'BODY_START') {
-        if (isLabelColon(source, end, options)) return;
+        if (isLabelColon(source, end, options, state.execCommentEnd)) return;
         if (word === 'BEGIN') openRoutineBody(state);
         else state.routineHeader = 'SINGLE_BODY';
     }
@@ -473,12 +611,14 @@ function onRoutineHeaderPunctuation(ch: string, position: number, state: Compoun
         if (ch === '=') {
             state.definer = 'EXPECT_USER';
             state.expectEnd = position + 1;
+            state.expectCommentEnd = state.execCommentEnd;
         } else {
             state.definer = '';
         }
     } else if ((state.definer === 'EXPECT_USER' || state.definer === 'AFTER_USER') && ch === '@') {
         state.definer = 'EXPECT_HOST';
         state.expectEnd = position + 1;
+        state.expectCommentEnd = state.execCommentEnd;
     }
 }
 
@@ -489,6 +629,7 @@ function onRoutineHeaderPunctuation(ch: string, position: number, state: Compoun
  */
 function onRoutineBodyWord(
     source: string,
+    position: number,
     end: number,
     word: string,
     options: DialectOptions,
@@ -502,7 +643,7 @@ function onRoutineBodyWord(
     // it leaves code between the condition list and this word.
     if (
         state.handler === 'CONDITION' &&
-        skipTrivia(source, state.handlerEnd, options) !== end - word.length
+        skipTrivia(source, state.handlerEnd, options, state.handlerCommentEnd) !== position
     ) {
         state.handler = 'AFTER';
     }
@@ -510,6 +651,7 @@ function onRoutineBodyWord(
         if (word === 'SQLSTATE') state.handler = 'SQLSTATE';
         else if (word !== 'NOT') state.handler = 'AFTER';
         state.handlerEnd = end;
+        state.handlerCommentEnd = state.execCommentEnd;
         return;
     }
     if (state.handler === 'SQLSTATE' && word === 'VALUE') return;
@@ -521,12 +663,13 @@ function onRoutineBodyWord(
     if (word === 'FOR' && state.statementWord === 'DECLARE' && state.previous === 'HANDLER') {
         state.handler = 'CONDITION';
         state.handlerEnd = end;
+        state.handlerCommentEnd = state.execCommentEnd;
     } else if (word === 'BEGIN' && atStart) open.push('BEGIN');
     // The CASE of `END CASE` closes a statement; it was opened at its start.
     else if (word === 'CASE' && state.previous !== 'END') {
         open.push(atStart ? 'CASE_STATEMENT' : 'CASE');
     } else if (word === 'END') {
-        const next = nextWord(source, end, options);
+        const next = nextWord(source, end, options, state.execCommentEnd);
         const innermost = open[open.length - 1];
         if (FLOW_CONTROL_ENDS.has(next)) return;
         if (next === 'CASE' ? innermost === 'CASE_STATEMENT' : innermost === 'CASE') {
@@ -538,20 +681,46 @@ function onRoutineBodyWord(
     }
 }
 
-/**
- * Called on every code character outside strings and comments. Reads the
- * word starting at `position`, if any, and skips field names such as
- * `new.end`.
- */
-export function onBodyCharacter(
+function onExecutableComment(
     source: string,
     position: number,
+    innerStart: number,
+    options: DialectOptions,
+    state: CompoundBodyState,
+): void {
+    const comment = scanComment(source, position, options);
+    if (!comment) return;
+    const commentEnd = position + comment.length;
+    const hasClose =
+        commentEnd >= position + 5 &&
+        source[commentEnd - 2] === '*' &&
+        source[commentEnd - 1] === '/';
+    const innerEnd = hasClose ? commentEnd - 2 : commentEnd;
+    const prevCommentEnd = state.execCommentEnd;
+    state.execCommentEnd = hasClose ? innerEnd : -1;
+    const innerState = {delimiter: '', lineLeading: false};
+    let pos = innerStart;
+    while (pos < innerEnd) {
+        const token = scanToken(source, pos, options, innerState);
+        if (token === null) break;
+        if (token.kind === 'data') {
+            processBodyCharacter(source, pos, innerStart, options, state);
+        }
+        pos += token.length;
+    }
+    state.execCommentEnd = prevCommentEnd;
+}
+
+function processBodyCharacter(
+    source: string,
+    position: number,
+    minPosition: number,
     options: DialectOptions,
     state: CompoundBodyState,
 ): void {
     const ch = source[position];
     // Punctuation separates words: `begin, atomic` is not BEGIN ATOMIC.
-    if (!WORD_CHAR_RE.test(ch)) {
+    if (!isWordCharAt(source, position)) {
         if (ch === '(') {
             if (options.routineBodies && !state.inBody) {
                 onRoutineHeaderPunctuation(ch, position, state);
@@ -567,7 +736,10 @@ export function onBodyCharacter(
         }
         state.previous = '';
         if (/\s/.test(ch)) return;
-        if (ch === '.') state.dotEnd = isAfterNumber(source, position) ? -1 : position + 1;
+        if (ch === '.') {
+            state.dotEnd = isAfterNumber(source, position, minPosition) ? -1 : position + 1;
+            state.dotCommentEnd = state.dotEnd >= 0 ? state.execCommentEnd : -1;
+        }
         // `;` ends a statement and a label (`lbl:`, not `:=`) starts one.
         if (ch === ';' || (ch === ':' && source[position + 1] !== '=')) {
             state.atStatementStart = true;
@@ -576,11 +748,12 @@ export function onBodyCharacter(
         if (ch === ',' && state.handler !== '') {
             state.handler = 'CONDITION';
             state.handlerEnd = position + 1;
+            state.handlerCommentEnd = state.execCommentEnd;
         }
         return;
     }
-    const before = position > 0 ? source[position - 1] : '';
-    if (WORD_CHAR_RE.test(before)) return;
+    const before = position > minPosition ? source[position - 1] : '';
+    if (position > minPosition && isWordCharAt(source, position - 1)) return;
     WORD_RE.lastIndex = position;
     const match = WORD_RE.exec(source);
     if (!match) {
@@ -590,18 +763,21 @@ export function onBodyCharacter(
         return;
     }
     // Field and variable names: `new.end`, `t . case`, `@end`, `@@autocommit`.
-    const afterDot = state.dotEnd >= 0 && skipTrivia(source, state.dotEnd, options) === position;
+    const afterDot =
+        state.dotEnd >= 0 &&
+        skipTrivia(source, state.dotEnd, options, state.dotCommentEnd) === position;
     if (before === '@' || afterDot) {
         state.previous = '';
         state.atStatementStart = false;
         return;
     }
 
+    const end = position + match[0].length;
     const word = match[0].toUpperCase();
     if (state.leading.length < LEADING_WORDS) state.leading.push(word);
 
     if (state.inBody && state.open.length > 0) {
-        onRoutineBodyWord(source, position + word.length, word, options, state);
+        onRoutineBodyWord(source, position, end, word, options, state);
         // The THEN and ELSE of a CASE expression are followed by a value.
         state.atStatementStart =
             STATEMENT_OPENERS.has(word) &&
@@ -623,7 +799,26 @@ export function onBodyCharacter(
         state.inBody = true;
         state.caseDepth = 0;
     } else if (options.routineBodies && state.parenDepth === 0) {
-        onRoutineHeaderWord(source, position, position + word.length, word, options, state);
+        onRoutineHeaderWord(source, position, end, word, options, state);
     }
     state.previous = word;
+}
+
+/**
+ * Called on every code character outside strings and comments. Reads the
+ * word starting at `position`, if any, and skips field names such as
+ * `new.end`.
+ */
+export function onBodyCharacter(
+    source: string,
+    position: number,
+    options: DialectOptions,
+    state: CompoundBodyState,
+): void {
+    const afterExecOpen = skipExecCommentOpen(source, position, options);
+    if (afterExecOpen > position) {
+        onExecutableComment(source, position, afterExecOpen, options, state);
+        return;
+    }
+    processBodyCharacter(source, position, 0, options, state);
 }

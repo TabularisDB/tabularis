@@ -368,6 +368,84 @@ describe('compound statement bodies', () => {
             ]);
         });
 
+        it('supports MariaDB Oracle-mode AS/IS and RETURN headers', () => {
+            const compoundCases = [
+                'CREATE PROCEDURE p AS BEGIN SELECT 1; SELECT 2; END',
+                'CREATE PROCEDURE p IS BEGIN SELECT 1; SELECT 2; END',
+                'CREATE PROCEDURE p() AS BEGIN SELECT 1; SELECT 2; END',
+                'CREATE PROCEDURE p() IS BEGIN SELECT 1; SELECT 2; END',
+                'CREATE PROCEDURE p() DETERMINISTIC AS BEGIN SELECT 1; SELECT 2; END',
+                'CREATE FUNCTION f RETURN INT AS BEGIN SELECT 1; RETURN 1; END',
+                'CREATE FUNCTION f() RETURN INT IS BEGIN SELECT 1; RETURN 1; END',
+            ];
+            for (const first of compoundCases) {
+                expect(splitQueries(`${first};\nSELECT 3;`, 'mysql')).toEqual([first, 'SELECT 3']);
+            }
+            expect(
+                splitQueries(
+                    'CREATE FUNCTION f(begin INT) RETURN INT RETURN begin;\nDELETE FROM scratch;',
+                    'mysql',
+                ),
+            ).toEqual([
+                'CREATE FUNCTION f(begin INT) RETURN INT RETURN begin',
+                'DELETE FROM scratch',
+            ]);
+        });
+
+        it('supports COMPRESSED and COMPRESSED=method function return types', () => {
+            const compoundCases = [
+                'CREATE FUNCTION f() RETURNS VARCHAR(20) COMPRESSED BEGIN RETURN NULL; END',
+                'CREATE FUNCTION f() RETURNS VARCHAR(20) COMPRESSED=zlib BEGIN RETURN NULL; END',
+                'CREATE FUNCTION f() RETURNS VARCHAR(20) COMPRESSED = zlib DETERMINISTIC BEGIN SELECT 1; RETURN NULL; END',
+                "CREATE FUNCTION f() RETURNS VARCHAR(20) COMPRESSED = 'zlib' BEGIN RETURN NULL; END",
+            ];
+            for (const first of compoundCases) {
+                expect(splitQueries(`${first};\nSELECT 3;`, 'mysql')).toEqual([first, 'SELECT 3']);
+            }
+            expect(
+                splitQueries(
+                    'CREATE FUNCTION f(begin INT) RETURNS VARCHAR(20) COMPRESSED=zlib RETURN begin;\nDELETE FROM scratch;',
+                    'mysql',
+                ),
+            ).toEqual([
+                'CREATE FUNCTION f(begin INT) RETURNS VARCHAR(20) COMPRESSED=zlib RETURN begin',
+                'DELETE FROM scratch',
+            ]);
+        });
+
+        it('reads complete non-ASCII identifiers before selecting SINGLE_BODY', () => {
+            const compoundCases = [
+                'CREATE PROCEDURE p() blöck_label:\nBEGIN SELECT 1; SELECT 2; END blöck_label',
+                'CREATE PROCEDURE p() straße: BEGIN SELECT 1; SELECT 2; END straße',
+                'CREATE TRIGGER t AFTER INSERT ON a FOR EACH ROW FOLLOWS othér_t BEGIN DELETE FROM b; DELETE FROM c; END',
+            ];
+            for (const first of compoundCases) {
+                expect(splitQueries(`${first};\nSELECT 3;`, 'mysql')).toEqual([first, 'SELECT 3']);
+            }
+        });
+
+        it('preserves routine header progress through executable comments', () => {
+            const compoundCases = [
+                'CREATE FUNCTION f() RETURNS /*!80000 INT */\nBEGIN RETURN 1; END',
+                'CREATE PROCEDURE p /*!80000 () */ BEGIN SELECT 1; SELECT 2; END',
+                "CREATE FUNCTION f() RETURNS VARCHAR(20) CHARSET /*!80000 utf8mb4 */ BEGIN RETURN 'a'; END",
+                "CREATE FUNCTION f() RETURNS VARCHAR(20) /*!80000 CHARSET */ utf8mb4 BEGIN RETURN 'a'; END",
+                'CREATE /*!50017 DEFINER=`root`@`localhost`*/ TRIGGER t AFTER INSERT ON a FOR EACH ROW BEGIN DELETE FROM b; DELETE FROM c; END',
+            ];
+            for (const first of compoundCases) {
+                expect(splitQueries(`${first};\nSELECT 2;`, 'mysql')).toEqual([first, 'SELECT 2']);
+            }
+            expect(
+                splitQueries(
+                    'CREATE PROCEDURE p /*!80000 (IN begin INT) */ SELECT begin FROM t;\nDELETE FROM scratch;',
+                    'mysql',
+                ),
+            ).toEqual([
+                'CREATE PROCEDURE p /*!80000 (IN begin INT) */ SELECT begin FROM t',
+                'DELETE FROM scratch',
+            ]);
+        });
+
         it('still splits transactions and routines without a BEGIN body', () => {
             expect(splitQueries('BEGIN; SELECT 1; COMMIT;', 'mysql')).toEqual([
                 'BEGIN',
