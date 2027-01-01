@@ -446,6 +446,66 @@ describe('compound statement bodies', () => {
             ]);
         });
 
+        it('accepts VARCHARACTER as a return-type continuation', () => {
+            const compoundCases = [
+                'CREATE FUNCTION f() RETURNS LONG VARCHARACTER BEGIN RETURN NULL; END',
+                'CREATE FUNCTION f() RETURNS NATIONAL VARCHARACTER(20) BEGIN RETURN NULL; END',
+            ];
+            for (const first of compoundCases) {
+                expect(splitQueries(`${first};\nSELECT 9;`, 'mysql')).toEqual([first, 'SELECT 9']);
+            }
+            expect(
+                splitQueries(
+                    'CREATE FUNCTION f(begin INT) RETURNS NATIONAL VARCHARACTER(20) RETURN begin;\nDELETE FROM scratch;',
+                    'mysql',
+                ),
+            ).toEqual([
+                'CREATE FUNCTION f(begin INT) RETURNS NATIONAL VARCHARACTER(20) RETURN begin',
+                'DELETE FROM scratch',
+            ]);
+        });
+
+        it('tracks compound control-statement bodies and nested blocks', () => {
+            const trigger =
+                'CREATE TRIGGER t AFTER INSERT ON a FOR EACH ROW\n' +
+                'IF NEW.a THEN\n' +
+                '  BEGIN DELETE FROM b; DELETE FROM c; END;\n' +
+                'END IF';
+            expect(splitQueries(`${trigger};\nSELECT 9;`, 'mysql')).toEqual([trigger, 'SELECT 9']);
+
+            const compoundCases = [
+                'CREATE PROCEDURE p(x INT) CASE x WHEN 1 THEN SELECT 1; ELSE SELECT 2; END CASE',
+                'CREATE PROCEDURE p() lbl: LOOP LEAVE lbl; SELECT 1; END LOOP lbl',
+                'CREATE PROCEDURE p(i INT) WHILE i > 0 DO SET i = i - 1; END WHILE',
+                'CREATE PROCEDURE p(i INT) REPEAT SET i = i - 1; UNTIL i <= 0 END REPEAT',
+                'CREATE PROCEDURE p() FOR i IN 1..5 DO SELECT i; SELECT i + 1; END FOR',
+                'CREATE PROCEDURE p() BEGIN SELECT CASE WHEN x THEN 1 ELSE 2 END FOR UPDATE; SELECT 2; END',
+                'CREATE PROCEDURE p() BEGIN DO IF(1, 2, 3); SELECT 2; END',
+            ];
+            for (const first of compoundCases) {
+                expect(splitQueries(`${first};\nSELECT 9;`, 'mysql')).toEqual([first, 'SELECT 9']);
+            }
+        });
+
+        it('ignores version-gated executable comments for the body stack', () => {
+            const procWithGatedBegin =
+                'CREATE PROCEDURE p()\nBEGIN\n  /*!99999 BEGIN */\n  SELECT 1;\nEND';
+            expect(splitQueries(`${procWithGatedBegin};\nSELECT 9;`, 'mysql')).toEqual([
+                procWithGatedBegin,
+                'SELECT 9',
+            ]);
+
+            const cases = [
+                'CREATE PROCEDURE p() BEGIN /*!99999 END */ SELECT 1; SELECT 2; END',
+                'CREATE PROCEDURE p() /*!99999 BEGIN */ SELECT 1',
+                'CREATE PROCEDURE p() BEGIN /*! BEGIN */ SELECT 1; END; SELECT 2; END',
+                '/*!50003 CREATE DEFINER=`root`@`localhost` PROCEDURE `p`() BEGIN SELECT 1; SELECT 2; END */',
+            ];
+            for (const first of cases) {
+                expect(splitQueries(`${first};\nSELECT 9;`, 'mysql')).toEqual([first, 'SELECT 9']);
+            }
+        });
+
         it('still splits transactions and routines without a BEGIN body', () => {
             expect(splitQueries('BEGIN; SELECT 1; COMMIT;', 'mysql')).toEqual([
                 'BEGIN',

@@ -54,9 +54,10 @@ export interface CompoundBodyState {
     inBody: boolean;
     caseDepth: number;
     /**
-     * Open constructs of a MySQL body, innermost last: `BEGIN` blocks, `CASE`
-     * statements (`CASE_STATEMENT`) and `CASE … END` expressions (`CASE`).
-     * Empty for the other bodies.
+     * Open constructs of a MySQL body, innermost last: `BEGIN` blocks,
+     * compound control statements (`CASE_STATEMENT`, `IF`, `LOOP`, `WHILE`,
+     * `REPEAT`, `FOR`), and `CASE … END` expressions (`CASE`). Empty for the
+     * other bodies.
      */
     readonly open: string[];
     /** A MySQL body is at the start of a statement, where a block can open or end. */
@@ -188,6 +189,7 @@ const RETURN_TYPE_CONTINUATIONS = new Set([
     'PRECISION',
     'VARBINARY',
     'VARCHAR',
+    'VARCHARACTER',
     'CHAR',
     'CHARACTER',
     'VARYING',
@@ -203,7 +205,16 @@ const RETURN_TYPE_CONTINUATIONS = new Set([
     'TYPE',
     'ROWTYPE',
 ]);
-const FLOW_CONTROL_ENDS = new Set(['IF', 'LOOP', 'WHILE', 'REPEAT']);
+const FLOW_CONTROL_ENDS = new Set(['IF', 'LOOP', 'WHILE', 'REPEAT', 'FOR']);
+const COMPOUND_STATEMENT_OPENERS = new Set([
+    'BEGIN',
+    'CASE',
+    'IF',
+    'LOOP',
+    'WHILE',
+    'REPEAT',
+    'FOR',
+]);
 // Words after which a MySQL body starts a new statement.
 const STATEMENT_OPENERS = new Set(['BEGIN', 'THEN', 'ELSE', 'DO', 'REPEAT', 'LOOP']);
 
@@ -242,7 +253,7 @@ function skipExecCommentOpen(source: string, index: number, options: DialectOpti
         if (code < 0x30 || code > 0x39) break;
         next++;
     }
-    return next;
+    return next - (index + 3) >= 5 ? next : index + 3;
 }
 
 /**
@@ -254,6 +265,7 @@ function skipTriviaState(
     position: number,
     options: DialectOptions,
     execCommentEnd = -1,
+    skipVersionGated = false,
 ): TriviaSkipResult {
     let index = position;
     let commentEnd = execCommentEnd;
@@ -281,6 +293,10 @@ function skipTriviaState(
             }
             const afterExecOpen = skipExecCommentOpen(source, index, options);
             if (afterExecOpen > index) {
+                if (skipVersionGated && afterExecOpen > index + 3) {
+                    index += comment.length;
+                    continue;
+                }
                 const end = index + comment.length;
                 const hasClose =
                     end >= index + 5 && source[end - 2] === '*' && source[end - 1] === '/';
@@ -300,8 +316,9 @@ function skipTrivia(
     position: number,
     options: DialectOptions,
     execCommentEnd = -1,
+    skipVersionGated = false,
 ): number {
-    return skipTriviaState(source, position, options, execCommentEnd).index;
+    return skipTriviaState(source, position, options, execCommentEnd, skipVersionGated).index;
 }
 
 /** The `.` at `position` ends a number (`1.`), not a qualifier. */
@@ -317,8 +334,9 @@ function nextWord(
     position: number,
     options: DialectOptions,
     execCommentEnd = -1,
+    skipVersionGated = false,
 ): string {
-    WORD_RE.lastIndex = skipTrivia(source, position, options, execCommentEnd);
+    WORD_RE.lastIndex = skipTrivia(source, position, options, execCommentEnd, skipVersionGated);
     const match = WORD_RE.exec(source);
     return match ? match[0].toUpperCase() : '';
 }
@@ -333,12 +351,46 @@ function isLabelColon(
     return source[next] === ':' && source[next + 1] !== '=';
 }
 
-function openRoutineBody(state: CompoundBodyState): void {
+function cloneCompoundBodyState(state: CompoundBodyState): CompoundBodyState {
+    return {
+        ...state,
+        leading: [...state.leading],
+        open: [...state.open],
+    };
+}
+
+function restoreCompoundBodyState(target: CompoundBodyState, snapshot: CompoundBodyState): void {
+    target.leading.length = 0;
+    target.leading.push(...snapshot.leading);
+    target.previous = snapshot.previous;
+    target.parenDepth = snapshot.parenDepth;
+    target.inBody = snapshot.inBody;
+    target.caseDepth = snapshot.caseDepth;
+    target.open.length = 0;
+    target.open.push(...snapshot.open);
+    target.atStatementStart = snapshot.atStatementStart;
+    target.statementWord = snapshot.statementWord;
+    target.handler = snapshot.handler;
+    target.handlerEnd = snapshot.handlerEnd;
+    target.dotEnd = snapshot.dotEnd;
+    target.routineHeader = snapshot.routineHeader;
+    target.definer = snapshot.definer;
+    target.headerSubstep = snapshot.headerSubstep;
+    target.seenParamsParen = snapshot.seenParamsParen;
+    target.expectEnd = snapshot.expectEnd;
+    target.execCommentEnd = snapshot.execCommentEnd;
+    target.dotCommentEnd = snapshot.dotCommentEnd;
+    target.expectCommentEnd = snapshot.expectCommentEnd;
+    target.handlerCommentEnd = snapshot.handlerCommentEnd;
+}
+
+function openRoutineBody(state: CompoundBodyState, opener: string): void {
     state.inBody = true;
     state.caseDepth = 0;
     state.open.length = 0;
-    state.open.push('BEGIN');
-    state.atStatementStart = true;
+    state.open.push(opener === 'CASE' ? 'CASE_STATEMENT' : opener);
+    state.statementWord = opener;
+    state.atStatementStart = STATEMENT_OPENERS.has(opener);
     state.routineHeader = '';
 }
 
@@ -579,7 +631,7 @@ function onRoutineHeaderWord(
     }
     if (state.routineHeader === 'BODY_START') {
         if (isLabelColon(source, end, options, state.execCommentEnd)) return;
-        if (word === 'BEGIN') openRoutineBody(state);
+        if (COMPOUND_STATEMENT_OPENERS.has(word)) openRoutineBody(state, word);
         else state.routineHeader = 'SINGLE_BODY';
     }
 }
@@ -643,7 +695,7 @@ function onRoutineBodyWord(
     // it leaves code between the condition list and this word.
     if (
         state.handler === 'CONDITION' &&
-        skipTrivia(source, state.handlerEnd, options, state.handlerCommentEnd) !== position
+        skipTrivia(source, state.handlerEnd, options, state.handlerCommentEnd, true) !== position
     ) {
         state.handler = 'AFTER';
     }
@@ -664,17 +716,31 @@ function onRoutineBodyWord(
         state.handler = 'CONDITION';
         state.handlerEnd = end;
         state.handlerCommentEnd = state.execCommentEnd;
-    } else if (word === 'BEGIN' && atStart) open.push('BEGIN');
-    // The CASE of `END CASE` closes a statement; it was opened at its start.
-    else if (word === 'CASE' && state.previous !== 'END') {
-        open.push(atStart ? 'CASE_STATEMENT' : 'CASE');
+    } else if (atStart && COMPOUND_STATEMENT_OPENERS.has(word)) {
+        open.push(word === 'CASE' ? 'CASE_STATEMENT' : word);
+    } else if (word === 'CASE' && state.previous !== 'END') {
+        open.push('CASE');
     } else if (word === 'END') {
-        const next = nextWord(source, end, options, state.execCommentEnd);
+        const next = nextWord(source, end, options, state.execCommentEnd, true);
         const innermost = open[open.length - 1];
-        if (FLOW_CONTROL_ENDS.has(next)) return;
-        if (next === 'CASE' ? innermost === 'CASE_STATEMENT' : innermost === 'CASE') {
-            open.pop();
-        } else if (next !== 'CASE' && innermost === 'BEGIN' && atStart) {
+        if (innermost === 'CASE') {
+            if (next !== 'CASE') open.pop();
+        } else if (innermost === 'CASE_STATEMENT') {
+            if (next === 'CASE') {
+                open.pop();
+                if (open.length === 0) state.inBody = false;
+            }
+        } else if (innermost === 'BEGIN') {
+            if (atStart && next !== 'CASE' && !FLOW_CONTROL_ENDS.has(next)) {
+                open.pop();
+                if (open.length === 0) state.inBody = false;
+            }
+        } else if (
+            innermost !== undefined &&
+            FLOW_CONTROL_ENDS.has(innermost) &&
+            next === innermost &&
+            (innermost === 'REPEAT' || atStart)
+        ) {
             open.pop();
             if (open.length === 0) state.inBody = false;
         }
@@ -688,6 +754,8 @@ function onExecutableComment(
     options: DialectOptions,
     state: CompoundBodyState,
 ): void {
+    const hasVersionGate = innerStart > position + 3;
+    if (hasVersionGate && state.inBody) return;
     const comment = scanComment(source, position, options);
     if (!comment) return;
     const commentEnd = position + comment.length;
@@ -696,6 +764,7 @@ function onExecutableComment(
         source[commentEnd - 2] === '*' &&
         source[commentEnd - 1] === '/';
     const innerEnd = hasClose ? commentEnd - 2 : commentEnd;
+    const snapshot = hasVersionGate ? cloneCompoundBodyState(state) : null;
     const prevCommentEnd = state.execCommentEnd;
     state.execCommentEnd = hasClose ? innerEnd : -1;
     const innerState = {delimiter: '', lineLeading: false};
@@ -709,6 +778,9 @@ function onExecutableComment(
         pos += token.length;
     }
     state.execCommentEnd = prevCommentEnd;
+    if (snapshot !== null && (state.inBody || state.parenDepth !== snapshot.parenDepth)) {
+        restoreCompoundBodyState(state, snapshot);
+    }
 }
 
 function processBodyCharacter(
@@ -765,7 +837,7 @@ function processBodyCharacter(
     // Field and variable names: `new.end`, `t . case`, `@end`, `@@autocommit`.
     const afterDot =
         state.dotEnd >= 0 &&
-        skipTrivia(source, state.dotEnd, options, state.dotCommentEnd) === position;
+        skipTrivia(source, state.dotEnd, options, state.dotCommentEnd, state.inBody) === position;
     if (before === '@' || afterDot) {
         state.previous = '';
         state.atStatementStart = false;
@@ -781,7 +853,11 @@ function processBodyCharacter(
         // The THEN and ELSE of a CASE expression are followed by a value.
         state.atStatementStart =
             STATEMENT_OPENERS.has(word) &&
-            !((word === 'THEN' || word === 'ELSE') && state.open[state.open.length - 1] === 'CASE');
+            !(
+                (word === 'THEN' || word === 'ELSE') &&
+                state.open[state.open.length - 1] === 'CASE'
+            ) &&
+            !(word === 'DO' && state.statementWord === 'DO');
     } else if (state.inBody) {
         if (word === 'CASE') state.caseDepth++;
         else if (word === 'END') {
