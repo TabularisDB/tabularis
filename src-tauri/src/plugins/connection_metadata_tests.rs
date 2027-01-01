@@ -73,6 +73,7 @@ fn metadata_cannot_change_connection_setup_or_lift_readonly() {
         "in_memory",
         "connection_uri",
         "supports_ssl",
+        "ssl_modes",
         "no_connection_required",
     ] {
         let mut capabilities = serde_json::Map::new();
