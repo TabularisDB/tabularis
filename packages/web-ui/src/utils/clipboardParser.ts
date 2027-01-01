@@ -515,11 +515,21 @@ function normalizeRows(rows: string[][]): string[][] {
     });
 }
 
+function buildImportWarnings(skipped: number, columns: InferredColumn[]): string[] {
+    const warnings: string[] = [];
+    if (skipped > 0) warnings.push(`${skipped} empty rows skipped`);
+    for (const {name, confidence} of columns) {
+        if (confidence === 'low') {
+            warnings.push(`Column "${name}" has mixed types, defaulted to TEXT`);
+        }
+    }
+    return warnings;
+}
+
 export function parseClipboardText(
     text: string,
     formatHint?: ClipboardFormat,
 ): ParsedClipboardData {
-    const warnings: string[] = [];
     const detected = formatHint ? {format: formatHint} : detectFormat(text);
     const {format, csvSeparator} = detected;
 
@@ -550,7 +560,6 @@ export function parseClipboardText(
     const before = rawRows.length;
     rawRows = nonEmptyRows(rawRows, format);
     const skipped = before - rawRows.length;
-    if (skipped > 0) warnings.push(`${skipped} empty rows skipped`);
 
     if (rawRows.length === 0) {
         return {
@@ -560,7 +569,7 @@ export function parseClipboardText(
             inferredColumns: [],
             rowCount: 0,
             hasHeaderRow: false,
-            warnings,
+            warnings: buildImportWarnings(skipped, []),
         };
     }
 
@@ -598,9 +607,6 @@ export function parseClipboardText(
         const nonEmpty = values.filter((v) => v !== '');
         const nullable = hasEmptyCell(dataRows, i);
         const {type, confidence} = inferClipboardColumnType(nonEmpty, format, dataRows, i);
-        if (confidence === 'low') {
-            warnings.push(`Column "${name}" has mixed types, defaulted to TEXT`);
-        }
         return {
             name,
             ...sourceNameAt(sourceNames, i),
@@ -618,7 +624,7 @@ export function parseClipboardText(
         inferredColumns,
         rowCount: dataRows.length,
         hasHeaderRow,
-        warnings,
+        warnings: buildImportWarnings(skipped, inferredColumns),
     };
 }
 
@@ -646,8 +652,19 @@ export function reParseWithHeaderOption(
             .split('\n')
             .map((l) => [l.trim()]);
 
+    const before = rawRows.length;
     rawRows = nonEmptyRows(rawRows, format);
-    if (rawRows.length === 0) return {...existingParsed, headers: [], rows: [], rowCount: 0};
+    const skipped = before - rawRows.length;
+    if (rawRows.length === 0) {
+        return {
+            ...existingParsed,
+            headers: [],
+            rows: [],
+            inferredColumns: [],
+            rowCount: 0,
+            warnings: buildImportWarnings(skipped, []),
+        };
+    }
 
     rawRows = normalizeRows(rawRows);
 
@@ -692,6 +709,6 @@ export function reParseWithHeaderOption(
         inferredColumns,
         rowCount: dataRows.length,
         hasHeaderRow,
-        warnings: existingParsed.warnings,
+        warnings: buildImportWarnings(skipped, inferredColumns),
     };
 }
