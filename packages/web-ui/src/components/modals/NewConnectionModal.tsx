@@ -3562,6 +3562,12 @@ export const NewConnectionModal = ({
                             </button>
                         )}
                     </div>
+                    <SlotAnchor
+                        name="connection-modal.extra_fields"
+                        pluginId={driver}
+                        context={extraFieldsSlotContext}
+                        className="mt-3 flex flex-col gap-3"
+                    />
                 </div>
             ) : (
                 <>
