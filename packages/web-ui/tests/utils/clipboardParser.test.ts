@@ -542,6 +542,50 @@ describe('Header detection heuristic', () => {
 });
 
 describe('reParseWithHeaderOption', () => {
+    it('keeps only the skipped row warning when all rows are empty', () => {
+        const text = ' , \n , ';
+        const original = parseClipboardText(text, 'csv');
+        expect(reParseWithHeaderOption(text, false, original).warnings).toEqual([
+            '2 empty rows skipped',
+        ]);
+    });
+
+    it('uses the current column name for mixed types across repeated header changes', () => {
+        const text = 'item,qty\nABC,7\nDEF,n/a';
+        const original = parseClipboardText(text);
+        expect(original.warnings).toEqual(['Column "qty" has mixed types, defaulted to TEXT']);
+
+        const withoutHeader = reParseWithHeaderOption(text, false, original);
+        expect(withoutHeader.warnings).toEqual([
+            'Column "col_2" has mixed types, defaulted to TEXT',
+        ]);
+        expect(reParseWithHeaderOption(text, true, withoutHeader).warnings).toEqual(
+            original.warnings,
+        );
+    });
+
+    it('adds and removes type warnings while keeping the skipped row count', () => {
+        const text = 'name\tage\nAlice\t30\n\nBob\t45';
+        const original = parseClipboardText(text);
+        expect(original.warnings).toEqual(['1 empty rows skipped']);
+
+        const withoutHeader = reParseWithHeaderOption(text, false, original);
+        expect(withoutHeader.warnings).toEqual([
+            '1 empty rows skipped',
+            'Column "col_2" has mixed types, defaulted to TEXT',
+        ]);
+        expect(reParseWithHeaderOption(text, true, withoutHeader).warnings).toEqual(
+            original.warnings,
+        );
+    });
+
+    it('clears a mixed-type warning when the first row becomes a header', () => {
+        const text = '1\tname\n2\t3\n3\t4';
+        const original = parseClipboardText(text);
+        expect(original.warnings).toHaveLength(1);
+        expect(reParseWithHeaderOption(text, true, original).warnings).toEqual([]);
+    });
+
     it('re-extracts headers when toggling hasHeaderRow on', () => {
         const original = parseClipboardText('1\t2\n3\t4');
         const reparsed = reParseWithHeaderOption('1\t2\n3\t4', true, original);
@@ -702,6 +746,25 @@ describe('values the database reads as written', () => {
 });
 
 describe('leading zeros', () => {
+    it.each([
+        ['CSV', 'id,code\n' + '1,123\n'.repeat(50) + '2,"0007"', '0007'],
+        ['TSV', 'id\tcode\n' + '1\t1.5\n'.repeat(50) + '2\t00.5', '00.5'],
+        ['plain text', 'code\n' + '123\n'.repeat(50) + '-007', '-007'],
+        ['Markdown', '|code|\n|---|\n' + '|123|\n'.repeat(50) + '|007|', '007'],
+        ['JSON', '[' + '{"code":123},'.repeat(50) + '{"code":"007"}]', '007'],
+    ])('keeps a leading-zero code after the sample as TEXT in %s', (_, text, code) => {
+        const result = parseClipboardText(text);
+        expect(result.rows.at(-1)?.at(-1)).toBe(code);
+        expect(result.inferredColumns.at(-1)).toMatchObject({sqlType: 'TEXT', confidence: 'low'});
+    });
+
+    it('checks late codes again when the first row is made a header', () => {
+        const text = '1\t123\n'.repeat(51) + '0\t0007';
+        const parsed = parseClipboardText(text);
+        const result = reParseWithHeaderOption(text, true, parsed);
+        expect(result.inferredColumns.map((c) => c.sqlType)).toEqual(['INTEGER', 'TEXT']);
+    });
+
     it('infers TEXT for codes with leading zeros, so they are kept', () => {
         const result = parseClipboardText(
             'zip\tphone\tid\n00123\t0612345678\t1\n02134\t0698765432\t2',
