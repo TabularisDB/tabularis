@@ -323,7 +323,8 @@ function parseMarkdown(text: string): string[][] {
         .trim()
         .split('\n')
         .filter((l) => l.trim().startsWith('|'))
-        .filter((l) => !l.match(/^\s*\|[\s\-:|]+\|\s*$/))
+        // Only the row directly below the header can delimit it. Dashes in later rows are data.
+        .filter((l, index) => index !== 1 || !/^\s*\|[\s\-:|]+\|\s*$/.test(l))
         .map(splitMarkdownRow);
 }
 

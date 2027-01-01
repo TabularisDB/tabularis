@@ -400,6 +400,17 @@ describe('CSV parsing', () => {
 });
 
 describe('Markdown table parsing', () => {
+    it('keeps placeholder rows that look like the table separator', () => {
+        const md = '| item | status |\n|:---|---:|\n| a | ready |\n| - | -- |\n| --- | --- |';
+        const result = parseClipboardText(md);
+        expect(result.rows).toEqual([
+            ['a', 'ready'],
+            ['-', '--'],
+            ['---', '---'],
+        ]);
+        expect(reParseWithHeaderOption(md, false, result).rows).toEqual([['item', 'status'], ...result.rows]);
+    });
+
     it('parses header and data rows, skipping separator', () => {
         const md = '| id | name | city |\n|---|---|---|\n| 1 | Alice | Rome |\n| 2 | Bob | Milan |';
         const result = parseClipboardText(md);
