@@ -465,9 +465,14 @@ function inferClipboardColumnType(
 ): ReturnType<typeof inferType> {
     const inferred = inferType(sample);
     const type = inferred.type;
+    if (type !== 'INTEGER' && type !== 'REAL') return inferred;
+
+    // A code such as 007 can first appear after the sample.
+    if (rows.some((row) => LEADING_ZERO_RE.test(row[column] ?? ''))) {
+        return {type: 'TEXT', confidence: 'low'};
+    }
     if (
         format === 'json-array' &&
-        (type === 'INTEGER' || type === 'REAL') &&
         rows.some((row) => !jsonNumberFitsInferredType(row[column] ?? '', type))
     ) {
         // Preserve the exact text rather than silently rounding or overflowing in SQL.
