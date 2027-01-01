@@ -45,11 +45,14 @@ pub fn u64_to_json(value: u64) -> JsonValue {
 ///
 /// The heuristic deliberately ignores small numeric strings (under 2^53)
 /// because those round-trip as regular JSON numbers; treating them as ints
-/// would silently coerce text like `"42"` typed into a VARCHAR column.
+/// would silently coerce text like `"42"` typed into a VARCHAR column. Strings
+/// that an integer would not print back as they are, such as a code with leading
+/// zeros, are text as well.
 #[inline]
 pub fn parse_unsafe_bigint_string(s: &str) -> Option<i64> {
     let parsed: i64 = s.parse().ok()?;
-    if parsed > JS_MAX_SAFE_INTEGER || parsed < -JS_MAX_SAFE_INTEGER {
+    let unsafe_range = parsed > JS_MAX_SAFE_INTEGER || parsed < -JS_MAX_SAFE_INTEGER;
+    if unsafe_range && !s.starts_with(['+', '0']) && !s.starts_with("-0") {
         Some(parsed)
     } else {
         None

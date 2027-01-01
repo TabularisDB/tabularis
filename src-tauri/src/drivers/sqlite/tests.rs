@@ -704,6 +704,41 @@ async fn keyless_rows_match_full_precision_real_values_from_json() {
 }
 
 #[tokio::test]
+async fn long_codes_with_leading_zeros_stay_text() {
+    let (params, _file) = setup_test_db().await;
+    let pool = SqlitePoolOptions::new()
+        .connect_with(SqliteConnectOptions::new().filename(params.database.primary()))
+        .await
+        .expect("connect to test DB");
+    sqlx::query("CREATE TABLE parcels (code TEXT PRIMARY KEY, old_code TEXT)")
+        .execute(&pool)
+        .await
+        .expect("create parcels");
+
+    let code = "012345678901234567";
+    let row = HashMap::from([("code".to_string(), serde_json::json!(code))]);
+    super::insert_record(&params, "parcels", row.clone(), 1024)
+        .await
+        .expect("insert parcel");
+    super::update_record(
+        &params,
+        "parcels",
+        &row,
+        "old_code",
+        serde_json::json!(code),
+        1024,
+    )
+    .await
+    .expect("update parcel");
+
+    let stored: Vec<(String, String)> = sqlx::query_as("SELECT code, old_code FROM parcels")
+        .fetch_all(&pool)
+        .await
+        .expect("read parcels");
+    assert_eq!(stored, vec![(code.to_string(), code.to_string())]);
+}
+
+#[tokio::test]
 async fn keyless_rows_match_infinite_real_values_and_the_same_word_as_text() {
     let (params, _file) = setup_test_db().await;
     let path = params.database.primary().to_string();
