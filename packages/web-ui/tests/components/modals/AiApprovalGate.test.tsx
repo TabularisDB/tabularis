@@ -1,4 +1,4 @@
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {AiApprovalGate} from '@/components/modals/AiApprovalGate';
 import {usePendingApprovals} from '@/hooks/useAiActivity';
@@ -95,7 +95,7 @@ describe('AiApprovalGate', () => {
             expect(screen.getByTestId('approval-modal')).toBeInTheDocument();
         });
 
-        expect(focusWindowForApproval).toHaveBeenCalledWith('approval-1');
+        expect(focusWindowForApproval).toHaveBeenCalledWith('approval-1', platform);
         expect(notifyApprovalRequest).toHaveBeenCalledWith(
             {
                 title: 'aiApproval.notificationTitle',
@@ -132,7 +132,7 @@ describe('AiApprovalGate', () => {
         const {rerender} = render(<AiApprovalGate />);
 
         await waitFor(() => {
-            expect(focusWindowForApproval).toHaveBeenCalledWith('approval-1');
+            expect(focusWindowForApproval).toHaveBeenCalledWith('approval-1', platform);
         });
 
         vi.mocked(usePendingApprovals).mockReturnValue({
@@ -147,6 +147,53 @@ describe('AiApprovalGate', () => {
 
         await waitFor(() => {
             expect(restoreWindowAlwaysOnTop).toHaveBeenCalledWith('approval-1');
+        });
+    });
+
+    it('restores an approval that arrived while the previous one was being restored', async () => {
+        vi.mocked(useSettings).mockReturnValue({
+            settings: {
+                mcpApprovalAlwaysOnTop: true,
+                mcpApprovalNotifySound: false,
+            },
+            isLoading: false,
+            isLanguageReady: true,
+            isLanguageSettled: true,
+            updateSetting: vi.fn(),
+        } as never);
+        const showPending = (...ids: string[]) =>
+            vi.mocked(usePendingApprovals).mockReturnValue({
+                pending: ids.map((id) => ({id, query: 'SELECT 1'})) as never[],
+                loading: false,
+                error: null,
+                refetch: vi.fn(),
+                decide,
+            });
+        let finishFirstRestore = () => {};
+        vi.mocked(restoreWindowAlwaysOnTop).mockReturnValueOnce(
+            new Promise<void>((resolve) => {
+                finishFirstRestore = resolve;
+            }),
+        );
+
+        const {rerender} = render(<AiApprovalGate />);
+        await waitFor(() =>
+            expect(focusWindowForApproval).toHaveBeenCalledWith('approval-1', platform),
+        );
+
+        showPending();
+        rerender(<AiApprovalGate />);
+        showPending('approval-2');
+        rerender(<AiApprovalGate />);
+        await waitFor(() =>
+            expect(focusWindowForApproval).toHaveBeenCalledWith('approval-2', platform),
+        );
+        await act(async () => finishFirstRestore());
+
+        showPending();
+        rerender(<AiApprovalGate />);
+        await waitFor(() => {
+            expect(restoreWindowAlwaysOnTop).toHaveBeenLastCalledWith('approval-2');
         });
     });
 
@@ -196,7 +243,7 @@ describe('AiApprovalGate', () => {
             expect(screen.getByTestId('approval-modal')).toBeInTheDocument();
         });
 
-        expect(focusWindowForApproval).toHaveBeenCalledWith('approval-1');
+        expect(focusWindowForApproval).toHaveBeenCalledWith('approval-1', platform);
         expect(notifyApprovalRequest).not.toHaveBeenCalled();
     });
 
