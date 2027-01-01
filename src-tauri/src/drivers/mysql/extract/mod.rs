@@ -7,12 +7,28 @@ mod temporal;
 #[cfg(test)]
 mod tests;
 
+use crate::drivers::common::{encode_blob, encode_blob_full};
 use sqlx::Row;
 
 pub fn extract_value(
     row: &sqlx::mysql::MySqlRow,
     index: usize,
     known_type: Option<&str>,
+) -> serde_json::Value {
+    extract_with(row, index, known_type, encode_blob)
+}
+
+/// `extract_value` for a file that is read back as data: binary values are
+/// written in full instead of as the grid's preview.
+pub fn extract_value_full(row: &sqlx::mysql::MySqlRow, index: usize) -> serde_json::Value {
+    extract_with(row, index, None, encode_blob_full)
+}
+
+fn extract_with(
+    row: &sqlx::mysql::MySqlRow,
+    index: usize,
+    known_type: Option<&str>,
+    encode: fn(&[u8]) -> String,
 ) -> serde_json::Value {
     use sqlx::{Column, TypeInfo, ValueRef};
 
@@ -36,7 +52,7 @@ pub fn extract_value(
     }
 
     if let Some(value) =
-        binary::extract_binary_or_blob_value(row, index, &effective_type, known_type)
+        binary::extract_binary_or_blob_value(row, index, &effective_type, known_type, encode)
     {
         return value;
     }
@@ -53,7 +69,7 @@ pub fn extract_value(
         return value;
     }
 
-    if let Some(value) = scalar::extract_fallback_value(row, index, &effective_type) {
+    if let Some(value) = scalar::extract_fallback_value(row, index, &effective_type, encode) {
         return value;
     }
 
