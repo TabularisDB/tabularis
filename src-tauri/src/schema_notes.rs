@@ -253,6 +253,14 @@ pub fn merge_import(local: &mut SchemaNotes, imported: SchemaNotes) -> Result<us
     Ok(count)
 }
 
+/// A resolved relation outside the active schema whose schema-qualified notes
+/// belong in an AI prompt context.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QualifiedTable<'a> {
+    pub schema: &'a str,
+    pub table: &'a str,
+}
+
 /// Render notes relevant to the tables of an AI schema context. Each note is a
 /// JSON string literal under a header that states where it comes from, so note
 /// text stays data: it cannot open a section, fake a table line or read as an
@@ -260,19 +268,39 @@ pub fn merge_import(local: &mut SchemaNotes, imported: SchemaNotes) -> Result<us
 pub fn format_for_prompt(
     notes: &SchemaNotes,
     tables: &[String],
+    other_schema_tables: &[QualifiedTable<'_>],
     database: Option<&str>,
     schema: Option<&str>,
 ) -> String {
-    let in_scope = |target: &SchemaNoteTarget| {
-        tables.iter().any(|table| table == &target.table)
+    let matches_other_schema = |target: &SchemaNoteTarget| {
+        level_matches(target.database.as_deref(), database)
+            && target.schema.as_deref().is_some_and(|note_schema| {
+                other_schema_tables
+                    .iter()
+                    .any(|other| other.schema == note_schema && other.table == target.table)
+            })
+    };
+    let matches_current_schema = |target: &SchemaNoteTarget| {
+        level_matches(target.database.as_deref(), database)
+            && tables.iter().any(|table| table == &target.table)
             && level_matches(target.schema.as_deref(), schema)
-            && level_matches(target.database.as_deref(), database)
     };
     let mut lines = Vec::new();
     if !notes.project_note.trim().is_empty() {
         lines.push(format!("- connection: {}", quote(&notes.project_note)));
     }
-    for note in notes.notes.iter().filter(|note| in_scope(&note.target)) {
+    // Emit explicitly referenced other-schema notes before current-schema notes
+    // (matching `ai_schema_context::format_for_prompt`) so heavily documented
+    // current-schema tables cannot crowd out the qualified relation named in
+    // the query under the shared character budget.
+    let in_scope_notes = notes
+        .notes
+        .iter()
+        .filter(|note| matches_other_schema(&note.target))
+        .chain(notes.notes.iter().filter(|note| {
+            !matches_other_schema(&note.target) && matches_current_schema(&note.target)
+        }));
+    for note in in_scope_notes {
         let mut line = match &note.target.column {
             Some(column) => format!("- column {}.{}", quoted_table(&note.target), quote(column)),
             None => format!("- table {}", quoted_table(&note.target)),

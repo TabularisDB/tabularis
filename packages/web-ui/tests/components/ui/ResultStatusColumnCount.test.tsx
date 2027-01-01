@@ -14,6 +14,9 @@ vi.mock('react-i18next', () => ({
     initReactI18next: {type: '3rdParty', init: vi.fn()},
 }));
 
+const settings = vi.hoisted((): {resultToolbarPosition?: string} => ({}));
+vi.mock('@/hooks/useSettings', () => ({useSettings: () => ({settings})}));
+
 vi.mock('@/components/ui/DataGrid', () => ({
     DataGrid: () => <div data-testid="data-grid" />,
 }));
@@ -77,6 +80,19 @@ describe('result status bar column count', () => {
             />,
         );
         expect(screen.getByText(/editor\.columnsCount:3/)).toBeInTheDocument();
+    });
+
+    it('sits above the grid, or below it when set to the bottom', () => {
+        const statusBar = () =>
+            screen.getByText(/editor\.rowsRetrieved:1/).closest('.\\@container');
+        const {rerender} = render(<ResultEntryContent {...gridProps} entry={makeEntry(wide)} />);
+        expect(statusBar()).toHaveClass('border-b');
+        expect(statusBar()).not.toHaveClass('order-last');
+
+        settings.resultToolbarPosition = 'bottom';
+        rerender(<ResultEntryContent {...gridProps} entry={makeEntry(wide)} />);
+        delete settings.resultToolbarPosition;
+        expect(statusBar()).toHaveClass('order-last', 'border-t');
     });
 
     it('leaves a statement without a result set unchanged', () => {

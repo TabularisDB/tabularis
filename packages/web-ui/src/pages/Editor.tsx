@@ -1467,6 +1467,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // Tabs run along the top by default, or down the left side when set to vertical.
     const verticalTabs = resolveTabLayout(settings.tabLayout) === 'vertical';
     const dockAiPanel = useAiPanelDocking(editorRootRef, !!aiSelection, verticalTabs);
+    const resultToolbarsAtBottom = settings.resultToolbarPosition === 'bottom';
     const [canScrollLeft, setCanScrollLeft] = useState(false);
     const [canScrollRight, setCanScrollRight] = useState(false);
 
@@ -8690,7 +8691,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     </div>
                                 )}
                                 {activeTab.result && (
-                                    <div className="@container min-w-0 p-2 bg-elevated text-xs text-secondary border-b border-default flex flex-wrap justify-between items-center gap-2 shrink-0">
+                                    <div
+                                        className={clsx(
+                                            '@container min-w-0 p-2 bg-elevated text-xs text-secondary border-default flex flex-wrap justify-between items-center gap-2 shrink-0',
+                                            resultToolbarsAtBottom
+                                                ? 'order-2 border-t'
+                                                : 'border-b',
+                                        )}
+                                    >
                                         <div className="flex items-center gap-2 @[480px]:gap-4 min-w-0">
                                             <span className="truncate whitespace-nowrap">
                                                 <RowRangeLabel
@@ -8940,9 +8948,16 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     </div>
                                 )}
 
-                                {/* Data Manipulation Toolbar (Below Header) */}
+                                {/* Data Manipulation Toolbar (next to the header, on the grid's side) */}
                                 {showDataToolbar && (
-                                    <div className="@container p-1 px-2 bg-elevated border-b border-default flex items-center gap-2 flex-wrap">
+                                    <div
+                                        className={clsx(
+                                            '@container p-1 px-2 bg-elevated border-default flex items-center gap-2 flex-wrap',
+                                            resultToolbarsAtBottom
+                                                ? 'order-1 border-t'
+                                                : 'border-b',
+                                        )}
+                                    >
                                         {gridEditsOutsideTransaction && (
                                             <span className="text-xs text-muted">
                                                 {t('editor.transaction.gridReadOnly')}
@@ -9433,22 +9448,24 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     isOpen={saveQueryModal.isOpen}
                     onClose={() => setSaveQueryModal({...saveQueryModal, isOpen: false})}
                     initialSql={saveQueryModal.sql}
-                    initialDatabase={
-                        activeTabFlatDatabase ??
-                        activeTab?.schema ??
-                        activeSchema ??
-                        activeDatabaseName
-                    }
+                    initialDatabase={resolveHistoryDatabase(
+                        {database: activeTab?.database, schema: activeTab?.schema},
+                        isMultiDb,
+                        activeDatabaseName,
+                        activeTabQuerySchema,
+                    )}
                     databases={isMultiDb ? selectedDatabases : undefined}
                     onSave={async (name, sql, database) =>
                         await saveQuery(
                             name,
                             sql,
                             database ??
-                                activeTabFlatDatabase ??
-                                activeTab?.schema ??
-                                activeSchema ??
-                                activeDatabaseName,
+                                resolveHistoryDatabase(
+                                    {database: activeTab?.database, schema: activeTab?.schema},
+                                    isMultiDb,
+                                    activeDatabaseName,
+                                    activeTabQuerySchema,
+                                ),
                         )
                     }
                     title={t('editor.saveQuery')}

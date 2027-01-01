@@ -626,8 +626,17 @@
   .z-\[2147483647\] {
     z-index: 2147483647;
   }
+  .order-1 {
+    order: 1;
+  }
+  .order-2 {
+    order: 2;
+  }
   .order-first {
     order: -9999;
+  }
+  .order-last {
+    order: 9999;
   }
   .col-span-2 {
     grid-column: span 2 / span 2;

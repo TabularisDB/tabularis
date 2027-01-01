@@ -202,6 +202,28 @@ describe('AppearanceTab theme mode', () => {
     });
 
     it.each([
+        [undefined, 'Top', 'Bottom', 'bottom'],
+        ['bottom', 'Bottom', 'Top', 'top'],
+    ] as const)(
+        'shows the %s result toolbar position as %s and lets you change it',
+        async (stored, shown, other, value) => {
+            appearanceSettings = {resultToolbarPosition: stored};
+            const user = userEvent.setup();
+            render(
+                <MemoryRouter>
+                    <AppearanceTab />
+                </MemoryRouter>,
+            );
+            const name = (position: string) => ({
+                name: `settings.dataGrid.toolbarPosition${position}`,
+            });
+            expect(screen.getByRole('button', name(shown))).toHaveAttribute('aria-pressed', 'true');
+            await user.click(screen.getByRole('button', name(other)));
+            expect(updateSetting).toHaveBeenCalledWith('resultToolbarPosition', value);
+        },
+    );
+
+    it.each([
         [undefined, 'Comfortable'],
         ['comfortable', 'Comfortable'],
         ['compact', 'Compact'],

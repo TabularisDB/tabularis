@@ -85,6 +85,7 @@ const appearance = [
     'dataGrid.scrollToClickedCell',
     'dataGrid.zebraStripes',
     'dataGrid.rowDensity',
+    'dataGrid.toolbarPosition',
     'dataGrid.defaultSortDirection',
     'dataGrid.rememberTableLayout',
     'dataGrid.fontFamily',

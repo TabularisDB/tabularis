@@ -90,6 +90,12 @@ export const UI_STATE_KEYS = {
         parseLegacy: (): undefined => undefined,
         firstPaintCache: true,
     },
+    // Grid or list layout of the connections page (see utils/connectionsViewMode).
+    connectionsViewMode: {
+        key: 'tabularis:connections-view-mode',
+        parseLegacy: (): undefined => undefined,
+        firstPaintCache: true,
+    },
     // Column order of the Visual EXPLAIN table view, `#` excluded.
     explainTableColumns: {
         key: 'tabularis:explain-table-columns',

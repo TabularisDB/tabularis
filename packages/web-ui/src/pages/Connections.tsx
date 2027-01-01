@@ -91,6 +91,12 @@ import {saveGeneratedFile} from '@/utils/connectionFiles';
 import {requestOpenDataFiles} from '@/utils/dataFiles';
 import {buildEditorRoute, type ConnectionsRouteState} from '@/routing';
 import {useEscapeKey} from '@/hooks/useEscapeKey';
+import {useUiState} from '@/hooks/useUiState';
+import {UI_STATE_KEYS} from '@/utils/uiStateStore';
+import {
+    DEFAULT_CONNECTIONS_VIEW_MODE,
+    resolveConnectionsViewMode,
+} from '@/utils/connectionsViewMode';
 
 const NewConnectionModal = lazy(() =>
     import('../components/modals/NewConnectionModal').then((m) => ({
@@ -196,7 +202,11 @@ export const Connections = () => {
     const [shareFilter, setShareFilter] = useState<ShareFilter>('all');
     const [isSharing, setIsSharing] = useState(false);
     const [driverFilter, setDriverFilter] = useState<string>(ALL_DRIVERS_FILTER);
-    const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+    const [storedViewMode, setViewMode] = useUiState<unknown>(
+        UI_STATE_KEYS.connectionsViewMode,
+        DEFAULT_CONNECTIONS_VIEW_MODE,
+    );
+    const viewMode = resolveConnectionsViewMode(storedViewMode);
     const [isCreatingGroup, setIsCreatingGroup] = useState(false);
     const [newGroupName, setNewGroupName] = useState('');
     const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
