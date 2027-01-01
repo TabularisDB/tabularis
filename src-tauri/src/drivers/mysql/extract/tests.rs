@@ -1,6 +1,7 @@
 use super::binary::is_binary_string_type;
 use super::geometry::is_geometry_type;
 use super::resolve_effective_type;
+use super::scalar::exceeds_rust_decimal;
 use super::temporal::{format_mysql_datetime, format_mysql_time, normalize_mysql_datetime_string};
 use chrono::NaiveDate;
 use sqlx::mysql::types::{MySqlTime, MySqlTimeSign};
@@ -91,4 +92,11 @@ fn format_mysql_time_writes_hours_past_a_day() {
 fn format_mysql_time_writes_microseconds_only_when_present() {
     let time = MySqlTime::new(MySqlTimeSign::Negative, 25, 1, 2, 500).unwrap();
     assert_eq!(format_mysql_time(&time), "-25:01:02.000500");
+}
+
+#[test]
+fn only_decimals_over_28_digits_exceed_rust_decimal() {
+    assert!(!exceeds_rust_decimal("-79228162514264337593543950.33"));
+    assert!(exceeds_rust_decimal("12345678901234567890123456789"));
+    assert!(exceeds_rust_decimal("0.1234567890123456789012345678"));
 }

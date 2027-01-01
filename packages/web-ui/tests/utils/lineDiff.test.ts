@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {diffLines} from '@/utils/lineDiff';
+import {diffLines, groupDiff} from '@/utils/lineDiff';
 
 const MARKS = {same: ' ', added: '+', removed: '-'};
 const diff = (before: string[], after: string[]) =>
@@ -46,5 +46,41 @@ describe('diffLines', () => {
         expect(result).toHaveLength(2402);
         expect(result[1]).toEqual({kind: 'removed', line: 1});
         expect(result[1201]).toEqual({kind: 'added', line: 1});
+    });
+});
+
+describe('groupDiff', () => {
+    const lines = (count: number) => Array.from({length: count}, (_, line) => `line ${line}`);
+    const change = (before: string[], ...changed: number[]) =>
+        before.map((text, line) => (changed.includes(line) ? `${text} changed` : text));
+    const group = (before: string[], after: string[]) => groupDiff(diffLines(before, after));
+    const folded = (before: string[], after: string[]) =>
+        group(before, after)
+            .filter((section) => section.foldable)
+            .map((section) => [section.lines[0].line, section.lines.length]);
+
+    it('folds only runs of more than eight unchanged lines', () => {
+        const eight = lines(10);
+        expect(folded(eight, change(eight, 0, 9))).toEqual([]);
+        const nine = lines(11);
+        expect(folded(nine, change(nine, 0, 10))).toEqual([[4, 3]]);
+    });
+
+    it('folds leading, middle and trailing runs and keeps the order', () => {
+        const before = lines(100);
+        const after = change(before, 9, 30);
+        expect(folded(before, after)).toEqual([
+            [3, 3],
+            [13, 14],
+            [34, 63],
+        ]);
+        expect(group(before, after).flatMap((section) => section.lines)).toEqual(
+            diffLines(before, after),
+        );
+    });
+
+    it('leaves a fully unchanged text expanded', () => {
+        const text = lines(20);
+        expect(group(text, text)).toEqual([{lines: diffLines(text, text), foldable: false}]);
     });
 });
