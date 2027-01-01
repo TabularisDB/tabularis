@@ -427,8 +427,8 @@ function start(port: MessagePort): void {
                     contexts.map((context) =>
                         Promise.resolve()
                             .then(() => resolver(context))
-                            .then((result) => result ?? null)
-                            .catch(() => ({__decorationError: true})),
+                            .then((value) => ({ok: true, value: value ?? null}))
+                            .catch(() => ({ok: false})),
                     ),
                 );
             }

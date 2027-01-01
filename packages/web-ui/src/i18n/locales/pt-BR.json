@@ -1732,6 +1732,9 @@
     "send": "Enviar solicitação",
     "suggestion": "SQL sugerido",
     "replaceSelection": "Substituir seleção",
+    "copySql": "Copiar SQL",
+    "copiedSql": "SQL copiado para a área de transferência",
+    "copySqlFailed": "Não foi possível copiar o SQL para a área de transferência.",
     "chatModel": "Modelo do chat",
     "modelPicker": {
       "allModels": "Todos os modelos",
@@ -1911,6 +1914,8 @@
     "noSshConnections": "Nenhuma conexão SSH disponível",
     "sslMode": "Modo SSL",
     "sslUnverifiedRemoteHint": "Este modo não verifica o certificado do servidor. Para um host remoto, use {{mode}}.",
+    "sslModeSaved": "{{mode}} (salvo)",
+    "connectionStringSslUnsupported": "Configuração TLS não suportada: {{setting}}. Use um valor aceito por este driver ou remova-a e escolha o modo na aba SSL.",
     "enableCleartextPlugin": "Ativar plugin de senha em texto claro",
     "enableCleartextPluginHint": "Envia a senha usando mysql_clear_password. Necessário para bastiões como o Warpgate. Usado apenas em conexões TLS.",
     "enableCleartextPluginTlsRequired": "Selecione um modo TLS obrigatório acima (Required, Verify CA ou Verify Identity) para usar o plugin de senha em texto claro.",

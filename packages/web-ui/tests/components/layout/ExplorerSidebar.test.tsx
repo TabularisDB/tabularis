@@ -1370,6 +1370,7 @@ describe('ExplorerSidebar — saved query actions', () => {
             connectionDataMap: {c1: {}},
             schemaDataMap: {},
             databaseDataMap: {},
+            nestedDatabaseDataMap: {},
             selectedSchemas: [],
             selectedDatabases: [],
             connections: [],
@@ -1525,6 +1526,41 @@ describe('ExplorerSidebar — saved query actions', () => {
             });
             expect(request.schema).toBeUndefined();
         }
+    });
+
+    it('drops a legacy schema name stored in database for schema-based connections (#242)', () => {
+        const database = useDatabase();
+        vi.mocked(useDatabase).mockReturnValue({
+            ...database,
+            activeCapabilities: {schemas: true},
+            activeDatabaseName: 'app_db',
+            activeSchema: 'public',
+            schemas: ['public'],
+        } as unknown as ReturnType<typeof useDatabase>);
+        vi.mocked(useSavedQueries).mockReturnValue({
+            queries: [{...savedQuery, database: 'public'}],
+            folders: [],
+            saveQuery,
+            deleteQuery: vi.fn(),
+            getQueryVersions: vi.fn(),
+            restoreQueryVersion: vi.fn(),
+            updateQuery: vi.fn(),
+        } as unknown as ReturnType<typeof useSavedQueries>);
+
+        renderFavorites();
+        fireEvent.doubleClick(screen.getByText('Cleanup').closest('button')!);
+
+        expect(openEditor).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({
+                kind: 'console',
+                initialQuery: sql,
+                queryName: 'Cleanup',
+                preventAutoRun: false,
+                database: undefined,
+                targetConnectionId: 'c1',
+            }),
+        );
     });
 
     describe('folders', () => {

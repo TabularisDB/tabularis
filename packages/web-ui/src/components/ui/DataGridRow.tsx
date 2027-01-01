@@ -266,7 +266,7 @@ export const MemoRow = React.memo(function MemoRow(rowCtx: MemoRowProps) {
                 </td>
                 {visibleColIndices.map((colIndex) => (
                     <DataGridCell
-                        key={columns[colIndex]}
+                        key={`${colIndex}:${columns[colIndex]}`}
                         ctx={ctx}
                         rowIndex={rowIndex}
                         colIndex={colIndex}
