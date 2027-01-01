@@ -237,6 +237,7 @@ import {useGridFormatRules} from '@/hooks/useGridFormatRules';
 import {compileFormatRules, getRowFormats} from '@/utils/conditionalFormatting';
 import {applyLayoutColumnWidths} from '@/utils/tableLayout';
 import {KeybindingsContext} from '@/contexts/KeybindingsContext';
+import {CellValuePanel, type ViewedCell} from './CellValuePanel';
 import {GridFindBar} from './GridFindBar';
 import {DuplicateKeysBar} from './DuplicateKeysBar';
 import {useGridFind} from '@/hooks/useGridFind';
@@ -736,6 +737,8 @@ export const DataGrid = React.memo(function DataGrid({
         trigger?: HTMLButtonElement;
         mergedRow: MergedRow;
     } | null>(null);
+    // "View value" in the cell menu docks a panel that follows the focused cell.
+    const [isValuePanelOpen, setIsValuePanelOpen] = useState(false);
     const [headerContextMenu, setHeaderContextMenu] = useState<{
         x: number;
         y: number;
@@ -2530,12 +2533,14 @@ export const DataGrid = React.memo(function DataGrid({
 
     const tableColumns = React.useMemo(
         () =>
-            columns.map((colName, index) =>
-                columnHelper.accessor((row) => row[index], {
-                    // react-table requires a non-empty `id` when an accessorFn is used.
+            columns.map((colName, index) => {
+                const colLabel = columnLabels[index] ?? colName;
+                return columnHelper.accessor((row) => row[index], {
+                    // react-table requires a non-empty, unique `id` when an accessorFn is used.
                     // Some drivers (e.g. SQL Server `SELECT @@VERSION`, Postgres `SELECT 1 AS ""`)
-                    // return columns with an empty name, which would otherwise crash the grid.
-                    id: colName !== '' ? colName : `__unnamed_${index}__`,
+                    // return columns with an empty name, and JOINs can return multiple columns
+                    // with the same name (e.g. `SELECT a.id, b.id`).
+                    id: colLabel !== '' ? colLabel : `__unnamed_${index}__`,
                     header: () => {
                         const columnSortInfo = sortClauseInfo.byColumn.get(colName);
                         const sortState = columnSortInfo?.direction ?? null;
@@ -2738,10 +2743,11 @@ export const DataGrid = React.memo(function DataGrid({
                             </div>
                         );
                     },
-                }),
-            ),
+                });
+            }),
         [
             columns,
+            columnLabels,
             columnHelper,
             t,
             sortClauseInfo,
@@ -4443,6 +4449,11 @@ export const DataGrid = React.memo(function DataGrid({
             const findBar = target instanceof Element && !!target.closest('[role="search"]');
             isActiveGridRef.current = !!gridActivityRef.current?.contains(target) && !findBar;
             isActiveGridPasteRef.current = !!parentRef.current?.contains(target);
+            // A value panel button cancels the click's focus change: the grid keeps the keyboard.
+            const inValuePanel =
+                !gridActivityRef.current?.contains(target) &&
+                gridActivityRef.current?.parentElement?.contains(target);
+            if (inValuePanel && e.defaultPrevented) claimActiveGrid(ownActivity);
         };
         document.addEventListener('mousedown', handleMouseDown);
         return () => {
@@ -4496,6 +4507,44 @@ export const DataGrid = React.memo(function DataGrid({
     useLayoutEffect(() => {
         editableCellValueRef.current = editableCellValue;
     }, [editableCellValue]);
+
+    // The value "View value" shows: a pending edit wins, as in the cell, while a masked
+    // cell and the <default> / <generated> placeholders have none.
+    const viewedValueAt = (rowIndex: number, colIndex: number): unknown => {
+        const mergedRow = mergedRows[rowIndex];
+        if (!mergedRow || isCellMasked(rowIndex, colIndex)) return undefined;
+        const pkVal =
+            mergedRow.type === 'existing' && pkColumns && pkIndexMaps.length > 0
+                ? serializePkKey(buildPkMap(pkColumns, mergedRow.rowData, pkIndexMaps))
+                : null;
+        const display = resolveExistingCellDisplay(
+            mergedRow.rowData[colIndex],
+            pkVal,
+            pkColumns,
+            pendingChanges,
+            {
+                colName: columns[colIndex],
+                autoIncrementColumns,
+                defaultValueColumns,
+                nullableColumns,
+            },
+        );
+        return display.isAutoIncrementPlaceholder || display.isDefaultValuePlaceholder
+            ? undefined
+            : display.displayValue;
+    };
+    const focusGrid = useCallback(() => {
+        claimActiveGrid(gridActivity.current);
+        parentRef.current?.focus({preventScroll: true});
+    }, []);
+    const viewedCell: ViewedCell | null =
+        isValuePanelOpen && focusedCell && mergedRows[focusedCell.rowIndex]
+            ? {
+                  colName: columns[focusedCell.colIndex],
+                  rowIndex: focusedCell.rowIndex,
+                  value: viewedValueAt(focusedCell.rowIndex, focusedCell.colIndex),
+              }
+            : null;
 
     // Find in results (#1298) searches the loaded rows as the grid shows them,
     // pending edits included; NULLs and masked cells never match.
@@ -6145,10 +6194,10 @@ export const DataGrid = React.memo(function DataGrid({
     const actionButtonClass =
         'min-h-10 px-2 py-1 rounded text-xs text-secondary hover:text-primary hover:bg-surface-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
 
-    return (
+    const grid = (
         <div
             ref={gridActivityRef}
-            className="group/grid h-full min-h-0 min-w-0 max-w-full flex flex-col"
+            className="group/grid h-full min-h-0 min-w-0 max-w-full flex-1 flex flex-col"
             data-compact={gridTouch.compact}
         >
             {gridTouch.compact && (cellAction || onHiddenColumnsChange) && (
@@ -6750,6 +6799,22 @@ export const DataGrid = React.memo(function DataGrid({
                                 action: openJsonEditor,
                             });
                         }
+
+                        // Offered on every cell: a value without a known format opens as plain text.
+                        menuItems.push({
+                            label: t('contextMenu.viewValue'),
+                            icon: FileText,
+                            checked: isValuePanelOpen,
+                            action: () => {
+                                const {rowIndex, colIndex} = contextMenu;
+                                setContextMenu(null);
+                                setIsValuePanelOpen(!isValuePanelOpen);
+                                if (isValuePanelOpen) return;
+                                // The arrow keys then move on from this cell.
+                                setCellRange(null);
+                                setFocusedCell({rowIndex, colIndex});
+                            },
+                        });
 
                         // "Open link": only for a plain http(s) URL or mailto address, so
                         // other schemes (file:, javascript:, ...) never reach the opener.
@@ -7695,6 +7760,29 @@ export const DataGrid = React.memo(function DataGrid({
                         </>
                     )}
                 </div>
+            )}
+        </div>
+    );
+
+    return (
+        <div className="relative flex h-full min-h-0 min-w-0 max-w-full">
+            {grid}
+            {isValuePanelOpen && (
+                <CellValuePanel
+                    cell={viewedCell}
+                    rowCount={mergedRows.length}
+                    onStep={(delta) => {
+                        if (!focusedCell) return;
+                        setCellRange(null);
+                        setFocusedCell({...focusedCell, rowIndex: focusedCell.rowIndex + delta});
+                    }}
+                    onFocusGrid={focusGrid}
+                    onCopy={(text) => void copyToClipboard(text, t('dataGrid.copied'))}
+                    onClose={() => {
+                        setIsValuePanelOpen(false);
+                        focusGrid();
+                    }}
+                />
             )}
         </div>
     );

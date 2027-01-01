@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::drivers::common::parse_unsafe_bigint_string;
+
 use super::{fetch_all_rows, mysql_row_str, mysql_row_str_opt, TextProto};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,7 +79,11 @@ pub(super) async fn get_where_column_types(
         .values()
         .chain(expected_values.into_iter().flat_map(|m| m.values()))
         .any(|v| v.as_str().is_some_and(looks_like_decimal_literal) || v.as_f64().is_some());
-    let needs_text = expected_values.is_some_and(|expected| {
+    // Only these strings are bound as integers, which a text column must not be compared with.
+    let needs_text = pk_map
+        .values()
+        .any(|v| v.as_str().is_some_and(|s| parse_unsafe_bigint_string(s).is_some()))
+        || expected_values.is_some_and(|expected| {
         expected.iter().any(|(col, v)| {
             !pk_map.contains_key(col)
                 && matches!(

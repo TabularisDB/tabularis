@@ -5,7 +5,7 @@
 //! that cannot be read or parsed is reported and never overwritten.
 
 use super::productivity::{atomic_write, validate_storage_key};
-use crate::schema_notes::{self, SchemaNoteTarget, StoredSchemaNotes};
+use crate::schema_notes::{self, QualifiedTable, SchemaNoteTarget, StoredSchemaNotes};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -128,6 +128,7 @@ pub fn prompt_section(
     config_dir: &Path,
     connection_id: &str,
     tables: &[String],
+    other_schema_tables: &[QualifiedTable<'_>],
     database: Option<&str>,
     schema: Option<&str>,
 ) -> Option<String> {
@@ -141,7 +142,13 @@ pub fn prompt_section(
     if !stored.include_in_ai_context {
         return None;
     }
-    let section = schema_notes::format_for_prompt(&stored.notes, tables, database, schema);
+    let section = schema_notes::format_for_prompt(
+        &stored.notes,
+        tables,
+        other_schema_tables,
+        database,
+        schema,
+    );
     (!section.is_empty()).then_some(section)
 }
 

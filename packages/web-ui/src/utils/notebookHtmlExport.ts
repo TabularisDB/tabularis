@@ -31,92 +31,191 @@ function renderScalarResolutionHtml(resolution: ScalarResolution): string {
     return `<span class="scalar-placeholder">${escapeHtml(formatScalarResolutionText(resolution))}</span>`;
 }
 
-function collectExcludedCodeRanges(content: string): Array<{start: number; end: number}> {
-    const ranges: Array<{start: number; end: number}> = [];
-    const lines = content.split('\n');
-    let offset = 0;
-    let activeFence: {char: '`' | '~'; length: number; start: number} | null = null;
+/** A run of prose, or a fenced code block without its fences. */
+interface MarkdownBlock {
+    kind: 'prose' | 'code' | 'quotedCode';
+    text: string;
+}
 
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        const lineStart = offset;
-        const lineEnd = offset + line.length + (i < lines.length - 1 ? 1 : 0);
+const QUOTE_MARKER = /^ {0,3}> ?/;
 
-        if (activeFence === null) {
-            const openMatch = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-            if (openMatch) {
-                const fence = openMatch[1];
-                const fenceChar = fence[0] as '`' | '~';
-                const info = openMatch[2];
-                // CommonMark: backtick fence info strings cannot contain backticks
-                if (fenceChar === '~' || !info.includes('`')) {
-                    activeFence = {char: fenceChar, length: fence.length, start: lineStart};
-                }
-            }
-        } else {
-            const closeMatch = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/.exec(line);
-            if (
-                closeMatch &&
-                closeMatch[1][0] === activeFence.char &&
-                closeMatch[1].length >= activeFence.length
-            ) {
-                ranges.push({start: activeFence.start, end: lineEnd});
+/** Splits markdown into its fenced code blocks and the prose around them. */
+function splitFencedCode(content: string): MarkdownBlock[] {
+    const blocks: MarkdownBlock[] = [];
+    let lines: string[] = [];
+    let activeFence: {char: string; length: number; indent: number; quoted: boolean} | null = null;
+
+    const flush = (kind: MarkdownBlock['kind']) => {
+        blocks.push({kind, text: lines.join('\n')});
+        lines = [];
+    };
+
+    for (const sourceLine of content.split(/\r\n?|\n/)) {
+        let line = sourceLine;
+        if (activeFence?.quoted) {
+            if (QUOTE_MARKER.test(line)) {
+                line = line.replace(QUOTE_MARKER, '');
+            } else {
+                // The code block cannot continue past the end of its quote
+                flush('quotedCode');
                 activeFence = null;
             }
         }
 
-        offset = lineEnd;
-    }
+        if (activeFence === null) {
+            const openMatch = /^( {0,3}> ?)?( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
+            // CommonMark: backtick fence info strings cannot contain backticks
+            if (openMatch && (openMatch[3][0] === '~' || !openMatch[4].includes('`'))) {
+                flush('prose');
+                activeFence = {
+                    char: openMatch[3][0],
+                    length: openMatch[3].length,
+                    indent: openMatch[2].length,
+                    quoted: openMatch[1] !== undefined,
+                };
+            } else {
+                lines.push(line);
+            }
+            continue;
+        }
 
-    if (activeFence !== null) {
-        ranges.push({start: activeFence.start, end: content.length});
-    }
-
-    const isInsideFenced = (pos: number) => ranges.some((r) => pos >= r.start && pos < r.end);
-
-    // Match inline code spans (1+ backticks) outside fenced code blocks
-    const inlineCodeRegex = /(`+)([\s\S]*?)\1/g;
-    let codeMatch: RegExpExecArray | null;
-    while ((codeMatch = inlineCodeRegex.exec(content)) !== null) {
-        if (!isInsideFenced(codeMatch.index)) {
-            ranges.push({
-                start: codeMatch.index,
-                end: codeMatch.index + codeMatch[0].length,
-            });
+        const closeMatch = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+        if (
+            closeMatch &&
+            closeMatch[1][0] === activeFence.char &&
+            closeMatch[1].length >= activeFence.length
+        ) {
+            flush(activeFence.quoted ? 'quotedCode' : 'code');
+            activeFence = null;
+        } else {
+            // An indented fence takes its own indentation off the code.
+            lines.push(line.replace(new RegExp(`^ {0,${activeFence.indent}}`), ''));
         }
     }
 
-    return ranges;
+    // CommonMark: an unclosed fence runs to the end of the document
+    flush(activeFence === null ? 'prose' : activeFence.quoted ? 'quotedCode' : 'code');
+    return blocks;
 }
 
-function interpolateMarkdownForExport(
+const HEADING_LINE = /^ {0,3}#{1,6}[ \t]/;
+// A blank line, or the start of a quote, bullet or horizontal rule
+const BLOCK_START_LINE = /^[ \t]*(?:$|>|[-*+][ \t]|(?:-+|=+|\*{3,}|_{3,})[ \t]*$)/;
+const BLANK_OR_RULE_LINE = /^[\s=*_-]*$/;
+const NUMBERED_ITEM_LINE = /^[ \t]*(\d+)[.)][ \t]/;
+
+/**
+ * Finds inline code: a run of backticks up to the next run of the same length
+ * in the same block of text. Pairs the runs in one pass from the end, so that
+ * many unmatched backticks stay cheap.
+ */
+function findInlineCode(prose: string): Array<{start: number; end: number; code: string}> {
+    // Backtick runs, and null where a new block starts. A scalar reference is
+    // matched whole, because it can quote names with backticks.
+    const marks: Array<{index: number; length: number} | null> = [];
+    const pattern = new RegExp(`\`+|${SCALAR_REF_PATTERN.source}`, 'g');
+    let lineStart = 0;
+    let afterHeading = false;
+    let openBlock: 'none' | 'paragraph' | 'item' = 'none';
+    for (const line of prose.split('\n')) {
+        const isHeading = HEADING_LINE.test(line);
+        const number = NUMBERED_ITEM_LINE.exec(line)?.[1];
+        const startsBlock =
+            BLOCK_START_LINE.test(line) ||
+            // CommonMark: only a list that starts with 1 can interrupt a paragraph
+            (number !== undefined && (openBlock !== 'paragraph' || Number(number) === 1));
+        if (isHeading || afterHeading || startsBlock) marks.push(null);
+        for (const match of line.matchAll(pattern)) {
+            if (match[0][0] !== '`') continue;
+            marks.push({index: lineStart + match.index, length: match[0].length});
+        }
+        afterHeading = isHeading;
+        if (isHeading || BLANK_OR_RULE_LINE.test(line)) openBlock = 'none';
+        else if (startsBlock) openBlock = 'item';
+        else if (openBlock === 'none') openBlock = 'paragraph';
+        lineStart += line.length + 1;
+    }
+
+    const closers: Array<number | undefined> = [];
+    const nextOfLength = new Map<number, number>();
+    for (let i = marks.length - 1; i >= 0; i--) {
+        const mark = marks[i];
+        if (mark === null) {
+            nextOfLength.clear();
+            continue;
+        }
+        closers[i] = nextOfLength.get(mark.length);
+        nextOfLength.set(mark.length, i);
+    }
+
+    const spans: Array<{start: number; end: number; code: string}> = [];
+    for (let i = 0; i < marks.length; i++) {
+        const opener = marks[i];
+        const closerIndex = closers[i];
+        const closer = closerIndex === undefined ? null : marks[closerIndex];
+        if (opener === null || closerIndex === undefined || closer === null) continue;
+        spans.push({
+            start: opener.index,
+            end: closer.index + closer.length,
+            code: prose.slice(opener.index + opener.length, closer.index),
+        });
+        i = closerIndex;
+    }
+    return spans;
+}
+
+function renderInlineCode(text: string): string {
+    // CommonMark: one space on each side only separates the code from its backticks
+    const code = text.replace(/\n/g, ' ').replace(/^ (.*[^ ].*) $/, '$1');
+    return `<code>${escapeHtml(code)}</code>`;
+}
+
+/**
+ * Replaces code and scalar references with placeholders, so that the markdown
+ * rules below cannot change them. `replacements` holds the finished HTML.
+ */
+function tokenizeMarkdownForExport(
     content: string,
     cells: NotebookCell[],
-): {text: string; replacements: string[]} {
+): {text: string; marker: string; replacements: string[]} {
+    // The cell's own text must never read as a placeholder
+    let marker = 'TABULARIS';
+    while (content.includes(marker)) marker += 'X';
+
     const replacements: string[] = [];
-    const excludedCodeRanges = collectExcludedCodeRanges(content);
+    const hold = (name: 'BLOCK' | 'INLINE', html: string) =>
+        `%%${marker}${name}${replacements.push(html) - 1}%%`;
+    const holdScalars = (text: string) =>
+        text.replace(new RegExp(SCALAR_REF_PATTERN.source, 'g'), (raw: string, inner: string) =>
+            hold('INLINE', renderScalarResolutionHtml(resolveScalarReference(raw, inner, cells))),
+        );
 
-    const isInsideCode = (pos: number) =>
-        excludedCodeRanges.some((r) => pos >= r.start && pos < r.end);
+    const parts: string[] = [];
+    for (const {kind, text} of splitFencedCode(content)) {
+        if (kind !== 'prose') {
+            const html = `<pre><code>${escapeHtml(text)}</code></pre>`;
+            parts.push(hold('BLOCK', kind === 'code' ? html : `<blockquote>${html}</blockquote>`));
+            continue;
+        }
+        const prose = text.replace(/^\n+|\n+$/g, '');
+        if (!prose) continue;
+        let part = '';
+        let offset = 0;
+        for (const {start, end, code} of findInlineCode(prose)) {
+            part +=
+                holdScalars(prose.slice(offset, start)) + hold('INLINE', renderInlineCode(code));
+            offset = end;
+        }
+        parts.push(part + holdScalars(prose.slice(offset)));
+    }
 
-    const text = content.replace(
-        new RegExp(SCALAR_REF_PATTERN.source, 'g'),
-        (raw: string, inner: string, offset: number) => {
-            if (isInsideCode(offset)) return raw;
-            const resolution = resolveScalarReference(raw, inner, cells);
-            const idx = replacements.length;
-            replacements.push(renderScalarResolutionHtml(resolution));
-            return `%%TABULARISSCALAR${idx}%%`;
-        },
-    );
-
-    return {text, replacements};
+    return {text: parts.join('\n\n'), marker, replacements};
 }
 
 function renderMarkdownCell(content: string, cells: NotebookCell[]): string {
-    const {text: tokenized, replacements} = interpolateMarkdownForExport(content, cells);
+    const {text: tokenized, marker, replacements} = tokenizeMarkdownForExport(content, cells);
 
-    // Basic markdown to HTML: headings, bold, italic, code, lists
+    // Basic markdown to HTML: headings, bold, italic, lists
     let html = escapeHtml(tokenized);
 
     // Headings
@@ -127,9 +226,6 @@ function renderMarkdownCell(content: string, cells: NotebookCell[]): string {
     // Bold and italic
     html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
     html = html.replace(/\*(.+?)\*/g, '<em>$1</em>');
-
-    // Inline code
-    html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
 
     // Blockquotes
     html = html.replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>');
@@ -146,12 +242,12 @@ function renderMarkdownCell(content: string, cells: NotebookCell[]): string {
     html = `<p>${html}</p>`;
     html = html.replace(/<p><(h[1-3]|ul|hr|blockquote)/g, '<$1');
     html = html.replace(/<\/(h[1-3]|ul|hr|blockquote)><\/p>/g, '</$1>');
+    html = html.replace(new RegExp(`<p>(%%${marker}BLOCK\\d+%%)</p>`, 'g'), '$1');
 
-    if (replacements.length > 0) {
-        html = html.replace(/%%TABULARISSCALAR(\d+)%%/g, (_, idx) => {
-            return replacements[Number(idx)] ?? '';
-        });
-    }
+    html = html.replace(
+        new RegExp(`%%${marker}(?:BLOCK|INLINE)(\\d+)%%`, 'g'),
+        (_, index) => replacements[Number(index)],
+    );
 
     return `<div class="markdown-cell">${html}</div>`;
 }
@@ -441,6 +537,8 @@ const CSS = `
   .markdown-cell { margin: 1rem 0; padding: 1rem; background: #161b22; border-radius: 8px; border: 1px solid #21262d; }
   .markdown-cell p { margin: .5rem 0; line-height: 1.6; }
   .markdown-cell code { background: #1f2937; padding: 2px 6px; border-radius: 4px; font-size: .85em; }
+  .markdown-cell pre { background: #1f2937; padding: .75rem 1rem; border-radius: 4px; overflow-x: auto; }
+  .markdown-cell pre code { background: none; padding: 0; }
   .markdown-cell blockquote { border-left: 3px solid #3b82f6; padding-left: .75rem; color: #8b949e; font-style: italic; }
   .scalar-null { color: #8b949e; font-style: italic; font-family: monospace; font-size: .9em; }
   .scalar-outdated { color: #d29922; font-size: .8em; }

@@ -431,10 +431,18 @@ pub async fn get_ai_schema_context(
         .iter()
         .map(|table| table.name.clone())
         .collect();
+    let other_tables: Vec<crate::schema_notes::QualifiedTable<'_>> = other_schemas
+        .iter()
+        .map(|other| crate::schema_notes::QualifiedTable {
+            schema: other.schema.as_str(),
+            table: other.table.name.as_str(),
+        })
+        .collect();
     if let Some(notes) = crate::application::schema_notes::prompt_section(
         runtime.paths.config_dir(),
         connection_id,
         &tables,
+        &other_tables,
         database.as_deref(),
         schema.as_deref(),
     ) {

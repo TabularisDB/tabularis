@@ -27,7 +27,7 @@ export function HiddenColumnsIndicator({
 }: HiddenColumnsIndicatorProps) {
     const {t} = useTranslation();
     const trigger = useRef<HTMLButtonElement>(null);
-    const [anchor, setAnchor] = useState<{x: number; y: number} | null>(null);
+    const [anchor, setAnchor] = useState<{x: number; y: number; triggerTop: number} | null>(null);
     const dialogId = useId();
 
     const toggle = () => {
@@ -36,7 +36,7 @@ export function HiddenColumnsIndicator({
             return;
         }
         const rect = trigger.current?.getBoundingClientRect();
-        if (rect) setAnchor({x: rect.left, y: rect.bottom + 4});
+        if (rect) setAnchor({x: rect.left, y: rect.bottom, triggerTop: rect.top});
     };
     const close = useCallback(() => setAnchor(null), []);
     const returnFocus = useCallback(() => trigger.current, []);
@@ -82,6 +82,7 @@ export function HiddenColumnsIndicator({
                     id={dialogId}
                     x={anchor.x}
                     y={anchor.y}
+                    triggerTop={anchor.triggerTop}
                     columns={columns}
                     hidden={hidden}
                     onChange={onChange}

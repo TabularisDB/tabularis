@@ -3,6 +3,8 @@ import {render, screen} from '@testing-library/react';
 import {StackedResultItem} from '@/components/ui/StackedResultItem';
 import type {QueryResultEntry} from '@/types/editor';
 
+vi.mock('@/hooks/useSettings', () => ({useSettings: () => ({settings: {}})}));
+
 vi.mock('@/components/ui/DataGrid', () => ({
     DataGrid: () => <div data-testid="data-grid" />,
 }));

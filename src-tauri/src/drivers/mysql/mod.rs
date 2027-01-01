@@ -434,6 +434,36 @@ fn push_pk_condition(
     Ok(())
 }
 
+/// [`push_pk_condition`] for a column whose type is known. MySQL compares a text
+/// column with an integer as doubles, which cannot tell long ids apart, so text
+/// columns get the text itself.
+fn push_row_condition(
+    qb: &mut sqlx::QueryBuilder<'_, sqlx::MySql>,
+    col: &str,
+    val: &serde_json::Value,
+    text: TextProto,
+    col_types: &row_identity::WhereColumnTypes,
+) -> Result<(), String> {
+    if let serde_json::Value::String(s) = val {
+        if col_types.text_columns.contains(col) && parse_unsafe_bigint_string(s).is_some() {
+            qb.push(format!("`{}` = ", escape_identifier(col)));
+            if text.enabled {
+                qb.push(mysql_string_literal(s, text.no_backslash_escapes));
+            } else {
+                qb.push_bind(s.clone());
+            }
+            return Ok(());
+        }
+    }
+    push_pk_condition(
+        qb,
+        col,
+        val,
+        text,
+        col_types.decimal_columns.get(col).copied(),
+    )
+}
+
 fn push_expected_condition(
     qb: &mut sqlx::QueryBuilder<'_, sqlx::MySql>,
     col: &str,
@@ -1067,13 +1097,7 @@ async fn mysql_fetch_one_with_pk(
         if !first {
             qb3.push(" AND ");
         }
-        push_pk_condition(
-            &mut qb3,
-            col,
-            val,
-            text,
-            col_types.decimal_columns.get(col).copied(),
-        )?;
+        push_row_condition(&mut qb3, col, val, text, &col_types)?;
         first = false;
     }
     if text.enabled {
@@ -1107,13 +1131,7 @@ async fn mysql_execute_with_pk(
         if !first {
             qb.push(" AND ");
         }
-        push_pk_condition(
-            &mut qb,
-            col,
-            val,
-            text,
-            col_types.decimal_columns.get(col).copied(),
-        )?;
+        push_row_condition(&mut qb, col, val, text, &col_types)?;
         first = false;
     }
     // With a real primary key the WHERE already matches at most one row; for
@@ -1187,16 +1205,11 @@ fn push_mysql_update_value(
                     qb.push_bind(s.clone());
                 }
                 qb.push(")");
-            } else if let Some(n) = parse_unsafe_bigint_string(s) {
-                // Bigints outside JS safe range come back from the UI as strings
-                // (see drivers::common::i64_to_json). Bind them as native i64 so
-                // BIGINT columns receive the exact value.
-                if text.enabled {
-                    qb.push(n.to_string());
-                } else {
-                    qb.push_bind(n);
-                }
             } else if text.enabled {
+                // Also for bigints outside JS safe range, which come back from the
+                // UI as strings (see drivers::common::i64_to_json): BIGINT columns
+                // read them exactly. A bound integer would stay the type of this
+                // cached statement, and MySQL 8 would turn later text into one.
                 qb.push(mysql_string_literal(s, text.no_backslash_escapes));
             } else {
                 qb.push_bind(s.clone());
@@ -1298,13 +1311,7 @@ pub async fn update_record_with_expected(
         if !first {
             qb.push(" AND ");
         }
-        push_pk_condition(
-            &mut qb,
-            col,
-            val,
-            text,
-            col_types.decimal_columns.get(col).copied(),
-        )?;
+        push_row_condition(&mut qb, col, val, text, &col_types)?;
         first = false;
     }
     for (col, val) in &expected_pairs {
@@ -1399,12 +1406,6 @@ pub async fn insert_record(
                             separated.push_bind_unseparated(s);
                         }
                         separated.push_unseparated(")");
-                    } else if let Some(n) = parse_unsafe_bigint_string(&s) {
-                        if text.enabled {
-                            separated.push(n.to_string());
-                        } else {
-                            separated.push_bind(n);
-                        }
                     } else if text.enabled {
                         separated.push(mysql_string_literal(&s, text.no_backslash_escapes));
                     } else {
@@ -2994,6 +2995,7 @@ impl MysqlDriver {
                     server_session_cancel: true,
                     server_session_blocking_chains: true,
                     supports_ssl: true,
+                    ssl_modes: None,
                     unix_socket: true,
                     sql_dialect: Some(SqlDialect::Mysql),
                     sql_syntax: None,

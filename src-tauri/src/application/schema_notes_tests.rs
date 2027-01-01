@@ -67,7 +67,19 @@ fn malformed_file_is_reported_and_never_overwritten() {
     let valid = crate::schema_notes::serialize_export(&Default::default()).unwrap();
     assert!(import(directory.path(), "conn", &valid).is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), "{ broken");
-    assert!(prompt_section(directory.path(), "conn", &["t".into()], None, None).is_none());
+    assert!(prompt_section(directory.path(), "conn", &["t".into()], &[], None, None).is_none());
+    assert!(prompt_section(
+        directory.path(),
+        "conn",
+        &[],
+        &[crate::schema_notes::QualifiedTable {
+            schema: "sales",
+            table: "invoices",
+        }],
+        None,
+        Some("public"),
+    )
+    .is_none());
 }
 
 #[test]
@@ -155,14 +167,73 @@ fn prompt_section_only_when_enabled() {
     )
     .unwrap();
     let tables = ["orders".to_string()];
-    assert!(prompt_section(directory.path(), "conn", &tables, None, Some("public")).is_none());
+    assert!(prompt_section(directory.path(), "conn", &tables, &[], None, Some("public")).is_none());
 
     set_ai_context(directory.path(), "conn", true).unwrap();
-    let section = prompt_section(directory.path(), "conn", &tables, None, Some("public")).unwrap();
+    let section =
+        prompt_section(directory.path(), "conn", &tables, &[], None, Some("public")).unwrap();
     assert!(section.contains("\"Orders\""));
 
     set_ai_context(directory.path(), "conn", false).unwrap();
-    assert!(prompt_section(directory.path(), "conn", &tables, None, Some("public")).is_none());
+    assert!(prompt_section(directory.path(), "conn", &tables, &[], None, Some("public")).is_none());
+}
+
+#[test]
+fn prompt_section_applies_opt_in_and_connection_isolation_to_other_schemas() {
+    let directory = tempfile::tempdir().unwrap();
+    let sales_amount = SchemaNoteTarget {
+        database: None,
+        schema: Some("sales".into()),
+        table: "invoices".into(),
+        column: Some("amount".into()),
+    };
+    let archive_amount = SchemaNoteTarget {
+        database: None,
+        schema: Some("archive".into()),
+        table: "invoices".into(),
+        column: Some("amount".into()),
+    };
+    set_note(
+        directory.path(),
+        "conn",
+        Some(sales_amount.clone()),
+        None,
+        "Amounts are in cents".into(),
+    )
+    .unwrap();
+    set_note(
+        directory.path(),
+        "conn",
+        Some(archive_amount),
+        None,
+        "Archive amounts".into(),
+    )
+    .unwrap();
+    set_note(
+        directory.path(),
+        "other_conn",
+        Some(sales_amount),
+        None,
+        "Other connection note".into(),
+    )
+    .unwrap();
+    set_ai_context(directory.path(), "other_conn", true).unwrap();
+
+    let other = [crate::schema_notes::QualifiedTable {
+        schema: "sales",
+        table: "invoices",
+    }];
+    assert!(prompt_section(directory.path(), "conn", &[], &other, None, Some("public"),).is_none());
+
+    set_ai_context(directory.path(), "conn", true).unwrap();
+    let section =
+        prompt_section(directory.path(), "conn", &[], &other, None, Some("public")).unwrap();
+    assert!(section.contains("\"Amounts are in cents\""));
+    assert!(!section.contains("Archive amounts"));
+    assert!(!section.contains("Other connection note"));
+
+    set_ai_context(directory.path(), "conn", false).unwrap();
+    assert!(prompt_section(directory.path(), "conn", &[], &other, None, Some("public"),).is_none());
 }
 
 #[test]
