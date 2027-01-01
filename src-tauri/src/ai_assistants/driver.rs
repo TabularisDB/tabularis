@@ -1,7 +1,7 @@
 //! Assistants declared by driver plugins. They follow the same declarative
 //! contract as `ai-assistant` packages, but belong to the driver: they come and
 //! go with it, and read their credentials from one of its saved connections.
-use super::{manifest, recipe, AssistantManifest, Authentication, KIND};
+use super::{manifest, AssistantManifest, Authentication, KIND};
 use crate::config::AppConfig;
 use crate::plugins::extension_policy::{validate_request, validate_target};
 use crate::runtime::RuntimeContext;
@@ -170,7 +170,7 @@ pub async fn response_text(
         .await?;
     reply
         .as_str()
-        .map(recipe::plain_text)
-        .filter(|text| !text.is_empty())
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_owned)
         .ok_or_else(|| format!("{} returned no text", manifest.name))
 }

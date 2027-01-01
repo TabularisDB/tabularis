@@ -29,6 +29,7 @@ const NON_TEXT_INPUT_TYPES = new Set([
  *
  * Targets include:
  * - `<textarea>` elements (including Monaco's hidden textarea)
+ * - The element Monaco focuses instead of a textarea where `EditContext` exists (Chromium)
  * - `<select>` elements (where typing selects/filters options)
  * - `<input>` elements (excluding non-text types like checkbox, radio, button, range)
  * - Any element with `isContentEditable` enabled
@@ -48,7 +49,11 @@ export function isTypingTarget(target: EventTarget | null | undefined): boolean 
     }
 
     const tagName = target.tagName;
-    if (tagName === 'TEXTAREA' || tagName === 'SELECT') {
+    if (
+        tagName === 'TEXTAREA' ||
+        tagName === 'SELECT' ||
+        target.classList.contains('native-edit-context')
+    ) {
         return true;
     }
 

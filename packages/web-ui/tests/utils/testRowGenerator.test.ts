@@ -8,12 +8,15 @@ import {
     findUniqueKeys,
     generateTestRows,
     groupForeignKeys,
+    keepRowidInserted,
+    markSqliteRowidColumn,
     parseEnumValues,
     RepeatedUniqueKeyError,
     splitEnumDraft,
     suggestColumnGenerator,
     transactionStatementsForDriver,
     type ColumnGeneratorConfig,
+    type DriverRef,
 } from '@/utils/testRowGenerator';
 
 const SAMPLE_COLUMNS: TableColumn[] = [
@@ -675,6 +678,204 @@ describe('testRowGenerator', () => {
                     }),
                 ),
             ).toEqual(['username']);
+        });
+    });
+
+    describe('SQLite rowid column', () => {
+        const column = (name: string, data_type: string, extra: Partial<TableColumn> = {}) => ({
+            name,
+            data_type,
+            is_pk: false,
+            is_nullable: true,
+            is_auto_increment: false,
+            ...extra,
+        });
+        // SQLite lists this index for a DESC key and for a WITHOUT ROWID table.
+        const pkIndex: Index = {
+            name: 'sqlite_autoindex_items_1',
+            column_name: 'id',
+            is_unique: true,
+            is_primary: true,
+        };
+        const kinds = (
+            columns: TableColumn[],
+            driver: DriverRef,
+            indexes: Index[] | null = [],
+            foreignKeys: ForeignKey[] = [],
+        ) =>
+            markSqliteRowidColumn(columns, indexes, foreignKeys, driver).map(
+                (col) => suggestColumnGenerator(col, foreignKeys).kind,
+            );
+        const sku = column('sku', 'TEXT');
+
+        it('leaves a lone INTEGER PRIMARY KEY to SQLite, NOT NULL or not', () => {
+            const columns = [column('id', 'INTEGER', {is_pk: true}), sku];
+            expect(kinds(columns, 'sqlite')).toEqual(['skip', 'text']);
+            expect(kinds([column('id', 'integer', {is_pk: true}), sku], 'sqlite')).toEqual([
+                'skip',
+                'text',
+            ]);
+            const notNull = column('id', 'INTEGER', {is_pk: true, is_nullable: false});
+            expect(kinds([notNull, sku], 'sqlite')).toEqual(['skip', 'text']);
+        });
+
+        it('keeps generating keys SQLite does not fill in', () => {
+            const id = column('id', 'INTEGER', {is_pk: true});
+            const notRowid: Array<[TableColumn[], Index[] | null]> = [
+                [[column('id', 'INT', {is_pk: true}), sku], []],
+                [[id, sku], [pkIndex]],
+                [
+                    [column('a', 'INTEGER', {is_pk: true}), column('b', 'INTEGER', {is_pk: true})],
+                    [],
+                ],
+                // The indexes failed to load: a WITHOUT ROWID table cannot be ruled out.
+                [[id, sku], null],
+            ];
+            for (const [columns, indexes] of notRowid) {
+                expect(kinds(columns, 'sqlite', indexes)[0]).toBe('integer');
+            }
+            expect(kinds([column('id', 'integer', {is_pk: true}), sku], 'postgres')).toEqual([
+                'integer',
+                'text',
+            ]);
+        });
+
+        it('reads the SQL dialect a plugin declares', () => {
+            const plugin = (
+                sql_dialect: DriverCapabilities['sql_dialect'],
+            ): DriverCapabilities => ({
+                schemas: false,
+                views: true,
+                routines: false,
+                file_based: true,
+                folder_based: false,
+                identifier_quote: '"',
+                alter_primary_key: false,
+                sql_dialect,
+            });
+            const columns = [column('id', 'INTEGER', {is_pk: true}), sku];
+            expect(kinds(columns, plugin('sqlite'))).toEqual(['skip', 'text']);
+            expect(kinds(columns, plugin('generic'))).toEqual(['integer', 'text']);
+        });
+
+        it('generates the rowid again once every other column is skipped', () => {
+            const configs = markSqliteRowidColumn(
+                [column('id', 'INTEGER', {is_pk: true}), sku],
+                [],
+                [],
+                'sqlite',
+            ).map((col) => suggestColumnGenerator(col));
+            const skipSku = configs.map((cfg) =>
+                cfg.columnName === 'sku' ? {...cfg, kind: 'skip' as const} : cfg,
+            );
+            const kindsOf = (list: ColumnGeneratorConfig[]) => list.map((cfg) => cfg.kind);
+            const idRowid = {name: 'id', nullable: true};
+
+            expect(kindsOf(keepRowidInserted(configs, idRowid))).toEqual(['skip', 'text']);
+            // An INSERT needs one column, so the rowid takes values again.
+            expect(kindsOf(keepRowidInserted(skipSku, idRowid))).toEqual(['integer', 'skip']);
+            expect(kindsOf(keepRowidInserted(skipSku, null))).toEqual(['skip', 'skip']);
+            // Inserting sku again leaves the rowid to SQLite again.
+            const insertSku = keepRowidInserted(skipSku, idRowid).map((cfg) =>
+                cfg.columnName === 'sku' ? {...cfg, kind: 'text' as const} : cfg,
+            );
+            const skipped = keepRowidInserted(insertSku, idRowid);
+            expect(kindsOf(skipped)).toEqual(['skip', 'text']);
+            // Integer range picked later by the user gives values, not only NULLs.
+            expect(skipped[0].nullRatio).toBe(0);
+        });
+
+        it('gives a NOT NULL rowid back its nullability when it goes back to Skip', () => {
+            const id = column('id', 'INTEGER', {is_pk: true, is_nullable: false});
+            const rowid = {name: 'id', nullable: false};
+            const configs = markSqliteRowidColumn([id, sku], [], [], 'sqlite').map((col) =>
+                suggestColumnGenerator(col),
+            );
+            const skipSku = configs.map((cfg) =>
+                cfg.columnName === 'sku' ? {...cfg, kind: 'skip' as const} : cfg,
+            );
+            const onlyNulls = keepRowidInserted(skipSku, rowid);
+            expect(onlyNulls[0]).toMatchObject({nullable: true, nullRatio: 100});
+            const insertSku = onlyNulls.map((cfg) =>
+                cfg.columnName === 'sku' ? {...cfg, kind: 'text' as const} : cfg,
+            );
+            expect(keepRowidInserted(insertSku, rowid)[0]).toMatchObject({
+                kind: 'skip',
+                nullable: false,
+                nullRatio: 0,
+            });
+        });
+
+        it('keeps a rowid whose column name is empty', () => {
+            const marked = markSqliteRowidColumn(
+                [column('', 'INTEGER', {is_pk: true})],
+                [],
+                [],
+                'sqlite',
+            );
+            const configs = keepRowidInserted(
+                marked.map((col) => suggestColumnGenerator(col)),
+                {name: '', nullable: true},
+            );
+            expect(configs[0]).toMatchObject({kind: 'integer', nullRatio: 100});
+        });
+
+        it('inserts only NULL rowids when nothing else is inserted, so SQLite numbers them', () => {
+            const id = column('id', 'INTEGER', {is_pk: true, is_nullable: false});
+            const total = column('total', 'INTEGER', {is_generated: true});
+            // sku skipped by the user, a generated column, and the rowid alone.
+            for (const columns of [[id, sku], [id, total], [id]]) {
+                const marked = markSqliteRowidColumn(columns, [], [], 'sqlite');
+                const configs = keepRowidInserted(
+                    marked.map((col) => ({
+                        ...suggestColumnGenerator(col),
+                        ...(col.name === 'sku' ? {kind: 'skip' as const} : {}),
+                    })),
+                    {name: 'id', nullable: false},
+                );
+                expect(configs[0]).toMatchObject({kind: 'integer', nullable: true, nullRatio: 100});
+                for (let seed = 1; seed <= 20; seed += 1) {
+                    const rows = generateTestRows({
+                        columns: configs,
+                        rowCount: 100,
+                        seed,
+                        uniqueKeys: findUniqueKeys(marked, []),
+                    });
+                    // A generated id could equal the max + 1 that SQLite gives a NULL, or an existing id.
+                    expect(rows.every((row) => row.id === null)).toBe(true);
+                }
+            }
+        });
+
+        it('inserts several rows when the rowid is NOT NULL or has a default', () => {
+            // SQLite numbers the rowid in each of these forms and ignores the default.
+            const rowids = [
+                column('id', 'INTEGER', {is_pk: true, is_nullable: false}),
+                column('id', 'INTEGER', {is_pk: true, default_sql: '0'}),
+                // `id INTEGER PRIMARY KEY AUTOINCREMENT DEFAULT 1`
+                column('id', 'INTEGER', {is_pk: true, default_sql: '1'}),
+            ];
+            for (const rowid of rowids) {
+                const columns = markSqliteRowidColumn([rowid, sku], [], [], 'sqlite');
+                const rows = generateTestRows({
+                    columns: columns.map((col) => suggestColumnGenerator(col)),
+                    rowCount: 2,
+                    uniqueKeys: findUniqueKeys(columns, []),
+                });
+                expect(rows).toHaveLength(2);
+                expect(rows.every((row) => !('id' in row))).toBe(true);
+            }
+        });
+
+        it('samples a rowid that references a parent from the parent table', () => {
+            const parentFk: ForeignKey = {
+                name: 'fk_parent',
+                column_name: 'id',
+                ref_table: 'parent',
+                ref_column: 'id',
+            };
+            const columns = [column('id', 'INTEGER', {is_pk: true}), sku];
+            expect(kinds(columns, 'sqlite', [], [parentFk])).toEqual(['foreignKey', 'text']);
         });
     });
 

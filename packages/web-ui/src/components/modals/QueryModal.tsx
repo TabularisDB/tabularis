@@ -1,4 +1,4 @@
-import {useState, useEffect, useId} from 'react';
+import {useState, useEffect, useId, useRef} from 'react';
 import {X, Save} from 'lucide-react';
 import type {BeforeMount} from '@monaco-editor/react';
 import {MonacoEditor} from '@/components/ui/LazyMonaco';
@@ -35,6 +35,7 @@ export const QueryModal = ({
     const nameId = useId();
     const [sql, setSql] = useState(initialSql);
     const [database, setDatabase] = useState<string | null>(initialDatabase ?? null);
+    const databaseDirtyRef = useRef(false);
     const [error, setError] = useState('');
     const [isSaving, setIsSaving] = useState(false);
     const editorTheme = useEditorTheme();
@@ -47,10 +48,17 @@ export const QueryModal = ({
         if (isOpen) {
             setName(initialName);
             setSql(initialSql);
-            setDatabase(initialDatabase ?? null);
             setError('');
+        } else {
+            databaseDirtyRef.current = false;
         }
-    }, [isOpen, initialName, initialSql, initialDatabase]);
+    }, [isOpen, initialName, initialSql]);
+
+    useEffect(() => {
+        if (isOpen && !databaseDirtyRef.current) {
+            setDatabase(initialDatabase ?? null);
+        }
+    }, [isOpen, initialDatabase]);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -122,7 +130,10 @@ export const QueryModal = ({
                             <Select
                                 value={database}
                                 options={databases}
-                                onChange={(val) => setDatabase(val)}
+                                onChange={(val) => {
+                                    databaseDirtyRef.current = true;
+                                    setDatabase(val);
+                                }}
                                 placeholder={t('queryModal.noDatabase')}
                                 searchable={databases.length > 5}
                             />

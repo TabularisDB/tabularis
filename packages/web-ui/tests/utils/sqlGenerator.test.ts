@@ -967,6 +967,37 @@ describe('sqlGenerator utils', () => {
             expect(result).toContain(") COMMENT='Application''s users';");
         });
 
+        it.each(['mysql', 'mariadb', makeCaps({sql_dialect: 'mysql'})])(
+            'should escape backslashes in MySQL comments (driver %#)',
+            (driver) => {
+                const sql = generateCreateTableSQL(
+                    'users',
+                    [{...columns[1], comment: 'C:\\new\\'}],
+                    [],
+                    [],
+                    driver,
+                    "Bob's dir\\",
+                );
+
+                expect(sql).toContain("COMMENT 'C:\\\\new\\\\'");
+                expect(sql).toContain("COMMENT='Bob''s dir\\\\'");
+            },
+        );
+
+        it('should keep backslashes as they are in PostgreSQL comments', () => {
+            const sql = generateCreateTableSQL(
+                'users',
+                [{...columns[1], comment: 'C:\\new\\'}],
+                [],
+                [],
+                'postgres',
+                'dir\\',
+            );
+
+            expect(sql).toContain("IS 'C:\\new\\';");
+            expect(sql).toContain("IS 'dir\\';");
+        });
+
         it('should preserve PostgreSQL table and column comments', () => {
             const commentedColumns: TableColumn[] = [
                 {

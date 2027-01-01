@@ -231,6 +231,27 @@ export function AppearanceTab({initialTab = 'general'}: {initialTab?: 'general' 
                             />
                         </SettingRow>
                         <SettingRow
+                            label={t('settings.dataGrid.toolbarPosition')}
+                            description={t('settings.dataGrid.toolbarPositionDesc')}
+                        >
+                            <SettingButtonGroup
+                                value={
+                                    settings.resultToolbarPosition === 'bottom' ? 'bottom' : 'top'
+                                }
+                                onChange={(v) => updateSetting('resultToolbarPosition', v)}
+                                options={[
+                                    {
+                                        value: 'top',
+                                        label: t('settings.dataGrid.toolbarPositionTop'),
+                                    },
+                                    {
+                                        value: 'bottom',
+                                        label: t('settings.dataGrid.toolbarPositionBottom'),
+                                    },
+                                ]}
+                            />
+                        </SettingRow>
+                        <SettingRow
                             label={t('settings.dataGrid.defaultSortDirection')}
                             description={t('settings.dataGrid.defaultSortDirectionDesc')}
                         >
