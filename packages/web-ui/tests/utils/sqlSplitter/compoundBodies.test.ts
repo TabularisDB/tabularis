@@ -269,6 +269,96 @@ describe('compound statement bodies', () => {
             ]);
         });
 
+        it('splits single-statement stored programs that use an identifier named begin before a word (#2252)', () => {
+            const cases: Array<[string, string]> = [
+                [
+                    'CREATE PROCEDURE shifts_between(IN begin DATE, IN finish DATE) SELECT id, day FROM shifts WHERE day BETWEEN begin AND finish',
+                    'DELETE FROM scratch',
+                ],
+                [
+                    'CREATE FUNCTION r2_in_range(d DATE, begin DATE, finish DATE) RETURNS BOOLEAN DETERMINISTIC RETURN d BETWEEN begin AND finish',
+                    "SELECT id, day FROM shifts WHERE r2_in_range(day, '2026-01-01', '2026-01-31')",
+                ],
+                [
+                    'CREATE PROCEDURE open_spans() SELECT id, begin FROM spans WHERE finish IS NULL',
+                    'CALL open_spans()',
+                ],
+                [
+                    "CREATE EVENT close_spans ON SCHEDULE AT '2030-01-01 00:00:00' DO UPDATE spans SET finish = CURRENT_DATE WHERE begin IS NOT NULL AND finish IS NULL",
+                    'SELECT id, begin, finish FROM spans',
+                ],
+                [
+                    'CREATE TRIGGER shifts_ad AFTER DELETE ON shifts FOR EACH ROW DELETE FROM spans WHERE begin IS NULL',
+                    'SELECT id, begin, finish FROM spans',
+                ],
+            ];
+
+            for (const [first, second] of cases) {
+                expect(splitQueries(`${first};\n${second};`, 'mysql')).toEqual([first, second]);
+            }
+        });
+
+        it('tracks MySQL/MariaDB header options, trigger ordering, labels, and begin identifiers', () => {
+            const compoundCases = [
+                "CREATE OR REPLACE DEFINER = root@localhost AGGREGATE FUNCTION my_agg(x INT) RETURNS DOUBLE PRECISION COMMENT 'sum' NOT DETERMINISTIC READS SQL DATA SQL SECURITY INVOKER BEGIN SELECT 1; RETURN 1.0; END",
+                'CREATE FUNCTION f(x INT) RETURNS VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci LANGUAGE SQL CONTAINS SQL BEGIN RETURN x; END',
+                "CREATE FUNCTION f_quoted_cs(x INT) RETURNS CHAR(10) CHARSET 'utf8mb4' BEGIN RETURN x; END",
+                'CREATE TRIGGER t AFTER INSERT ON a FOR EACH ROW FOLLOWS other_t BEGIN DELETE FROM b; DELETE FROM c; END',
+                'CREATE TRIGGER t2 AFTER INSERT ON a FOR EACH ROW PRECEDES `other_t` BEGIN DELETE FROM b; DELETE FROM c; END',
+                'CREATE TRIGGER t3 AFTER INSERT ON a FOR EACH ROW FOLLOWS begin BEGIN DELETE FROM b; DELETE FROM c; END',
+                "CREATE PROCEDURE p() COMMENT 'lbl' begin: BEGIN SELECT 1; SELECT 2; END begin",
+                'CREATE PROCEDURE p2() `outer_lbl`: BEGIN SELECT 1; SELECT 2; END `outer_lbl`',
+                'CREATE EVENT e ON SCHEDULE EVERY 1 HOUR ON COMPLETION NOT PRESERVE ENABLE DO BEGIN DELETE FROM a; DELETE FROM b; END',
+                "CREATE DEFINER = 'root' PROCEDURE p() BEGIN SELECT 1; SELECT 2; END",
+                'CREATE DEFINER = `root` TRIGGER t AFTER INSERT ON a FOR EACH ROW BEGIN DELETE FROM b; DELETE FROM c; END',
+                "CREATE DEFINER = 'root' FUNCTION f() RETURNS INT BEGIN SELECT 1; RETURN 1; END",
+                "CREATE DEFINER = 'root' EVENT e ON SCHEDULE EVERY 1 HOUR DO BEGIN DELETE FROM a; DELETE FROM b; END",
+                'CREATE DEFINER = root PROCEDURE p() BEGIN SELECT 1; SELECT 2; END',
+                "CREATE FUNCTION f_char_set(x INT) RETURNS VARCHAR(20) CHAR SET utf8mb4 BEGIN SELECT 1; RETURN 'a'; END",
+                "CREATE FUNCTION f_char_set_quoted(x INT) RETURNS VARCHAR(20) CHAR SET 'utf8mb4' BEGIN SELECT 1; RETURN 'a'; END",
+                "CREATE FUNCTION f_bare_char_set() RETURNS CHAR SET utf8mb4 BEGIN SELECT 1; RETURN 'a'; END",
+                'CREATE FUNCTION f_type_of() RETURNS TYPE OF t1.c1 BEGIN SELECT 1; RETURN 1; END',
+                'CREATE FUNCTION f_row_type_of() RETURNS ROW TYPE OF t1 BEGIN SELECT 1; RETURN 1; END',
+            ];
+            for (const first of compoundCases) {
+                expect(splitQueries(`${first};\nSELECT 3;`, 'mysql')).toEqual([first, 'SELECT 3']);
+            }
+
+            const singleCases: Array<[string, string]> = [
+                [
+                    'CREATE PROCEDURE begin(IN begin DATE) SELECT begin FROM shifts WHERE begin IS NOT NULL',
+                    'DROP TABLE scratch',
+                ],
+                [
+                    'CREATE TRIGGER begin AFTER INSERT ON begin FOR EACH ROW FOLLOWS other_t DELETE FROM spans WHERE begin IS NULL',
+                    'TRUNCATE TABLE scratch',
+                ],
+                [
+                    'CREATE EVENT begin ON SCHEDULE EVERY 1 DAY DO UPDATE spans SET finish = begin WHERE begin IS NOT NULL',
+                    'DELETE FROM scratch',
+                ],
+                [
+                    'CREATE DEFINER = procedure@localhost VIEW v AS SELECT begin FROM shifts',
+                    'SELECT 1',
+                ],
+                [
+                    'CREATE DEFINER = root@server PROCEDURE p() SELECT begin FROM shifts',
+                    'DELETE FROM scratch',
+                ],
+                [
+                    "CREATE DEFINER = 'root' PROCEDURE p() SELECT begin FROM shifts",
+                    'DELETE FROM scratch',
+                ],
+                [
+                    'CREATE FUNCTION f_type_of_single(begin INT) RETURNS TYPE OF t1.c1 RETURN begin',
+                    'DELETE FROM scratch',
+                ],
+            ];
+            for (const [first, second] of singleCases) {
+                expect(splitQueries(`${first};\n${second};`, 'mysql')).toEqual([first, second]);
+            }
+        });
+
         it('reads long routine headers', () => {
             const procedure =
                 'CREATE OR REPLACE DEFINER = root@localhost PROCEDURE p() BEGIN SELECT 1; SELECT 2; END';
