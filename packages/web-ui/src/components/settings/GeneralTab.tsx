@@ -1,4 +1,5 @@
 import {useTranslation} from 'react-i18next';
+import {useOverlayTitleBar} from '@/hooks/useOverlayTitleBar';
 import {useSettings} from '@/hooks/useSettings';
 import {
     DEFAULT_SETTINGS,
@@ -6,6 +7,7 @@ import {
     type CopyNullLabel,
     type ERDiagramLayout,
     type ManualCommitCloseAction,
+    type TitleBarItem,
     type WindowDecorationsMode,
 } from '@/contexts/SettingsContext';
 import {
@@ -20,7 +22,21 @@ import {DEFAULT_NULL_DISPLAY, type NullDisplay} from '@/utils/nullDisplay';
 
 export function GeneralTab() {
     const {t} = useTranslation();
-    const {settings, updateSetting} = useSettings();
+    const {settings, updateSetting, updateSettings} = useSettings();
+    const overlayTitleBar = useOverlayTitleBar();
+
+    const handleWindowDecorationsChange = (value: WindowDecorationsMode | 'merged') => {
+        if (!overlayTitleBar.supported) {
+            if (value !== 'merged') updateSetting('windowDecorations', value);
+            return;
+        }
+        // Stored apart from the mode: older versions reject a config with an unknown mode.
+        const merged = value === 'merged';
+        updateSettings({
+            windowDecorations: merged ? 'automatic' : value,
+            overlayTitleBar: merged,
+        }).catch((err) => console.error('Failed to save window decorations:', err));
+    };
 
     return (
         <div>
@@ -57,15 +73,21 @@ export function GeneralTab() {
 
                 <SettingRow
                     label={t('settings.windowDecorations')}
-                    description={t('settings.windowDecorationsDesc')}
+                    description={
+                        overlayTitleBar.supported
+                            ? `${t('settings.windowDecorationsDesc')} ${t('settings.windowDecorationsMerged')}: ${t('settings.windowDecorationsMergedDesc')}`
+                            : t('settings.windowDecorationsDesc')
+                    }
                 >
-                    <SettingButtonGroup<WindowDecorationsMode>
+                    <SettingButtonGroup<WindowDecorationsMode | 'merged'>
                         value={
-                            settings.windowDecorations ??
-                            DEFAULT_SETTINGS.windowDecorations ??
-                            'automatic'
+                            overlayTitleBar.enabled
+                                ? 'merged'
+                                : (settings.windowDecorations ??
+                                  DEFAULT_SETTINGS.windowDecorations ??
+                                  'automatic')
                         }
-                        onChange={(value) => updateSetting('windowDecorations', value)}
+                        onChange={handleWindowDecorationsChange}
                         options={[
                             {
                                 value: 'automatic',
@@ -79,9 +101,43 @@ export function GeneralTab() {
                                 value: 'alwaysHide',
                                 label: t('settings.windowDecorationsAlwaysHide'),
                             },
+                            ...(overlayTitleBar.supported
+                                ? [
+                                      {
+                                          value: 'merged' as const,
+                                          label: t('settings.windowDecorationsMerged'),
+                                      },
+                                  ]
+                                : []),
                         ]}
                     />
                 </SettingRow>
+
+                {overlayTitleBar.enabled && (
+                    <SettingRow
+                        label={t('settings.titleBarItems')}
+                        description={t('settings.titleBarItemsDesc')}
+                    >
+                        <SettingButtonGroup<TitleBarItem>
+                            value={overlayTitleBar.items}
+                            onChange={(item) =>
+                                updateSetting(
+                                    'titleBarItems',
+                                    overlayTitleBar.items.includes(item)
+                                        ? overlayTitleBar.items.filter((other) => other !== item)
+                                        : [...overlayTitleBar.items, item],
+                                )
+                            }
+                            options={[
+                                {value: 'logo', label: t('settings.titleBarItemsLogo')},
+                                {value: 'connection', label: t('settings.titleBarItemsConnection')},
+                                {value: 'database', label: t('settings.titleBarItemsDatabase')},
+                                {value: 'schema', label: t('settings.titleBarItemsSchema')},
+                                {value: 'table', label: t('settings.titleBarItemsTable')},
+                            ]}
+                        />
+                    </SettingRow>
+                )}
             </SettingSection>
 
             <SettingSection title={t('settings.sidebarSection')}>

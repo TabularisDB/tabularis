@@ -2,6 +2,7 @@ import {webPath} from '@/utils/webBasePath';
 import {lazy, Suspense, useState, useEffect, useMemo, useCallback, useRef} from 'react';
 import {useNavigate, useLocation} from 'react-router-dom';
 import {useTranslation} from 'react-i18next';
+import clsx from 'clsx';
 import {
     Plug2,
     Settings,
@@ -21,6 +22,7 @@ import {useTheme} from '@/hooks/useTheme';
 import {SlotAnchor} from '@/components/ui/SlotAnchor';
 
 // Sub-components
+import {ActiveTabPath, TitleBarBrand} from './TitleBarParts';
 import {NavItem} from './sidebar/NavItem';
 import {HolidaySupport} from './sidebar/HolidaySupport';
 import {AvailableUpdateButton} from './sidebar/AvailableUpdateButton';
@@ -42,6 +44,7 @@ import {canAddToSplit, isConnectionGrouped} from '@/utils/connectionLayout';
 import {rectContains, startPointerDrag} from '@/utils/pointerDrag';
 import {useDrivers} from '@/hooks/useDrivers';
 import {useKeybindings} from '@/hooks/useKeybindings';
+import {useOverlayTitleBar} from '@/hooks/useOverlayTitleBar';
 import {useSettings} from '@/hooks/useSettings';
 import {groupSidebarConnections} from '@/utils/connectionManager';
 import {useAvailableUpdates} from '@/hooks/useAvailableUpdates';
@@ -61,6 +64,7 @@ export const Sidebar = () => {
     const isDarkTheme = !currentTheme?.id?.includes('-light');
     const {activeConnectionId, activeDriver, connections, connectionGroups} = useDatabase();
     const {settings, isLoading: settingsLoading} = useSettings();
+    const overlayTitleBar = useOverlayTitleBar();
     const navigate = useNavigate();
     const location = useLocation();
 
@@ -111,7 +115,10 @@ export const Sidebar = () => {
     } = useConnectionLayoutContext();
 
     const collapseExplorer = useCallback(() => setIsExplorerCollapsed(true), []);
-    const {sidebarWidth, startResize} = useSidebarResize(collapseExplorer);
+    const {sidebarWidth, startResize} = useSidebarResize(
+        collapseExplorer,
+        overlayTitleBar.enabled ? 72 : undefined, // the rail's width below
+    );
 
     // Sidebar-only ordering (in-memory, resets when connections close)
     const [sidebarOrder, setSidebarOrder] = useState<string[]>([]);
@@ -333,24 +340,55 @@ export const Sidebar = () => {
         location.pathname !== '/mcp' &&
         location.pathname !== '/connections';
 
+    const showHoliday = !settingsLoading && settings.christmasMode !== false;
+    // The merged title bar may have the logo already; the Santa hat still needs one to sit on.
+    const showRailLogo =
+        !overlayTitleBar.enabled || !overlayTitleBar.items.includes('logo') || showHoliday;
+
     return (
-        <div className="flex h-full">
-            {/* Primary Navigation Bar (Narrow) */}
-            <aside className="w-16 bg-elevated border-r border-default flex flex-col items-center py-4 z-20">
-                <div className="relative mb-8">
-                    <img
-                        src={webPath('/logo.svg')}
-                        alt="tabularis"
-                        title="tabularis"
-                        className="w-12 h-12 p-1.5 rounded-2xl mx-auto mb-4 shadow-lg shadow-accent-primary/30"
-                        style={{
-                            backgroundColor: isDarkTheme
-                                ? currentTheme?.colors?.surface?.secondary || '#334155'
-                                : currentTheme?.colors?.bg?.elevated || '#f8fafc',
-                        }}
-                    />
-                    {!settingsLoading && settings.christmasMode !== false && <HolidaySupport />}
+        <div className={clsx('relative flex h-full', overlayTitleBar.enabled && 'pt-title-bar')}>
+            {/* Room for the macOS window buttons, level with the editor's tab bar. */}
+            {overlayTitleBar.enabled && (
+                <div
+                    {...overlayTitleBar.dragRegion}
+                    className="absolute inset-x-0 top-0 h-title-bar flex items-center overflow-hidden pl-[72px] bg-elevated border-b border-default"
+                >
+                    {/* Without the Explorer the strip is too narrow; other pages show it beside. */}
+                    {shouldShowExplorer && <TitleBarBrand showName={!isExplorerCollapsed} />}
+                    {/* In a split view every pane has its own, in its header. */}
+                    {shouldShowExplorer &&
+                        !isExplorerCollapsed &&
+                        !(splitView && isSplitVisible) && (
+                            <div data-sidebar-path className="flex min-w-0 pl-1 pr-3">
+                                <ActiveTabPath />
+                            </div>
+                        )}
                 </div>
+            )}
+            {/* Primary Navigation Bar (Narrow) */}
+            <aside
+                className={clsx(
+                    'bg-elevated border-r border-default flex flex-col items-center py-4 z-20',
+                    // The window buttons are wider than the usual rail and do not scale with the font.
+                    overlayTitleBar.enabled ? 'w-[72px]' : 'w-16',
+                )}
+            >
+                {showRailLogo && (
+                    <div className="relative mb-8">
+                        <img
+                            src={webPath('/logo.svg')}
+                            alt="tabularis"
+                            title="tabularis"
+                            className="w-12 h-12 p-1.5 rounded-2xl mx-auto mb-4 shadow-lg shadow-accent-primary/30"
+                            style={{
+                                backgroundColor: isDarkTheme
+                                    ? currentTheme?.colors?.surface?.secondary || '#334155'
+                                    : currentTheme?.colors?.bg?.elevated || '#f8fafc',
+                            }}
+                        />
+                        {showHoliday && <HolidaySupport />}
+                    </div>
+                )}
 
                 <nav className="flex-1 w-full flex flex-col items-center">
                     <NavItem
