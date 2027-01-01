@@ -14,7 +14,7 @@
 //! the desktop app does on exit.
 //!
 //! Background queries are asked to stop first, on both paths, so that the
-//! database doesn't go on with them (see `background_queries::stop_all`).
+//! database doesn't go on with them (see `crate::mcp::background_queries::stop_all`).
 
 /// Stop the SSH, Kubernetes and SSM tunnels and the proxy forwards opened for
 /// connections, so none outlives the server, including tunnels that are still
@@ -56,7 +56,7 @@ pub(crate) fn stop_plugins_on_termination_signal() {
                     kind.as_raw_value()
                 );
                 // Before the tunnels: the database is asked to stop through them.
-                super::background_queries::stop_all().await;
+                crate::mcp::background_queries::stop_all().await;
                 stop_tunnels();
                 crate::drivers::registry::terminate_external_drivers().await;
                 std::process::exit(128 + kind.as_raw_value());

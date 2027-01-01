@@ -69,7 +69,7 @@ pub(super) fn forget_all() {
 
 /// Stops every query because the process is about to end. A query that waits
 /// for approval is taken back from the app.
-pub(super) async fn stop_all() {
+pub(crate) async fn stop_all() {
     if !jobs().stop_all(SHUTDOWN_WAIT, SHUTDOWN_FLUSH).await {
         tokio::time::sleep(SHUTDOWN_FLUSH).await;
     }

@@ -15,7 +15,7 @@ use std::io::{self, BufRead, Write};
 use std::sync::Arc;
 
 pub(crate) mod approval;
-mod background_queries;
+pub(crate) mod background_queries;
 mod connection_access;
 mod cooldown;
 mod database_scope;
@@ -27,7 +27,6 @@ pub mod preflight;
 pub mod protocol;
 mod query_call;
 mod result_pages;
-pub(crate) mod termination;
 use cooldown::{DISABLE_CHECK_COOLDOWN, RELOAD_COOLDOWN};
 use database_scope::apply_database_override;
 use output::{OutputFormatError, ToolOutputFormat};
@@ -260,7 +259,7 @@ fn resolve_default_schema<'a>(
 pub async fn run_mcp_server() {
     eprintln!("[MCP] Starting Tabularis MCP Server...");
 
-    termination::stop_plugins_on_termination_signal();
+    crate::runtime::termination::stop_plugins_on_termination_signal();
     register_drivers_for_mcp().await;
 
     let stdin = io::stdin();
@@ -314,7 +313,7 @@ pub async fn run_mcp_server() {
     background_queries::stop_all().await;
     result_pages::release_all();
     eprintln!("[MCP] Shutting down, stopping tunnels");
-    termination::stop_tunnels();
+    crate::runtime::termination::stop_tunnels();
 }
 
 async fn handle_request(req: JsonRpcRequest) -> Option<JsonRpcResponse> {

@@ -4,6 +4,7 @@ pub mod lifecycle;
 pub mod paths;
 pub mod secrets;
 pub mod state;
+pub(crate) mod termination;
 
 use events::RuntimeEvents;
 use paths::RuntimePaths;

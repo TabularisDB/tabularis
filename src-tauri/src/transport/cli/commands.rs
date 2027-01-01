@@ -15,7 +15,6 @@ use crate::models::SavedConnection;
 use crate::runtime::bootstrap::{bootstrap_application, BootstrapOptions};
 use crate::runtime::RuntimeContext;
 use crate::transport::cli::{self, OutputFormat};
-use std::io::Write;
 
 fn connection_lookup_failure(error: &CliConnectionError) -> FailureKind {
     match error {
@@ -28,7 +27,7 @@ pub async fn run(command: &crate::cli::Command) -> i32 {
     // Interrupts (Ctrl+C, SIGTERM/SIGHUP) must stop SSM/SSH tunnels and plugin
     // drivers too, not just a normally returning command. Unix and Windows
     // install their respective termination handlers here.
-    crate::mcp::termination::stop_plugins_on_termination_signal();
+    crate::runtime::termination::stop_plugins_on_termination_signal();
     let code = match command {
         crate::cli::Command::Connections(args) => run_connections(args.format).await,
         crate::cli::Command::Capabilities(args) => run_capabilities(&args.connection).await,
@@ -53,7 +52,7 @@ static CLEANUP_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomic
 /// tunnel state and plugin drivers a command may have started before
 /// returning its exit code. Tunnel cleanup is shared with the MCP server.
 async fn stop_cli_resources() {
-    crate::mcp::termination::stop_tunnels();
+    crate::runtime::termination::stop_tunnels();
     crate::drivers::registry::shutdown_external_drivers().await;
 }
 
