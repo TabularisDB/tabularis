@@ -186,6 +186,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
         () => activeData?.selectedDatabases ?? [],
         [activeData?.selectedDatabases],
     );
+    const availableDatabases = activeData?.availableDatabases;
     const databaseDataMap = activeData?.databaseDataMap ?? {};
     const nestedDatabaseDataMap = activeData?.nestedDatabaseDataMap ?? {};
 
@@ -417,6 +418,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                         );
                         updateConnectionData(connectionId, {
                             selectedDatabases: available,
+                            availableDatabases: available,
                             databaseDataMap: prunedDataMap,
                         });
                         const changes = [
@@ -427,8 +429,11 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                             title: t('sidebar.databaseSelectionUpdated'),
                             kind: 'info',
                         });
-                    } else if (notifyWhenUnchanged) {
-                        showToast(t('sidebar.databaseListUpToDate'), {kind: 'info'});
+                    } else {
+                        updateConnectionData(connectionId, {availableDatabases: available});
+                        if (notifyWhenUnchanged) {
+                            showToast(t('sidebar.databaseListUpToDate'), {kind: 'info'});
+                        }
                     }
                 } catch (e) {
                     console.error('Failed to refresh database list:', e);
@@ -459,7 +464,10 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                     // connect() does it. Same gap as connect-time reconciliation would
                     // have if triggered outside of connect() - flagging rather than
                     // guessing at a fix here.
-                    updateConnectionData(connectionId, {selectedDatabases: selection});
+                    updateConnectionData(connectionId, {
+                        selectedDatabases: selection,
+                        availableDatabases: available,
+                    });
                     client
                         .call('set_selected_databases', {
                             connectionId,
@@ -479,6 +487,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                         })
                         .catch(() => {});
                 } else {
+                    updateConnectionData(connectionId, {availableDatabases: available});
                     if (notifyWhenUnchanged) {
                         showToast(t('sidebar.databaseListUpToDate'), {kind: 'info'});
                     }
@@ -1515,10 +1524,12 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
             // without reopening the connection settings.
             let isMultiDb = savedDbList.length >= 1;
             let dbList = isMultiDb ? savedDbList : [];
+            let serverDatabases: string[] | undefined;
 
             if (allDatabasesMode) {
                 try {
                     dbList = await client.call('get_available_databases', {connectionId});
+                    serverDatabases = dbList;
                     isMultiDb = dbList.length > 0;
                 } catch (e) {
                     // Without a database list the connection is unusable (it has no
@@ -1545,6 +1556,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                     // filtered by privileges) and pruning from it would drop valid
                     // entries. This also guarantees the selection never ends up empty.
                     if (available.includes(dbList[0])) {
+                        serverDatabases = available;
                         const {selection, removed} = reconcileDatabaseSelection(dbList, available);
                         if (removed.length > 0) {
                             dbList = selection;
@@ -1644,6 +1656,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
 
                 updateCurrentConnection(connectionId, {
                     selectedDatabases: dbList,
+                    availableDatabases: serverDatabases,
                     databaseDataMap: initialDbMap,
                     allDatabasesMode,
                     ...(allDatabasesMode ? {databaseName: firstDb} : {}),
@@ -1802,6 +1815,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
 
                 updateCurrentConnection(connectionId, {
                     selectedDatabases: dbList,
+                    availableDatabases: serverDatabases,
                     nestedDatabaseDataMap: initialNestedMap,
                     allDatabasesMode,
                     ...(allDatabasesMode ? {databaseName: firstDb} : {}),
@@ -2660,6 +2674,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                 selectedSchemas,
                 needsSchemaSelection,
                 selectedDatabases,
+                availableDatabases,
                 databaseDataMap,
                 nestedDatabaseDataMap,
                 connections,

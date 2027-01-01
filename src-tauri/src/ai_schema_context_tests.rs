@@ -231,3 +231,132 @@ async fn other_schemas_can_use_the_entire_table_budget() {
     assert_eq!(result.matches("Table: \"sales\".").count(), 20);
     assert!(result.ends_with("... and 30 more tables (not shown)"));
 }
+
+#[tokio::test]
+async fn notes_follow_retained_other_schema_relations_after_limit() {
+    use crate::schema_notes::{
+        format_for_prompt as format_notes_for_prompt, upsert_note, QualifiedTable,
+        SchemaNoteTarget, SchemaNotes,
+    };
+
+    let mut manifest = test_driver_result(|_| Ok(Value::Null)).manifest().clone();
+    manifest.capabilities.schemas = true;
+    manifest.capabilities.views = true;
+    let driver = test_driver_with_manifest(manifest, |request| {
+        large_schema(&request.method, &request.params)
+    });
+    let params = ConnectionParams::default();
+    let mut context = driver
+        .get_ai_schema_context(&params, Some("public"), 20)
+        .await
+        .expect("driver context");
+    // `sales.invoices` resolves to `sales.Invoices`, evicting `t20` from the
+    // 20-table budget; `archive.invoices` and `sales.ghost` do not resolve.
+    let others = add_referenced(
+        &driver,
+        &params,
+        Some("public"),
+        20,
+        &[
+            reference(Some("SALES"), "invoices"),
+            reference(Some("archive"), "invoices"),
+            reference(Some("sales"), "ghost"),
+        ],
+        &mut context,
+    )
+    .await;
+
+    let mut notes = SchemaNotes::default();
+    for (schema, table, column, text) in [
+        ("sales", "Invoices", Some("amount"), "Amounts are in cents"),
+        ("archive", "Invoices", Some("amount"), "Archive amounts"),
+        ("sales", "ghost", None, "Unresolved prompt word"),
+        ("public", "t01", None, "Retained current table"),
+        ("public", "t20", None, "Evicted by table limit"),
+    ] {
+        upsert_note(
+            &mut notes,
+            SchemaNoteTarget {
+                database: None,
+                schema: Some(schema.into()),
+                table: table.into(),
+                column: column.map(str::to_string),
+            },
+            None,
+            text.into(),
+        )
+        .unwrap();
+    }
+
+    let tables: Vec<String> = context.tables.iter().map(|t| t.name.clone()).collect();
+    let other_tables: Vec<QualifiedTable<'_>> = others
+        .iter()
+        .map(|o| QualifiedTable {
+            schema: o.schema.as_str(),
+            table: o.table.name.as_str(),
+        })
+        .collect();
+    let section = format_notes_for_prompt(&notes, &tables, &other_tables, None, Some("public"));
+
+    assert!(
+        section.contains("- column \"sales\".\"Invoices\".\"amount\": \"Amounts are in cents\"")
+    );
+    assert!(section.contains("- table \"public\".\"t01\": \"Retained current table\""));
+    assert!(!section.contains("Archive amounts"));
+    assert!(!section.contains("Unresolved prompt word"));
+    assert!(!section.contains("Evicted by table limit"));
+
+    // When 21 resolved other-schema relations compete for the 20-table budget,
+    // the 21st (`sales.Invoices`) is dropped by the limit and its note is omitted.
+    let mut full_context = driver
+        .get_ai_schema_context(&params, Some("public"), 20)
+        .await
+        .expect("driver context");
+    let mut many_refs: Vec<SchemaReference> = (1..=20)
+        .map(|n| reference(Some("sales"), &format!("order_{n}")))
+        .collect();
+    many_refs.push(reference(Some("sales"), "invoices"));
+    let limited_others = add_referenced(
+        &driver,
+        &params,
+        Some("public"),
+        20,
+        &many_refs,
+        &mut full_context,
+    )
+    .await;
+    upsert_note(
+        &mut notes,
+        SchemaNoteTarget {
+            database: None,
+            schema: Some("sales".into()),
+            table: "order_1".into(),
+            column: None,
+        },
+        None,
+        "Retained other-schema table".into(),
+    )
+    .unwrap();
+
+    let limited_tables: Vec<String> = full_context.tables.iter().map(|t| t.name.clone()).collect();
+    let limited_other_tables: Vec<QualifiedTable<'_>> = limited_others
+        .iter()
+        .map(|o| QualifiedTable {
+            schema: o.schema.as_str(),
+            table: o.table.name.as_str(),
+        })
+        .collect();
+    let limited_section = format_notes_for_prompt(
+        &notes,
+        &limited_tables,
+        &limited_other_tables,
+        None,
+        Some("public"),
+    );
+
+    assert!(
+        limited_section.contains("- table \"sales\".\"order_1\": \"Retained other-schema table\"")
+    );
+    assert!(!limited_section.contains("Amounts are in cents"));
+    assert!(!limited_section.contains("Retained current table"));
+}

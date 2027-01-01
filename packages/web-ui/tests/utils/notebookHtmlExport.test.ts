@@ -261,6 +261,135 @@ describe('notebookHtmlExport', () => {
         expect(literalMatches).toHaveLength(2);
     });
 
+    describe('code in markdown cells', () => {
+        const render = (content: string) => {
+            const html = exportNotebookToHtml('Test', [makeCell({type: 'markdown', content})]);
+            return /<div class="markdown-cell">([\s\S]*?)<\/div>/.exec(html)?.[1];
+        };
+
+        it('should keep asterisks inside inline code', () => {
+            expect(render('Compare `count(*)` with `count(DISTINCT id) * 2`')).toBe(
+                '<p>Compare <code>count(*)</code> with <code>count(DISTINCT id) * 2</code></p>',
+            );
+            expect(render('**Note:** `**kwargs` and `a ** b`')).toBe(
+                '<p><strong>Note:</strong> <code>**kwargs</code> and <code>a ** b</code></p>',
+            );
+        });
+
+        it('should render inline code delimited by several backticks', () => {
+            expect(render('MySQL quotes names: `` SELECT `id` ``')).toBe(
+                '<p>MySQL quotes names: <code>SELECT `id`</code></p>',
+            );
+        });
+
+        it.each([
+            ['backtick', '```sql', '```'],
+            ['tilde', '~~~', '~~~'],
+        ])('should render a %s fenced code block as preformatted text', (_, open, close) => {
+            const code = [
+                '# not a heading',
+                '- not a list',
+                '',
+                'SELECT a * b * c FROM t WHERE x < 1;',
+                '---',
+            ].join('\n');
+            expect(render(`Before:\n${open}\n${code}\n${close}\nAfter`)).toBe(
+                `<p>Before:</p><pre><code>${code.replace('<', '&lt;')}</code></pre><p>After</p>`,
+            );
+        });
+
+        it('should render a fenced code block with Windows line endings', () => {
+            expect(render('```sql\r\nSELECT 1;\r\nSELECT 2;\r\n```\r\n')).toBe(
+                '<pre><code>SELECT 1;\nSELECT 2;</code></pre>',
+            );
+        });
+
+        it('should not let a stray backtick swallow the text up to a code block', () => {
+            expect(render('A stray ` here, *then*\n\n```\nSELECT 1\n```')).toBe(
+                '<p>A stray ` here, <em>then</em></p><pre><code>SELECT 1</code></pre>',
+            );
+        });
+
+        it('should keep text that looks like an internal placeholder', () => {
+            expect(render('%%TABULARISINLINE0%%, `%%TABULARISXINLINE0%%` and `x`')).toBe(
+                '<p>%%TABULARISINLINE0%%, <code>%%TABULARISXINLINE0%%</code> and <code>x</code></p>',
+            );
+        });
+
+        it.each([
+            [
+                'list item',
+                '- the ` key\n- run `ls`',
+                '<li>the ` key</li>\n<li>run <code>ls</code></li>',
+            ],
+            ['numbered item', '4. the ` key\n5. run `ls`', '4. the ` key\n5. run <code>ls</code>'],
+            [
+                'numbered item after a bullet',
+                '- the ` key\n2. run `ls`',
+                '<li>the ` key</li>\n</ul>2. run <code>ls</code>',
+            ],
+            ['heading', 'the ` key\n## Run `ls`', 'the ` key\n<h2>Run <code>ls</code></h2>'],
+            [
+                'line after a heading',
+                '# The ` key\nrun `ls`',
+                '<h1>The ` key</h1>\nrun <code>ls</code>',
+            ],
+            [
+                'quote',
+                'the ` key\n> run `ls`',
+                'the ` key\n<blockquote>run <code>ls</code></blockquote>',
+            ],
+        ])('should end inline code before a %s', (_, content, expected) => {
+            expect(render(content)).toContain(expected);
+        });
+
+        it('should keep inline code whose next line starts with a number', () => {
+            expect(render('Use `SELECT\n2. + 3`')).toBe('<p>Use <code>SELECT 2. + 3</code></p>');
+        });
+
+        it('should render a fenced code block inside a quote', () => {
+            const html = render(
+                '> Note:\n> ```sql\n> SELECT a * b -- keep\n>   FROM t * 2\n> ```\n> Done',
+            );
+            expect(html).toContain(
+                '<blockquote><pre><code>SELECT a * b -- keep\n  FROM t * 2</code></pre></blockquote>',
+            );
+            expect(html).toContain('<blockquote>Done</blockquote>');
+        });
+
+        it('should end a fenced code block where its quote ends', () => {
+            const html = render('> ```\n> SELECT 1\nAfter *the* quote');
+            expect(html).toContain('<blockquote><pre><code>SELECT 1</code></pre></blockquote>');
+            expect(html).toContain('After <em>the</em> quote');
+        });
+
+        it('should resolve a scalar reference with a backtick-quoted column', () => {
+            const sqlCell: NotebookCell = {
+                id: '1',
+                type: 'sql',
+                content: 'SELECT 42 AS total',
+                result: {columns: ['total'], rows: [[42]], affected_rows: 0},
+            };
+            const reference = '{{value:cell_1.`total`}}';
+            const html = exportNotebookToHtml('Test', [
+                sqlCell,
+                {
+                    id: '2',
+                    type: 'markdown',
+                    content: `Total ${reference}, written \`\`${reference}\`\``,
+                },
+            ]);
+            expect(html).toContain(`Total 42, written <code>${reference}</code>`);
+        });
+
+        it('should export many unmatched backticks quickly', () => {
+            const content = Array.from({length: 1600}, (_, i) => '`'.repeat(i + 1)).join('x ');
+            const start = performance.now();
+            expect(render(content)).toBe(`<p>${content}</p>`);
+            expect(performance.now() - start).toBeLessThan(1000);
+        });
+    });
+
     describe('chart cells', () => {
         const chartResult = {
             columns: ['hour', 'value', 'lower_limit', 'upper_limit'],

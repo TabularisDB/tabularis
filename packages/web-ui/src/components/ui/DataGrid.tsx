@@ -2530,12 +2530,14 @@ export const DataGrid = React.memo(function DataGrid({
 
     const tableColumns = React.useMemo(
         () =>
-            columns.map((colName, index) =>
-                columnHelper.accessor((row) => row[index], {
-                    // react-table requires a non-empty `id` when an accessorFn is used.
+            columns.map((colName, index) => {
+                const colLabel = columnLabels[index] ?? colName;
+                return columnHelper.accessor((row) => row[index], {
+                    // react-table requires a non-empty, unique `id` when an accessorFn is used.
                     // Some drivers (e.g. SQL Server `SELECT @@VERSION`, Postgres `SELECT 1 AS ""`)
-                    // return columns with an empty name, which would otherwise crash the grid.
-                    id: colName !== '' ? colName : `__unnamed_${index}__`,
+                    // return columns with an empty name, and JOINs can return multiple columns
+                    // with the same name (e.g. `SELECT a.id, b.id`).
+                    id: colLabel !== '' ? colLabel : `__unnamed_${index}__`,
                     header: () => {
                         const columnSortInfo = sortClauseInfo.byColumn.get(colName);
                         const sortState = columnSortInfo?.direction ?? null;
@@ -2738,10 +2740,11 @@ export const DataGrid = React.memo(function DataGrid({
                             </div>
                         );
                     },
-                }),
-            ),
+                });
+            }),
         [
             columns,
+            columnLabels,
             columnHelper,
             t,
             sortClauseInfo,

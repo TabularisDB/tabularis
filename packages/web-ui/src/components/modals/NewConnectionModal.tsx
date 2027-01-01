@@ -134,9 +134,12 @@ import {
     uriPassthroughEnabled,
 } from '@/utils/connectionStringParser';
 import {
+    getDeclaredSslModes,
+    getFormSslModes,
+    getSslModeOptions,
     shouldShowUnverifiedSslHint,
     suggestedVerifyingSslMode,
-    type SslModeFamily,
+    withDeclaredSslModeDefault,
 } from '@/utils/sslMode';
 import {useConnectionCatalogue} from '@/hooks/useConnectionCatalogue';
 import {ConnectionCatalogue} from './connection/ConnectionCatalogue';
@@ -165,6 +168,20 @@ const PARADIGM_ACCENT: Record<string, string> = {
 };
 
 const paradigmAccent = (p: string): string => PARADIGM_ACCENT[p] ?? '#64748b';
+
+const SSL_MODE_LABELS: ReadonlyMap<string, string> = new Map([
+    ['disable', 'Disable'],
+    ['allow', 'Allow'],
+    ['prefer', 'Prefer'],
+    ['require', 'Require'],
+    ['verify-ca', 'Verify CA'],
+    ['verify-full', 'Verify Full'],
+    ['disabled', 'Disabled'],
+    ['preferred', 'Preferred'],
+    ['required', 'Required'],
+    ['verify_ca', 'Verify CA'],
+    ['verify_identity', 'Verify Identity'],
+]);
 
 interface ConnectionParams {
     driver: string;
@@ -412,16 +429,12 @@ export const NewConnectionModal = ({
         ) === true;
     const isNewPluginSetup = hasPluginSetup && !isEditing;
     const isLocalPathDriver = isLocalDriver(activeDriver?.capabilities);
-    // Capability-driven, not driver-id-driven: a driver whose manifest EXPLICITLY
+    // Capability-driven, not driver-id-driven: only a manifest that EXPLICITLY
     // declares the postgres SQL dialect (builtin "postgres" or a plugin like
-    // "postgresql") gets Postgres-style SSL mode options. Deliberately requires
-    // an explicit declaration rather than falling back to the schema's default
-    // (unlike identifier quoting / statement splitting elsewhere) — most shipped
-    // plugins omit `sql_dialect` entirely, and defaulting them into the
-    // Postgres SSL branch would silently change behavior for drivers unrelated
-    // to this fix (e.g. the Oracle plugin, which sets supports_ssl but declares
-    // no dialect).
+    // "postgresql") counts. Most shipped plugins omit `sql_dialect`, and the
+    // schema's default must not pull them into Postgres-only behaviour.
     const isPostgresDialect = activeDriver?.capabilities?.sql_dialect === 'postgres';
+    const declaredSslModes = getDeclaredSslModes(activeDriver?.capabilities);
     const isMysqlDialect = activeDriver?.capabilities?.sql_dialect === 'mysql';
     const showsQueryTimeout = supportsQueryTimeout(activeDriver?.capabilities);
 
@@ -2715,7 +2728,10 @@ export const NewConnectionModal = ({
                 delete testParamsBase.mcp_skip_read_only_transaction;
                 const testParams = stripInlineSecretsForCredentialProfile(
                     withoutBlankSslMode(
-                        withInlineK8sPaths(testParamsBase, inlinePaths.options),
+                        withDeclaredSslModeDefault(
+                            withInlineK8sPaths(testParamsBase, inlinePaths.options),
+                            declaredSslModes,
+                        ),
                     ) as ConnectionParams,
                 );
                 if (
@@ -2996,7 +3012,12 @@ export const NewConnectionModal = ({
             let params = (
                 hasPluginSetup
                     ? paramsBase
-                    : withoutBlankSslMode(withInlineK8sPaths(paramsBase, inlinePaths.options))
+                    : withoutBlankSslMode(
+                          withDeclaredSslModeDefault(
+                              withInlineK8sPaths(paramsBase, inlinePaths.options),
+                              declaredSslModes,
+                          ),
+                      )
             ) as ConnectionParams;
 
             if (!localAdmin) {
@@ -3401,7 +3422,15 @@ export const NewConnectionModal = ({
                 void loadDatabases(parsedFields);
             }
         } else {
-            setConnectionStringError(result.error);
+            setConnectionStringError(
+                result.unsupportedSslSetting
+                    ? t('newConnection.connectionStringSslUnsupported', {
+                          setting: result.unsupportedSslSetting,
+                          defaultValue:
+                              'Unsupported TLS setting: {{setting}}. Use a value this driver accepts, or remove it and pick the mode on the SSL tab.',
+                      })
+                    : result.error,
+            );
         }
     };
 
@@ -4519,17 +4548,30 @@ export const NewConnectionModal = ({
     );
 
     // ── rendered SSL tab content ──
-    const selectedSslMode =
-        formData.ssl_mode ||
-        (driver === 'clickhouse' ? 'disable' : isPostgresDialect ? 'prefer' : 'required');
-    // ClickHouse only offers disable/require, neither of which verifies a certificate.
-    const sslModeFamily: SslModeFamily | null =
-        driver === 'clickhouse' ? null : isPostgresDialect ? 'postgres' : 'mysql';
-    const showUnverifiedSslHint =
-        sslModeFamily !== null &&
-        shouldShowUnverifiedSslHint(formData.host, selectedSslMode, sslModeFamily);
-    const suggestedSslMode =
-        sslModeFamily === null ? null : suggestedVerifyingSslMode(sslModeFamily);
+    const formSslModes = getFormSslModes(activeDriver?.capabilities);
+    const selectedSslMode = formData.ssl_mode || formSslModes.default;
+    const showUnverifiedSslHint = shouldShowUnverifiedSslHint(
+        formData.host,
+        selectedSslMode,
+        formSslModes,
+    );
+    const suggestedSslMode = suggestedVerifyingSslMode(formSslModes);
+    const sslModeOptions = getSslModeOptions(formSslModes, formData.ssl_mode);
+    const sslModeLabels = Object.fromEntries(
+        sslModeOptions.map((mode) => {
+            if (!formSslModes.modes.includes(mode)) {
+                return [
+                    mode,
+                    t('newConnection.sslModeSaved', {mode, defaultValue: '{{mode}} (saved)'}),
+                ];
+            }
+            const label = SSL_MODE_LABELS.get(mode);
+            return [
+                mode,
+                label ? t(`newConnection.sslModes.${mode}`, {defaultValue: label}) : mode,
+            ];
+        }),
+    );
     const sslTabContent = (
         <div className="space-y-4">
             <p className="text-xs text-muted">
@@ -4550,75 +4592,8 @@ export const NewConnectionModal = ({
                     id={sslModeSelectId}
                     ariaDescribedBy={showUnverifiedSslHint ? sslModeHintId : undefined}
                     value={selectedSslMode}
-                    options={
-                        driver === 'clickhouse'
-                            ? ['disable', 'require']
-                            : isPostgresDialect
-                              ? [
-                                    'disable',
-                                    'allow',
-                                    'prefer',
-                                    'require',
-                                    'verify-ca',
-                                    'verify-full',
-                                ]
-                              : [
-                                    'disabled',
-                                    'preferred',
-                                    'required',
-                                    'verify_ca',
-                                    'verify_identity',
-                                ]
-                    }
-                    labels={
-                        driver === 'clickhouse'
-                            ? {
-                                  disable: t('newConnection.sslModes.disable', {
-                                      defaultValue: 'Disable',
-                                  }),
-                                  require: t('newConnection.sslModes.require', {
-                                      defaultValue: 'Require',
-                                  }),
-                              }
-                            : isPostgresDialect
-                              ? {
-                                    disable: t('newConnection.sslModes.disable', {
-                                        defaultValue: 'Disable',
-                                    }),
-                                    allow: t('newConnection.sslModes.allow', {
-                                        defaultValue: 'Allow',
-                                    }),
-                                    prefer: t('newConnection.sslModes.prefer', {
-                                        defaultValue: 'Prefer',
-                                    }),
-                                    require: t('newConnection.sslModes.require', {
-                                        defaultValue: 'Require',
-                                    }),
-                                    'verify-ca': t('newConnection.sslModes.verify-ca', {
-                                        defaultValue: 'Verify CA',
-                                    }),
-                                    'verify-full': t('newConnection.sslModes.verify-full', {
-                                        defaultValue: 'Verify Full',
-                                    }),
-                                }
-                              : {
-                                    disabled: t('newConnection.sslModes.disabled', {
-                                        defaultValue: 'Disabled',
-                                    }),
-                                    preferred: t('newConnection.sslModes.preferred', {
-                                        defaultValue: 'Preferred',
-                                    }),
-                                    required: t('newConnection.sslModes.required', {
-                                        defaultValue: 'Required',
-                                    }),
-                                    verify_ca: t('newConnection.sslModes.verify_ca', {
-                                        defaultValue: 'Verify CA',
-                                    }),
-                                    verify_identity: t('newConnection.sslModes.verify_identity', {
-                                        defaultValue: 'Verify Identity',
-                                    }),
-                                }
-                    }
+                    options={sslModeOptions}
+                    labels={sslModeLabels}
                     onChange={(v) => {
                         updateField('ssl_mode', v);
                         // Cleartext auth and RDS IAM must never go over a TLS-off
@@ -4653,144 +4628,141 @@ export const NewConnectionModal = ({
             </div>
 
             {/* SSL Certificate Files */}
-            {formData.ssl_mode &&
-                formData.ssl_mode !== 'disable' &&
-                formData.ssl_mode !== 'disabled' && (
-                    <div className="space-y-3 pt-2">
-                        <p className="text-xs text-muted">
-                            {t('newConnection.sslCertificatesOptional', {
-                                defaultValue:
-                                    'Certificate paths are optional. Leave empty to use system defaults.',
-                            })}
-                        </p>
+            {selectedSslMode !== 'disable' && selectedSslMode !== 'disabled' && (
+                <div className="space-y-3 pt-2">
+                    <p className="text-xs text-muted">
+                        {t('newConnection.sslCertificatesOptional', {
+                            defaultValue:
+                                'Certificate paths are optional. Leave empty to use system defaults.',
+                        })}
+                    </p>
 
-                        {/* CA Certificate */}
-                        <div className="flex flex-col gap-1">
-                            <label className="text-[10px] uppercase font-semibold tracking-wider text-muted">
-                                {t('newConnection.sslCa', {defaultValue: 'CA Certificate'})}
-                            </label>
-                            <div className="flex gap-2">
-                                <input
-                                    type="text"
-                                    value={formData.ssl_ca || ''}
-                                    onChange={(e) => updateField('ssl_ca', e.target.value)}
-                                    placeholder="/path/to/ca-cert.pem"
-                                    autoCorrect="off"
-                                    autoCapitalize="off"
-                                    autoComplete="off"
-                                    spellCheck={false}
-                                    className="flex-1 px-3 py-2 bg-base border border-strong rounded-md text-sm text-primary placeholder:text-muted placeholder:italic focus:border-focus focus:outline-none transition-colors"
-                                />
-                                <button
-                                    type="button"
-                                    onClick={async () => {
-                                        const selected = await open({
-                                            multiple: false,
-                                            directory: false,
-                                            filters: [
-                                                {
-                                                    name: 'Certificate Files',
-                                                    extensions: ['pem', 'crt', 'cer', 'der'],
-                                                },
-                                                {name: 'All Files', extensions: ['*']},
-                                            ],
-                                        });
-                                        if (selected) updateField('ssl_ca', selected);
-                                    }}
-                                    className="px-3 py-2 bg-base hover:bg-surface-secondary border border-strong rounded-md text-muted hover:text-primary transition-colors"
-                                    title={t('newConnection.browseFile', {defaultValue: 'Browse'})}
-                                >
-                                    <FolderOpen size={15} />
-                                </button>
-                            </div>
-                        </div>
-
-                        {/* Client Certificate */}
-                        <div className="flex flex-col gap-1">
-                            <label className="text-[10px] uppercase font-semibold tracking-wider text-muted">
-                                {t('newConnection.sslCert', {defaultValue: 'Client Certificate'})}
-                            </label>
-                            <div className="flex gap-2">
-                                <input
-                                    type="text"
-                                    value={formData.ssl_cert || ''}
-                                    onChange={(e) => updateField('ssl_cert', e.target.value)}
-                                    placeholder="/path/to/client-cert.pem"
-                                    autoCorrect="off"
-                                    autoCapitalize="off"
-                                    autoComplete="off"
-                                    spellCheck={false}
-                                    className="flex-1 px-3 py-2 bg-base border border-strong rounded-md text-sm text-primary placeholder:text-muted placeholder:italic focus:border-focus focus:outline-none transition-colors"
-                                />
-                                <button
-                                    type="button"
-                                    onClick={async () => {
-                                        const selected = await open({
-                                            multiple: false,
-                                            directory: false,
-                                            filters: [
-                                                {
-                                                    name: 'Certificate Files',
-                                                    extensions: ['pem', 'crt', 'cer', 'der'],
-                                                },
-                                                {name: 'All Files', extensions: ['*']},
-                                            ],
-                                        });
-                                        if (selected) updateField('ssl_cert', selected);
-                                    }}
-                                    className="px-3 py-2 bg-base hover:bg-surface-secondary border border-strong rounded-md text-muted hover:text-primary transition-colors"
-                                    title={t('newConnection.browseFile', {defaultValue: 'Browse'})}
-                                >
-                                    <FolderOpen size={15} />
-                                </button>
-                            </div>
-                        </div>
-
-                        {/* Client Key */}
-                        <div className="flex flex-col gap-1">
-                            <label className="text-[10px] uppercase font-semibold tracking-wider text-muted">
-                                {t('newConnection.sslKey', {defaultValue: 'Client Key'})}
-                            </label>
-                            <div className="flex gap-2">
-                                <input
-                                    type="text"
-                                    value={formData.ssl_key || ''}
-                                    onChange={(e) => updateField('ssl_key', e.target.value)}
-                                    placeholder="/path/to/client-key.pem"
-                                    autoCorrect="off"
-                                    autoCapitalize="off"
-                                    autoComplete="off"
-                                    spellCheck={false}
-                                    className="flex-1 px-3 py-2 bg-base border border-strong rounded-md text-sm text-primary placeholder:text-muted placeholder:italic focus:border-focus focus:outline-none transition-colors"
-                                />
-                                <button
-                                    type="button"
-                                    onClick={async () => {
-                                        const selected = await open({
-                                            multiple: false,
-                                            directory: false,
-                                            filters: [
-                                                {name: 'Key Files', extensions: ['pem', 'key']},
-                                                {name: 'All Files', extensions: ['*']},
-                                            ],
-                                        });
-                                        if (selected) updateField('ssl_key', selected);
-                                    }}
-                                    className="px-3 py-2 bg-base hover:bg-surface-secondary border border-strong rounded-md text-muted hover:text-primary transition-colors"
-                                    title={t('newConnection.browseFile', {defaultValue: 'Browse'})}
-                                >
-                                    <FolderOpen size={15} />
-                                </button>
-                            </div>
+                    {/* CA Certificate */}
+                    <div className="flex flex-col gap-1">
+                        <label className="text-[10px] uppercase font-semibold tracking-wider text-muted">
+                            {t('newConnection.sslCa', {defaultValue: 'CA Certificate'})}
+                        </label>
+                        <div className="flex gap-2">
+                            <input
+                                type="text"
+                                value={formData.ssl_ca || ''}
+                                onChange={(e) => updateField('ssl_ca', e.target.value)}
+                                placeholder="/path/to/ca-cert.pem"
+                                autoCorrect="off"
+                                autoCapitalize="off"
+                                autoComplete="off"
+                                spellCheck={false}
+                                className="flex-1 px-3 py-2 bg-base border border-strong rounded-md text-sm text-primary placeholder:text-muted placeholder:italic focus:border-focus focus:outline-none transition-colors"
+                            />
+                            <button
+                                type="button"
+                                onClick={async () => {
+                                    const selected = await open({
+                                        multiple: false,
+                                        directory: false,
+                                        filters: [
+                                            {
+                                                name: 'Certificate Files',
+                                                extensions: ['pem', 'crt', 'cer', 'der'],
+                                            },
+                                            {name: 'All Files', extensions: ['*']},
+                                        ],
+                                    });
+                                    if (selected) updateField('ssl_ca', selected);
+                                }}
+                                className="px-3 py-2 bg-base hover:bg-surface-secondary border border-strong rounded-md text-muted hover:text-primary transition-colors"
+                                title={t('newConnection.browseFile', {defaultValue: 'Browse'})}
+                            >
+                                <FolderOpen size={15} />
+                            </button>
                         </div>
                     </div>
-                )}
+
+                    {/* Client Certificate */}
+                    <div className="flex flex-col gap-1">
+                        <label className="text-[10px] uppercase font-semibold tracking-wider text-muted">
+                            {t('newConnection.sslCert', {defaultValue: 'Client Certificate'})}
+                        </label>
+                        <div className="flex gap-2">
+                            <input
+                                type="text"
+                                value={formData.ssl_cert || ''}
+                                onChange={(e) => updateField('ssl_cert', e.target.value)}
+                                placeholder="/path/to/client-cert.pem"
+                                autoCorrect="off"
+                                autoCapitalize="off"
+                                autoComplete="off"
+                                spellCheck={false}
+                                className="flex-1 px-3 py-2 bg-base border border-strong rounded-md text-sm text-primary placeholder:text-muted placeholder:italic focus:border-focus focus:outline-none transition-colors"
+                            />
+                            <button
+                                type="button"
+                                onClick={async () => {
+                                    const selected = await open({
+                                        multiple: false,
+                                        directory: false,
+                                        filters: [
+                                            {
+                                                name: 'Certificate Files',
+                                                extensions: ['pem', 'crt', 'cer', 'der'],
+                                            },
+                                            {name: 'All Files', extensions: ['*']},
+                                        ],
+                                    });
+                                    if (selected) updateField('ssl_cert', selected);
+                                }}
+                                className="px-3 py-2 bg-base hover:bg-surface-secondary border border-strong rounded-md text-muted hover:text-primary transition-colors"
+                                title={t('newConnection.browseFile', {defaultValue: 'Browse'})}
+                            >
+                                <FolderOpen size={15} />
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Client Key */}
+                    <div className="flex flex-col gap-1">
+                        <label className="text-[10px] uppercase font-semibold tracking-wider text-muted">
+                            {t('newConnection.sslKey', {defaultValue: 'Client Key'})}
+                        </label>
+                        <div className="flex gap-2">
+                            <input
+                                type="text"
+                                value={formData.ssl_key || ''}
+                                onChange={(e) => updateField('ssl_key', e.target.value)}
+                                placeholder="/path/to/client-key.pem"
+                                autoCorrect="off"
+                                autoCapitalize="off"
+                                autoComplete="off"
+                                spellCheck={false}
+                                className="flex-1 px-3 py-2 bg-base border border-strong rounded-md text-sm text-primary placeholder:text-muted placeholder:italic focus:border-focus focus:outline-none transition-colors"
+                            />
+                            <button
+                                type="button"
+                                onClick={async () => {
+                                    const selected = await open({
+                                        multiple: false,
+                                        directory: false,
+                                        filters: [
+                                            {name: 'Key Files', extensions: ['pem', 'key']},
+                                            {name: 'All Files', extensions: ['*']},
+                                        ],
+                                    });
+                                    if (selected) updateField('ssl_key', selected);
+                                }}
+                                className="px-3 py-2 bg-base hover:bg-surface-secondary border border-strong rounded-md text-muted hover:text-primary transition-colors"
+                                title={t('newConnection.browseFile', {defaultValue: 'Browse'})}
+                            >
+                                <FolderOpen size={15} />
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* AWS RDS IAM authentication (MySQL only).
-          Rendered outside the SSL Certificate Files block so it stays
-          reachable for new connections (where formData.ssl_mode is "" and
-          the cert block is hidden), and so that switching SSL to Disabled
-          doesn't unmount it while the underlying flag is still true. */}
+          Rendered outside the SSL Certificate Files block so that switching
+          SSL to Disabled doesn't unmount it while the underlying flag is
+          still true. */}
             {driver === 'mysql' &&
                 (() => {
                     const effectiveSslMode = formData.ssl_mode || 'required';

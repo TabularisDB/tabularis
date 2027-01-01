@@ -5,6 +5,7 @@ import {invoke} from '@tauri-apps/api/core';
 import type {ConnectionGroup, SavedConnection} from '@/contexts/DatabaseContext';
 import {STANDALONE_CONNECTION_CAPABILITIES, type ConnectionCapabilities} from '@/api/session';
 import type {PluginManifest} from '@/types/plugins';
+import {uiStateStore} from '@/utils/uiStateStore';
 
 const mocks = vi.hoisted(() => ({
     connect: vi.fn(),
@@ -515,6 +516,48 @@ describe('Connections ordering', () => {
                 ['a', 2],
             ]),
         );
+    });
+});
+
+describe('Connections view mode', () => {
+    const layout = () => document.querySelector('[data-connection-id]')?.parentElement;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.settings.autoConnectLastConnection = false;
+        mocks.isSettingsLoading = false;
+        mocks.connections = [sqliteConnection];
+    });
+
+    it('opens in grid view when nothing is saved', () => {
+        render(<Connections />);
+        expect(layout()).toHaveClass('grid');
+    });
+
+    it('keeps the selected view after leaving the page and coming back', () => {
+        const {unmount} = render(<Connections />);
+        fireEvent.click(screen.getByTitle('connections.listView'));
+        expect(layout()).not.toHaveClass('grid');
+        unmount();
+
+        const second = render(<Connections />);
+        expect(layout()).not.toHaveClass('grid');
+        fireEvent.click(screen.getByTitle('connections.gridView'));
+        second.unmount();
+
+        render(<Connections />);
+        expect(layout()).toHaveClass('grid');
+    });
+
+    it('restores the selected view when the app starts again', () => {
+        const {unmount} = render(<Connections />);
+        fireEvent.click(screen.getByTitle('connections.listView'));
+        unmount();
+        // A new start only has what was persisted, not the in-memory values.
+        uiStateStore.reset();
+
+        render(<Connections />);
+        expect(layout()).not.toHaveClass('grid');
     });
 });
 
