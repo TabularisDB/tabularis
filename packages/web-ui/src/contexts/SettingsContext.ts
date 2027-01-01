@@ -194,6 +194,7 @@ export interface Settings {
     mcpDisabledDefault?: boolean;
     mcpDisabledConnections?: string[];
     mcpAllowedConnections?: string[];
+    cliAllowedConnections?: string[];
     mcpApprovalMode?: 'off' | 'writes_only' | 'all';
     mcpApprovalTimeoutSeconds?: number;
     mcpPreflightExplain?: boolean;
@@ -270,6 +271,8 @@ export interface SettingsContextType {
      * updating local state only after persistence succeeds and rejecting on failure. */
     updateSettings: (patch: Partial<Settings>) => Promise<void>;
     isLoading: boolean;
+    /** True only after the saved settings loaded successfully from the backend. */
+    settingsLoaded: boolean;
     isLanguageReady: boolean;
     isLanguageSettled: boolean;
 }
@@ -360,6 +363,7 @@ export const DEFAULT_SETTINGS: Settings = {
     mcpDisabledDefault: false,
     mcpDisabledConnections: [],
     mcpAllowedConnections: [],
+    cliAllowedConnections: [],
     mcpApprovalMode: 'writes_only',
     mcpApprovalTimeoutSeconds: 120,
     mcpPreflightExplain: true,

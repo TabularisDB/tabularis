@@ -3,6 +3,7 @@
 //! reader closes the pipe. Notes and logs go to stderr, so stdout holds only
 //! data.
 
+pub mod commands;
 #[cfg(debug_assertions)]
 pub mod fixtures;
 mod render;

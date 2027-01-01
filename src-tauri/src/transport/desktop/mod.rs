@@ -555,6 +555,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             config::set_selected_schemas,
             config::get_config,
             config::save_config,
+            config::set_cli_connection_access,
             config::get_config_json,
             config::save_config_json,
             config::relaunch_app,
