@@ -1584,6 +1584,7 @@ impl SqliteDriver {
                     table_import: None,
                     triggers: true,
                     supports_ssl: false,
+                    ssl_modes: None,
                     user_management: false,
                     server_sessions: false,
                     server_session_cancel: false,
