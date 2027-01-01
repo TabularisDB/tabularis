@@ -57,3 +57,35 @@ export function diffLines(before: readonly string[], after: readonly string[]): 
     for (let line = newEnd; line < after.length; line++) result.push({kind: 'same', line});
     return result;
 }
+
+export interface DiffSection {
+    lines: DiffLine[];
+    foldable: boolean;
+}
+
+const MAX_UNFOLDED_RUN = 8;
+const CONTEXT_LINES = 3;
+
+/** Splits a diff into sections, marking the middle of long unchanged runs as foldable. */
+export function groupDiff(diff: readonly DiffLine[]): DiffSection[] {
+    if (diff.every(({kind}) => kind === 'same')) return [{lines: [...diff], foldable: false}];
+    const sections: DiffSection[] = [];
+    let shown = 0;
+    let start = 0;
+    while (start < diff.length) {
+        let end = start;
+        while (end < diff.length && diff[end].kind === 'same') end++;
+        if (end - start > MAX_UNFOLDED_RUN) {
+            const from = start + CONTEXT_LINES;
+            const to = end - CONTEXT_LINES;
+            sections.push(
+                {lines: diff.slice(shown, from), foldable: false},
+                {lines: diff.slice(from, to), foldable: true},
+            );
+            shown = to;
+        }
+        start = end + 1;
+    }
+    if (shown < diff.length) sections.push({lines: diff.slice(shown), foldable: false});
+    return sections;
+}

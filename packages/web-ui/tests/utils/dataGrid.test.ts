@@ -224,6 +224,18 @@ describe('dataGrid utils', () => {
             expect(formatCellValue('hello', 'NULL', 'json')).toBe('"hello"');
         });
 
+        it('shows JSON sent as text to keep its digits without escaped quotes', () => {
+            const text = '{"id":9007199254740993,"name":"a"}';
+            expect(formatCellValue(text, 'NULL', 'json')).toBe(text);
+            // The driver sends these as text and as a value, by the same rule.
+            expect(formatCellValue('{"id":1152921504606846976}', 'NULL', 'json')).toBe(
+                '{"id":1152921504606846976}',
+            );
+            expect(formatCellValue({id: 9007199254740994}, 'NULL', 'json')).toBe(
+                '{"id":9007199254740994}',
+            );
+        });
+
         it('should JSON-encode scalar numbers in jsonb columns', () => {
             expect(formatCellValue(42, 'NULL', 'jsonb')).toBe('42');
             expect(formatCellValue(3.14, 'NULL', 'json')).toBe('3.14');
