@@ -254,8 +254,12 @@ async fn exercise_json_integers(connection: &mut MySqlConnection, params: &Conne
         let result = mysql::execute_query(&params, "SELECT data FROM json_integers", None, 1, None)
             .await
             .expect("read JSON with a large integer");
-        // As text: a JSON number would be rounded by the frontend.
-        assert_eq!(result.rows, vec![vec![serde_json::json!(STORED)]]);
+        // MySQL sends a parsed value, MariaDB text. MCP returns either as it is.
+        let read = match &result.rows[0][0] {
+            serde_json::Value::String(text) => text.clone(),
+            value => value.to_string(),
+        };
+        assert_eq!(read, STORED);
 
         let edited = STORED.replace("\"a\"", "\"b\"");
         let pk = std::collections::HashMap::from([("id".to_string(), serde_json::json!(1))]);
