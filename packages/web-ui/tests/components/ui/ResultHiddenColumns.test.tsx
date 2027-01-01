@@ -15,6 +15,8 @@ vi.mock('react-i18next', () => ({
     initReactI18next: {type: '3rdParty', init: vi.fn()},
 }));
 
+vi.mock('@/hooks/useSettings', () => ({useSettings: () => ({settings: {}})}));
+
 // Stands in for the grid's header menu: hides the second column.
 vi.mock('@/components/ui/DataGrid', () => ({
     DataGrid: ({
