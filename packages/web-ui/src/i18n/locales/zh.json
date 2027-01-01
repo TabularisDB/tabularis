@@ -1646,6 +1646,8 @@
     "selectedSql": "选中的 SQL",
     "editPrompt": "描述你希望进行的修改…",
     "refinePrompt": "继续调整建议…",
+    "reuseInstruction": "复用指令",
+    "reuseInstructionLabel": "复用第 {{number}} 条消息中的指令",
     "optimize": "优化 SQL",
     "optimizePrompt": "请在保持结果不变的前提下优化这段 SQL。",
     "send": "发送请求",

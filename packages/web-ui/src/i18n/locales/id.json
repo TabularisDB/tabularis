@@ -1736,6 +1736,8 @@
     "selectedSql": "SQL terpilih",
     "editPrompt": "Jelaskan perubahan yang Anda inginkan…",
     "refinePrompt": "Sempurnakan saran…",
+    "reuseInstruction": "Gunakan kembali instruksi",
+    "reuseInstructionLabel": "Gunakan kembali instruksi dari pesan {{number}}",
     "optimize": "Optimalkan SQL",
     "optimizePrompt": "Optimalkan SQL ini tanpa mengubah hasilnya.",
     "send": "Kirim permintaan",

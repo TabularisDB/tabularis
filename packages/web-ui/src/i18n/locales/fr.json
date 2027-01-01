@@ -1748,6 +1748,8 @@
     "selectedSql": "SQL sélectionné",
     "editPrompt": "Décrivez la modification souhaitée…",
     "refinePrompt": "Affinez la proposition…",
+    "reuseInstruction": "Réutiliser la consigne",
+    "reuseInstructionLabel": "Réutiliser la consigne du message {{number}}",
     "optimize": "Optimiser le SQL",
     "optimizePrompt": "Optimise ce SQL en conservant les mêmes résultats.",
     "send": "Envoyer la demande",

@@ -195,6 +195,13 @@ export function AiSqlEditPanel({
     };
     useEscapeKey(!docked || focused, close);
 
+    const fillPrompt = (text: string) => {
+        setPrompt(text);
+        input.current?.focus();
+        // Wait for React to update the controlled textarea before placing the caret.
+        queueMicrotask(() => input.current?.setSelectionRange(text.length, text.length));
+    };
+
     const submit = async () => {
         const instruction = prompt.trim();
         if (disabled || !instruction || !model || active.current) return;
@@ -352,9 +359,20 @@ export function AiSqlEditPanel({
                 </div>
                 {revisions.map((revision, index) => (
                     <div key={index} className="space-y-3">
-                        <p className="ml-auto w-fit max-w-[90%] whitespace-pre-wrap break-words rounded-lg bg-accent-primary/10 px-3 py-2">
-                            {revision.instruction}
-                        </p>
+                        <div className="space-y-1">
+                            <p className="ml-auto w-fit max-w-[90%] whitespace-pre-wrap break-words rounded-lg bg-accent-primary/10 px-3 py-2">
+                                {revision.instruction}
+                            </p>
+                            <button
+                                type="button"
+                                aria-label={t('ai.reuseInstructionLabel', {number: index + 1})}
+                                disabled={pending || prompt.length > 0}
+                                onClick={() => fillPrompt(revision.instruction)}
+                                className="ml-auto block rounded px-2 py-1 text-xs text-secondary enabled:hover:bg-surface-secondary enabled:hover:text-primary disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-touch"
+                            >
+                                {t('ai.reuseInstruction')}
+                            </button>
+                        </div>
                         {revision.mode !== 'edit' ? (
                             <div className="min-w-0 break-words text-primary">
                                 <span className="text-xs text-secondary">{revision.source}</span>
@@ -483,10 +501,7 @@ export function AiSqlEditPanel({
                         <button
                             type="button"
                             disabled={pending || !!prompt.trim()}
-                            onClick={() => {
-                                setPrompt(t('ai.optimizePrompt'));
-                                input.current?.focus();
-                            }}
+                            onClick={() => fillPrompt(t('ai.optimizePrompt'))}
                             className="flex shrink-0 items-center gap-1 rounded-full border border-default px-2 py-1 enabled:hover:bg-surface-secondary enabled:hover:text-primary disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-touch"
                         >
                             <Plus size={14} />
