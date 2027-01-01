@@ -1,4 +1,5 @@
 use crate::application::import_row_modes::{self, Batch, RowMode};
+use crate::drivers::common::quote_identifier;
 use crate::drivers::sql_syntax::{quote_string_literal, BooleanLiterals, LiteralStyle, SqlSyntax};
 use crate::models::TableColumn;
 use crate::{drivers::driver_trait::DatabaseDriver, models::ColumnDefinition};
@@ -245,10 +246,6 @@ fn import_identifier_quote(drv: &dyn DatabaseDriver) -> &str {
     drv.manifest().capabilities.identifier_quote.as_str()
 }
 
-fn quote_identifier(name: &str, quote: &str) -> String {
-    format!("{quote}{}{quote}", name.replace(quote, &quote.repeat(2)))
-}
-
 fn table_ref(table_name: &str, schema: Option<&str>, quote: &str) -> String {
     match schema {
         Some(s) => format!(
@@ -281,15 +278,16 @@ pub async fn import_with_runtime(
 
     let resolved = runtime.clone();
     let connection_id = req.connection_id.clone();
-    let (_, mut params) = tokio::task::spawn_blocking(move || {
-        crate::application::connections::resolve_saved_connection_params(
-            &resolved,
-            session_id,
-            &connection_id,
-        )
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    let (_, mut params) =
+        crate::application::access_control::spawn_blocking_in_tenant_scope(move || {
+            crate::application::connections::resolve_saved_connection_params(
+                &resolved,
+                session_id,
+                &connection_id,
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())??;
     // The blocking thread does not see the window scope.
     let saved_read_only = params.read_only;
     crate::application::read_only::apply_active_unlock(runtime, &req.connection_id, &mut params);

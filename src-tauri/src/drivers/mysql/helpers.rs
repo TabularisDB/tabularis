@@ -638,6 +638,17 @@ pub(super) fn mysql_on_update(extra: &str) -> Option<String> {
     (!expr.is_empty()).then(|| expr.to_string())
 }
 
+/// Whether the `EXTRA` of a column marks it generated (MySQL 5.7+ reports
+/// `VIRTUAL GENERATED` / `STORED GENERATED`, MariaDB 10.1 reports `VIRTUAL` /
+/// `PERSISTENT`), unlike `DEFAULT_GENERATED`.
+pub(super) fn mysql_is_generated(extra: &str) -> bool {
+    extra.split_whitespace().any(|word| {
+        word.eq_ignore_ascii_case("VIRTUAL")
+            || word.eq_ignore_ascii_case("STORED")
+            || word.eq_ignore_ascii_case("PERSISTENT")
+    })
+}
+
 /// Whether the `EXTRA` of a column marks it `INVISIBLE` (MySQL 8.0.23+,
 /// MariaDB 10.3+), such as `DEFAULT_GENERATED INVISIBLE`.
 pub(super) fn mysql_is_invisible(extra: &str) -> bool {
@@ -650,6 +661,26 @@ pub(super) fn mysql_is_invisible(extra: &str) -> bool {
 pub(super) fn sql_mode_has_no_backslash_escapes(mode: &str) -> bool {
     mode.split(',')
         .any(|m| m.trim().eq_ignore_ascii_case("NO_BACKSLASH_ESCAPES"))
+}
+
+/// The `sql_mode` for running a SQL file: the session's, without the
+/// `PIPES_AS_CONCAT` and `IGNORE_SPACE` that the app's connections add on top
+/// of the server's global mode. `None` when there is nothing to take out.
+pub(super) fn mysql_script_sql_mode(session: &str, global: &str) -> Option<String> {
+    let in_global = |mode: &str| global.split(',').any(|m| m.eq_ignore_ascii_case(mode));
+    let added = |mode: &str| {
+        ["PIPES_AS_CONCAT", "IGNORE_SPACE"]
+            .iter()
+            .any(|name| mode.eq_ignore_ascii_case(name))
+            && !in_global(mode)
+    };
+    session.split(',').any(added).then(|| {
+        session
+            .split(',')
+            .filter(|mode| !added(mode))
+            .collect::<Vec<_>>()
+            .join(",")
+    })
 }
 
 /// Whether `VERSION()` / `@@sql_mode`, read along with the column metadata,

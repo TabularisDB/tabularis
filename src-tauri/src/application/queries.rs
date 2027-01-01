@@ -485,8 +485,15 @@ pub async fn run_single_query(
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
     let sanitized_query = sanitize_execution_query(&query, &driver.manifest().capabilities);
     let dropped = crate::sql_database_statements::dropped_database(&sanitized_query);
+    let driver_id = params.driver.clone();
 
-    super::read_only::validate_query(driver.as_ref(), &params, &sanitized_query).await?;
+    super::read_only::validate_session_query(
+        driver.as_ref(),
+        &params,
+        &sanitized_query,
+        query_session_id.is_some() && !read_only,
+    )
+    .await?;
     if read_only
         && super::read_only::classify_query(driver.as_ref(), &params, &sanitized_query).await
             != "select"
@@ -606,7 +613,7 @@ pub async fn run_single_query(
     }
 
     match result {
-        Ok(Ok((query_result, in_transaction))) => {
+        Ok(Ok((mut query_result, in_transaction))) => {
             // `COMMIT AND CHAIN` leaves a transaction open, so the boundary is
             // passed on: what the tab held was committed and is visible now.
             let tab_key = tab_session.as_ref().map(|session| session.key());
@@ -627,6 +634,7 @@ pub async fn run_single_query(
                 change,
                 schema,
             );
+            super::frontend_json::prepare_result(&driver_id, &mut query_result);
             enforce_response_size(policy, &query_result)?;
             log::info!(
                 "Query executed successfully, returned {} rows",
@@ -751,7 +759,13 @@ pub async fn execute_query_batch(
 
     // Validate the entire batch before sending its first statement.
     for query in &sanitized_queries {
-        super::read_only::validate_query(driver.as_ref(), &params, query).await?;
+        super::read_only::validate_session_query(
+            driver.as_ref(),
+            &params,
+            query,
+            query_session_id.is_some(),
+        )
+        .await?;
     }
     // Count the run only after the grant check. A run registered earlier would
     // look busy and keep an expired grant alive.
@@ -786,8 +800,10 @@ pub async fn execute_query_batch(
     let progress: Option<Arc<BatchProgressFn>> = batch_id.map(|batch_id| {
         let events = runtime.events.clone();
         let session_id = scope.session_id;
+        let driver_id = driver_id.clone();
         Arc::new(move |index, statement: &BatchStatementResult| {
-            if enforce_response_size(policy, statement).is_err() {
+            let statement = super::frontend_json::prepared_statement(&driver_id, statement);
+            if enforce_response_size(policy, &statement).is_err() {
                 return;
             }
             let payload = serde_json::json!({
@@ -881,7 +897,7 @@ pub async fn execute_query_batch(
     }
 
     match result {
-        Ok(Ok((batch_results, in_transaction))) => {
+        Ok(Ok((mut batch_results, in_transaction))) => {
             // One event per batch: a statement counts when it ran without error.
             let ran = |flags: &[bool], index: usize| {
                 flags.get(index).copied().unwrap_or(false)
@@ -923,6 +939,9 @@ pub async fn execute_query_batch(
                 change,
                 schema,
             );
+            for result in batch_results.iter_mut().filter_map(|s| s.result.as_mut()) {
+                super::frontend_json::prepare_result(&driver_id, result);
+            }
             enforce_response_size(policy, &batch_results)?;
             let mut noted_missing = std::collections::HashSet::new();
             for (dropped, statement) in dropped_per_statement.iter().zip(&batch_results) {
@@ -1221,7 +1240,7 @@ pub async fn explain_query_plan(
         &driver.manifest().capabilities,
     )?;
 
-    let task = tokio::spawn(async move {
+    let task = crate::application::access_control::spawn_in_tenant_scope(async move {
         driver
             .explain_query(&params, &sanitized_query, analyze, schema.as_deref())
             .await
@@ -1526,15 +1545,16 @@ pub(super) async fn driver_and_params(
     let connection_id = connection_id.to_string();
     let resolved = runtime.clone();
     let blocking_id = connection_id.clone();
-    let (_driver_id, mut params) = tokio::task::spawn_blocking(move || {
-        crate::application::connections::resolve_saved_connection_params(
-            &resolved,
-            session_id,
-            &blocking_id,
-        )
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let (_driver_id, mut params) =
+        crate::application::access_control::spawn_blocking_in_tenant_scope(move || {
+            crate::application::connections::resolve_saved_connection_params(
+                &resolved,
+                session_id,
+                &blocking_id,
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())??;
     // `spawn_blocking` does not carry the window scope, so the saved read-only
     // flag is still set. Apply the grant on this task, where the scope lives.
     let saved_read_only = params.read_only;
@@ -1582,7 +1602,7 @@ fn spawn_in_session<T: Send + 'static>(
     if let Some(session) = session.as_mut() {
         session.mark_sent();
     }
-    let work = tokio::spawn(work);
+    let work = crate::application::access_control::spawn_in_tenant_scope(work);
     let cancel = work.abort_handle();
     let task = tokio::spawn(async move {
         let held = session;

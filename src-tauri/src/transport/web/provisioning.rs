@@ -4,8 +4,8 @@ use super::events::WebEventBus;
 use crate::application::secret_redaction::SecretRedactor;
 use crate::application::{
     provisioning::{ProvisionCommand, ProvisionConnection},
-    AccessGrant, AccessGrantKey, ApplicationApi, AuthenticatedPrincipal, GrantFilter,
-    GrantMutationKind,
+    AccessGrant, AccessGrantKey, AccessGrantSubject, ApplicationApi, GrantFilter,
+    GrantMutationKind, GrantSubjectType,
 };
 use axum::{
     extract::{Path, Query, Request, State},
@@ -140,8 +140,8 @@ async fn execute(state: ProvisioningState, command: ProvisionCommand) -> Respons
         .await
     {
         Ok((value, affected)) => {
-            for principal in &affected {
-                for session_id in state.security.session_ids_for_principal(principal) {
+            for subject in &affected {
+                for session_id in state.security.session_ids_for_subject(subject) {
                     state.events.remove_session(session_id);
                 }
             }
@@ -189,26 +189,17 @@ async fn upsert_grant(
     match state.application.upsert_access_grant(grant).await {
         Ok((stored, outcome)) => {
             if outcome.kind.is_disruptive() {
-                let principal = AuthenticatedPrincipal {
-                    tenant_id: stored.tenant_id.clone(),
-                    user_id: stored.user_id.clone(),
-                };
+                let subject = stored.subject();
                 teardown_grant_sessions(
                     &state,
-                    &principal,
+                    &subject,
                     &stored.connection_id,
                     outcome.committed_epoch,
                     outcome.abort_handles,
                     false,
                 )
                 .await;
-                log::info!(
-                    target: "tabularis::web_audit",
-                    "event=grant_narrowed tenant={} user={} connection_id={}",
-                    stored.tenant_id,
-                    stored.user_id,
-                    stored.connection_id
-                );
+                audit_grant_mutation("grant_narrowed", &subject, &stored.connection_id);
             }
             Json(stored).into_response()
         }
@@ -235,26 +226,17 @@ async fn delete_grant(
     match state.application.delete_access_grant(key.clone()).await {
         Ok(outcome) => {
             if outcome.kind == GrantMutationKind::Revoked {
-                let principal = AuthenticatedPrincipal {
-                    tenant_id: key.tenant_id.clone(),
-                    user_id: key.user_id.clone(),
-                };
+                let subject = key.subject();
                 teardown_grant_sessions(
                     &state,
-                    &principal,
+                    &subject,
                     &key.connection_id,
                     outcome.committed_epoch,
                     outcome.abort_handles,
                     true,
                 )
                 .await;
-                log::info!(
-                    target: "tabularis::web_audit",
-                    "event=grant_revoked tenant={} user={} connection_id={}",
-                    key.tenant_id,
-                    key.user_id,
-                    key.connection_id
-                );
+                audit_grant_mutation("grant_revoked", &subject, &key.connection_id);
             }
             StatusCode::NO_CONTENT.into_response()
         }
@@ -265,15 +247,53 @@ async fn delete_grant(
     }
 }
 
+fn audit_grant_mutation(event: &str, subject: &AccessGrantSubject, connection_id: &str) {
+    match subject.subject_type {
+        GrantSubjectType::User => {
+            log::info!(
+                target: "tabularis::web_audit",
+                "event={event} tenant={} subject_type=user user={} connection_id={}",
+                subject.tenant_id,
+                subject.subject_id,
+                connection_id
+            );
+        }
+        GrantSubjectType::Group => {
+            log::info!(
+                target: "tabularis::web_audit",
+                "event={event} tenant={} subject_type=group group={} connection_id={}",
+                subject.tenant_id,
+                subject.subject_id,
+                connection_id
+            );
+        }
+    }
+}
+
 async fn teardown_grant_sessions(
     state: &ProvisioningState,
-    principal: &AuthenticatedPrincipal,
+    subject: &AccessGrantSubject,
     connection_id: &str,
     committed_epoch: u64,
     abort_handles: Vec<tokio::task::AbortHandle>,
-    full_revoke: bool,
+    is_delete: bool,
 ) {
-    let session_ids = state.security.session_ids_for_principal(principal);
+    let sessions = state.security.sessions_for_subject(subject);
+    let session_ids: Vec<_> = sessions.iter().map(|(id, _)| *id).collect();
+    let fully_revoked_session_ids: Vec<_> = if is_delete {
+        let grants = state.application.access_grants();
+        sessions
+            .iter()
+            .filter_map(|(id, principal)| {
+                let still_granted = grants
+                    .as_ref()
+                    .is_some_and(|store| store.has_connection_grant(principal, connection_id));
+                (!still_granted).then_some(*id)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     for &session_id in &session_ids {
         state.events.remove_session(session_id);
     }
@@ -282,7 +302,13 @@ async fn teardown_grant_sessions(
     }
     state
         .application
-        .teardown_tenant_connection(&session_ids, connection_id, committed_epoch, full_revoke)
+        .teardown_tenant_connection(
+            &subject.tenant_id,
+            &session_ids,
+            &fully_revoked_session_ids,
+            connection_id,
+            committed_epoch,
+        )
         .await;
 }
 async fn list(State(state): State<ProvisioningState>) -> Response {

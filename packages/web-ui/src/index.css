@@ -702,6 +702,11 @@ select option:active {
     background-color: color-mix(in srgb, var(--accent-primary) 10%, transparent);
 }
 
+/* SQL that an AI suggestion will replace */
+.ai-edit-target-highlight {
+    background-color: color-mix(in srgb, var(--accent-secondary) 15%, transparent);
+}
+
 /* Run button beside each statement in the SQL editor's glyph margin. */
 .sql-statement-run-button {
     display: flex;

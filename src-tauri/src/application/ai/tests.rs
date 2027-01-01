@@ -99,6 +99,42 @@ async fn inline_completion_requires_persisted_opt_in_and_supports_early_cancella
 }
 
 #[tokio::test]
+async fn cancelled_sql_edit_never_reaches_a_provider_or_another_session() {
+    let (_temp, runtime, state) = fixture();
+    let owner = Some(Uuid::new_v4());
+    let request = || AiCommand::GenerateCancellable {
+        request_id: "edit-1".into(),
+        request: AiGenerateRequest {
+            purpose: None,
+            reasoning_effort: None,
+            provider: "uninstalled-test-provider".into(),
+            model: "test".into(),
+            prompt: "Edit SQL".into(),
+            schema: String::new(),
+        },
+    };
+    execute(
+        &runtime,
+        &state,
+        owner,
+        AiCommand::CancelGeneration {
+            request_id: "edit-1".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(execute(&runtime, &state, owner, request())
+        .await
+        .unwrap_err()
+        .contains("cancelled"));
+    let other = execute(&runtime, &state, Some(Uuid::new_v4()), request())
+        .await
+        .unwrap_err();
+    assert!(!other.contains("cancelled"));
+    assert!(cancel_generation(&runtime, owner, "invalid id".into()).is_err());
+}
+
+#[tokio::test]
 async fn provider_keys_are_write_only_across_the_application_contract() {
     let (_temp, runtime, state) = fixture();
 

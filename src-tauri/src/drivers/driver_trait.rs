@@ -246,7 +246,8 @@ pub struct DriverCapabilities {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub socks5_proxy: bool,
-    /// Character used to quote identifiers (e.g. `"` for PostgreSQL, `` ` `` for MySQL).
+    /// Opening character used to quote identifiers (e.g. `"` for PostgreSQL, `` ` `` for MySQL).
+    /// `[` closes with `]`, as in SQL Server.
     #[serde(default = "default_double_quote")]
     pub identifier_quote: String,
     /// Supports adding or modifying primary keys on existing tables via ALTER TABLE.
@@ -268,6 +269,10 @@ pub struct DriverCapabilities {
     /// Omitted/false preserves the host's existing template generation.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub table_query_templates: bool,
+    /// The filter and sort of a table are query documents
+    /// (`{ field: 'value' }`), not SQL conditions. Omitted/false keeps SQL.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub query_documents: bool,
     /// The DDL builders honour `ColumnDefinition::comment`, so the column
     /// editor shows a description field. Omitted/false hides it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -359,6 +364,14 @@ pub struct DriverCapabilities {
     /// their manifest. Defaults to `false`.
     #[serde(default, alias = "supportsSsl")]
     pub supports_ssl: bool,
+    /// Only used with `supports_ssl`. `None` keeps the host's built-in mode lists.
+    #[serde(
+        default,
+        alias = "sslModes",
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::drivers::ssl_modes::deserialize_lenient"
+    )]
+    pub ssl_modes: Option<crate::drivers::ssl_modes::SslModes>,
     /// Supports connecting through a Unix socket on this machine instead of
     /// host:port (the connection modal shows the local Socket Path field).
     /// Built-in network drivers (mysql, postgres) set this; plugins opt in
@@ -381,6 +394,10 @@ pub struct DriverCapabilities {
     /// this allows users to switch a writable connection into read-only mode.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only_queries: bool,
+    /// A read-only driver accepts literal SET SESSION and RESET SESSION in a
+    /// scoped editor run and keeps those properties local to the RPC session ID.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub readonly_session_properties: bool,
     /// Supports the editor's Manual commit mode. A driver that declares it
     /// promises that, in a session run with [`QuerySession::manual_commit`]:
     ///
@@ -695,6 +712,15 @@ pub trait DatabaseDriver: Send + Sync {
 
     /// Drop cached discovery results on reconnect. Static drivers do nothing.
     async fn invalidate_connection_metadata(&self, _connection_id: Option<&str>) {}
+
+    /// Drop cached discovery results for one tenant (and optional connection).
+    /// Static drivers do nothing.
+    async fn invalidate_tenant_connection_metadata(
+        &self,
+        _tenant_id: &str,
+        _connection_id: Option<&str>,
+    ) {
+    }
 
     /// Bind resolved connection params (with the browsed database already
     /// applied) to a driver snapshot, so SQL builders whose signature carries

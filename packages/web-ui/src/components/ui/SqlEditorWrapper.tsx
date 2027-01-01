@@ -117,6 +117,7 @@ interface SqlEditorWrapperProps {
      * the button with its actual target. Requires `dialect`.
      */
     onRunContextChange?: (context: RunContext) => void;
+    onEditSelectionWithAi?: () => void;
     /**
      * Offers the statement outline: a panel listing each statement with its line
      * and a preview, opened by the `toggle_statement_outline` shortcut or the
@@ -210,6 +211,7 @@ const SqlEditorInternal = ({
     onRunStatementAndAdvance,
     onRunStatement,
     onRunContextChange,
+    onEditSelectionWithAi,
     foldPreview = false,
     statementOutline,
     bookmarks = false,
@@ -237,6 +239,18 @@ const SqlEditorInternal = ({
     const [diagnosticsTarget, setDiagnosticsTarget] = useState<SqlDiagnosticsTarget | null>(null);
     useSqlDiagnostics(diagnosticsTarget, diagnostics);
     useAiInlineCompletion(diagnosticsTarget, inlineCompletion);
+    useEffect(() => {
+        if (!mountedEditor || !onEditSelectionWithAi) return;
+        const action = mountedEditor.addAction({
+            id: 'tabularis.ai.editSelection',
+            label: t('ai.editSelection'),
+            contextMenuGroupId: 'navigation',
+            contextMenuOrder: 1.7,
+            precondition: 'editorHasSelection && !editorHasMultipleSelections && !editorReadonly',
+            run: onEditSelectionWithAi,
+        });
+        return () => action.dispose();
+    }, [mountedEditor, onEditSelectionWithAi, t]);
     const cursorStatusListenersRef = useRef<Monaco.IDisposable[]>([]);
     const onRunRef = useRef(onRun);
     onRunRef.current = onRun;
@@ -1213,16 +1227,19 @@ const SqlEditorInternal = ({
             // Only fires the callback when the answer actually changes — cursor
             // selection events arrive on every keystroke and arrow key.
             const notifyRunContext = (hasSelection: boolean, statementCount: number) => {
+                const hasSingleSelection = hasSelection && editor.getSelections()?.length === 1;
                 const previous = lastRunContextRef.current;
                 if (
                     previous &&
                     previous.hasSelection === hasSelection &&
+                    previous.hasSingleSelection === hasSingleSelection &&
                     previous.statementCount === statementCount
                 ) {
                     return;
                 }
-                lastRunContextRef.current = {hasSelection, statementCount};
-                onRunContextChangeRef.current?.({hasSelection, statementCount});
+                const context = {hasSelection, hasSingleSelection, statementCount};
+                lastRunContextRef.current = context;
+                onRunContextChangeRef.current?.(context);
             };
 
             const updateCursorStatementHighlight = () => {

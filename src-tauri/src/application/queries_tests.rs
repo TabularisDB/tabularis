@@ -2182,3 +2182,72 @@ async fn live_mysql_read_only_query_leaves_no_transaction_under_a_chained_comple
 
     my_setup(&runtime, chained, &["DROP TABLE IF EXISTS tabularis_ro_ct"]).await;
 }
+
+/// The app gets JSON with an integer JavaScript cannot hold as text, on every
+/// path to the results grid. The driver keeps the parsed value, which is what
+/// MCP returns.
+#[tokio::test]
+#[ignore]
+async fn live_mysql_json_with_large_integers_is_text_only_for_the_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some((runtime, events)) = live_mysql_runtime(dir.path(), "my-json").await else {
+        return;
+    };
+    const SQL: &str = r#"SELECT CAST('{"id":9007199254740993}' AS JSON), CAST('{"id":1}' AS JSON)"#;
+    let for_app = vec![vec![
+        serde_json::json!(r#"{"id":9007199254740993}"#),
+        serde_json::json!({"id": 1}),
+    ]];
+
+    let result = my_run_on(&runtime, "my-json", "tab", SQL).await.unwrap();
+    assert_eq!(result.rows, for_app);
+    let result = run_read_only(&runtime, "my-json", SQL).await.unwrap();
+    assert_eq!(result.rows, for_app);
+
+    for connection in ["my-json", "my-json-ro"] {
+        let results = execute_query_batch(
+            &runtime,
+            &std::sync::Arc::new(crate::runtime::state::ApplicationState::default()),
+            &QueryCancellationState::default(),
+            QueryRequestScope::DESKTOP,
+            QueryResponsePolicy::Unbounded,
+            connection.to_string(),
+            vec![SQL.to_string()],
+            None,
+            None,
+            None,
+            None,
+            false,
+            Some(connection.to_string()),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(results[0].result.as_ref().unwrap().rows, for_app);
+        let recorded = events.0.lock().unwrap();
+        let (_, progress) = recorded
+            .iter()
+            .rfind(|(event, _)| event == "batch-statement-complete")
+            .expect("the batch reports its statement");
+        assert_eq!(progress["batch_id"], connection);
+        assert_eq!(
+            progress["statement"]["result"]["rows"],
+            serde_json::json!(for_app)
+        );
+    }
+
+    let (driver, params, _admitted) = driver_and_params(&runtime, None, "my-json", None)
+        .await
+        .unwrap();
+    let result = driver
+        .execute_read_only_query(&params, SQL, Some(100), 1, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        result.rows,
+        vec![vec![
+            serde_json::json!({"id": 9_007_199_254_740_993_i64}),
+            serde_json::json!({"id": 1}),
+        ]]
+    );
+}

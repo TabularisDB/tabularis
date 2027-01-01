@@ -5,7 +5,7 @@
 
 import {formatGeometricValue, isGeometricType} from './geometry';
 import {formatBlobValue, isBlobColumn, isBlobWireFormat} from './blob';
-import {isJsonColumn} from './json';
+import {isJsonColumn, isJsonContent, jsonTextLosesDigits} from './json';
 import type {ResultCommands} from '@/types/commands';
 import type {FormatTone} from './conditionalFormatting';
 import {DEFAULT_FONT_SIZE} from './settings';
@@ -21,6 +21,9 @@ import {
     trimSqlPreservingTrailingLineComment,
 } from './sqlSplitter/comments';
 import {resolveSqlSyntax} from './sqlSyntax';
+import {getDocumentSortInfo, updateDocumentSort} from './documentSort';
+import {usesQueryDocuments} from './driverCapabilities';
+import {storedValue} from './extendedJson';
 
 /** Sentinel value indicating that the database DEFAULT value should be used */
 export const USE_DEFAULT_SENTINEL = '__USE_DEFAULT__';
@@ -300,14 +303,19 @@ export function rowToRecord(columns: string[], row: unknown[]): Record<string, u
     return Object.fromEntries(columns.map((name, i) => [name, row[i]]));
 }
 
-/** Build an object mapping PK column names to their values from a data row. */
+/**
+ * Build an object mapping PK column names to their values from a data row. A row the grid shows
+ * without Extended JSON wrappers gives the stored values, so the key of a row is the same for the
+ * grid and for the editor, and an id keeps its type.
+ */
 export function buildPkMap(
     pkColumns: string[],
     row: unknown[],
     pkIndices: number[],
 ): Record<string, unknown> {
+    const stored = storedValue(row);
     // SQL column names, including "__proto__", must be own data properties.
-    return Object.fromEntries(pkColumns.map((name, i) => [name, row[pkIndices[i]]]));
+    return Object.fromEntries(pkColumns.map((name, i) => [name, stored[pkIndices[i]]]));
 }
 
 /**
@@ -516,6 +524,10 @@ export function formatCellValue(
     }
 
     if (columnType && isJsonColumn(columnType)) {
+        // JSON sent as text because JavaScript cannot hold one of its numbers.
+        if (typeof value === 'string' && isJsonContent(value) && jsonTextLosesDigits(value)) {
+            return value;
+        }
         return JSON.stringify(value);
     }
 
@@ -528,6 +540,69 @@ export function formatCellValue(
     }
 
     return String(value);
+}
+
+/**
+ * Integers whose magnitude is at least this are Unix times in milliseconds;
+ * smaller ones are in seconds (#693). 1e11 seconds is in the year 5138 and
+ * 1e11 milliseconds is in March 1973, so real times of both units fit.
+ */
+export const EPOCH_MILLISECONDS_THRESHOLD = 1e11;
+
+const INTEGER_TEXT = /^-?\d+$/;
+
+const INTEGER_COLUMN_TYPE =
+    /^\s*(?:unsigned\s+)?(?:u?int\d*|integer|(?:tiny|small|medium|big)\s*int|(?:small|big)?serial\d*)\b/i;
+
+/**
+ * True when `type` is an integer SQL type (INTEGER, BIGINT, int4, INT(11)
+ * UNSIGNED, ...). SQLite keeps declared spellings such as `BIG INT` and
+ * `UNSIGNED BIG INT`, so a space and a leading UNSIGNED are allowed.
+ */
+export function isIntegerColumnType(type: string | undefined): boolean {
+    return !!type && INTEGER_COLUMN_TYPE.test(type);
+}
+
+/** The safe integer that `value` holds (a number or a string of digits), or null. */
+export function toSafeInteger(value: unknown): number | null {
+    if (typeof value === 'number') return Number.isSafeInteger(value) ? value : null;
+    if (typeof value === 'string' && INTEGER_TEXT.test(value)) {
+        const n = Number(value);
+        return Number.isSafeInteger(n) ? n : null;
+    }
+    return null;
+}
+
+/** True when every non-null value is an integer and at least one value is not null. */
+export function hasOnlyIntegerValues(values: Iterable<unknown>): boolean {
+    let found = false;
+    for (const value of values) {
+        if (value === null || value === undefined) continue;
+        if (toSafeInteger(value) === null) return false;
+        found = true;
+    }
+    return found;
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * An integer Unix time as `YYYY-MM-DD HH:mm:ss` in local time (#693), or
+ * null when `value` is not an integer or is out of the Date range. See
+ * EPOCH_MILLISECONDS_THRESHOLD for the unit.
+ */
+export function formatEpochDateTime(value: unknown): string | null {
+    const n = toSafeInteger(value);
+    if (n === null) return null;
+    const date = new Date(Math.abs(n) >= EPOCH_MILLISECONDS_THRESHOLD ? n : n * 1000);
+    if (Number.isNaN(date.getTime())) return null;
+    const year = date.getFullYear();
+    return (
+        `${year < 0 ? '-' : ''}${String(Math.abs(year)).padStart(4, '0')}-` +
+        `${pad2(date.getMonth() + 1)}-` +
+        `${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:` +
+        pad2(date.getSeconds())
+    );
 }
 
 export type ResultValueType = 'number' | 'string' | 'date' | 'boolean';
@@ -993,6 +1068,7 @@ export function getColumnSortInfo(
     byColumn: Map<string, {direction: SortDirection; priority: number}>;
     termCount: number;
 } {
+    if (usesQueryDocuments(driver)) return getDocumentSortInfo(sortClause);
     const resolved = resolveSortClause(columnNames, sortClause, getSortDialectOptions(driver));
     return {
         byColumn: resolved.byColumn,
@@ -1012,6 +1088,9 @@ export function updateSortClause(
     driver?: string | PluginManifest | DriverCapabilities | null,
     columnNames: readonly string[] = [columnName],
 ): string {
+    if (usesQueryDocuments(driver)) {
+        return updateDocumentSort(currentSortClause, columnName, additive, defaultSortDirection);
+    }
     const dialectOptions = getSortDialectOptions(driver);
     const terms = parseSortClause(currentSortClause, dialectOptions);
     const lookup = prepareSortColumnLookup(columnNames, columnName);
@@ -1550,7 +1629,7 @@ export function navigateCell(
  * @param value - The value to toggle
  * @returns New Set with the value toggled
  */
-export function toggleSetValue<T>(set: Set<T>, value: T): Set<T> {
+export function toggleSetValue<T>(set: ReadonlySet<T>, value: T): Set<T> {
     const newSet = new Set(set);
     if (newSet.has(value)) {
         newSet.delete(value);

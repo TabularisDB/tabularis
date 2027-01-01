@@ -485,6 +485,74 @@ export function findUniqueKeys(
     return keys;
 }
 
+/**
+ * A lone `INTEGER PRIMARY KEY` is SQLite's rowid. A DESC key or a WITHOUT ROWID
+ * table is no rowid alias, and then SQLite lists an index for the primary key.
+ */
+function isRowidColumn(
+    col: TableColumn | undefined,
+    indexes: readonly Index[],
+): col is TableColumn {
+    return (
+        col?.data_type.trim().toUpperCase() === 'INTEGER' &&
+        !indexes.some((index) => index.is_primary)
+    );
+}
+
+/**
+ * Marks SQLite's rowid column as auto-increment: SQLite numbers it when the
+ * INSERT leaves it out. Without index metadata the column keeps its values.
+ */
+export function markSqliteRowidColumn(
+    columns: readonly TableColumn[],
+    indexes: readonly Index[] | null,
+    foreignKeys: readonly ForeignKey[],
+    driver: DriverRef,
+): readonly TableColumn[] {
+    const pkColumns = columns.filter((col) => col.is_pk);
+    const rowidColumn = pkColumns.length === 1 ? pkColumns[0] : undefined;
+    if (
+        resolveDeclaredDialect(driver) !== 'sqlite' ||
+        indexes === null ||
+        !isRowidColumn(rowidColumn, indexes) ||
+        referencesParent(rowidColumn, foreignKeys)
+    ) {
+        return columns;
+    }
+    return columns.map((col) => (col === rowidColumn ? {...col, is_auto_increment: true} : col));
+}
+
+/** The SQLite rowid left to SQLite, and whether its schema allows NULL. */
+export interface RowidColumn {
+    name: string;
+    nullable: boolean;
+}
+
+/**
+ * Leaves the rowid to SQLite while another column is inserted. Once every other
+ * column is skipped the INSERT still needs one column, so the rowid gets only
+ * NULLs, which SQLite numbers after the existing rows (also when NOT NULL).
+ */
+export function keepRowidInserted(
+    configs: ColumnGeneratorConfig[],
+    rowid: RowidColumn | null,
+): ColumnGeneratorConfig[] {
+    if (rowid === null) return configs;
+    const othersSkipped = configs.every(
+        (cfg) => cfg.columnName === rowid.name || cfg.kind === 'skip' || cfg.isGenerated,
+    );
+    // Back on Skip, the rowid shows its schema's nullability again.
+    const patch: Partial<ColumnGeneratorConfig> = othersSkipped
+        ? {kind: 'integer', nullable: true, nullRatio: 100}
+        : {kind: 'skip', nullable: rowid.nullable, nullRatio: 0};
+    return configs.map((cfg) => (cfg.columnName === rowid.name ? {...cfg, ...patch} : cfg));
+}
+
+/** A key that is also a foreign key takes its values from the parent table. */
+function referencesParent(col: TableColumn, foreignKeys: readonly ForeignKey[]): boolean {
+    return foreignKeys.some((fk) => fk.column_name.toLowerCase() === col.name.toLowerCase());
+}
+
 const MAX_UNIQUE_ATTEMPTS = 100;
 
 /** MySQL index prefixes count characters (code points), not UTF-16 units. */

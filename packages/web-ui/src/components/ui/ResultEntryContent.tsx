@@ -1,3 +1,4 @@
+import clsx from 'clsx';
 import {useTranslation} from 'react-i18next';
 import type {Ref} from 'react';
 import {CheckCircle2} from 'lucide-react';
@@ -13,7 +14,9 @@ import {HiddenColumnsIndicator} from './HiddenColumnsIndicator';
 import {useResultChartState} from '@/hooks/useResultChartState';
 import {useHiddenColumns} from '@/hooks/useHiddenColumns';
 import {useColumnOrder} from '@/hooks/useColumnOrder';
+import {useDateTimeColumns} from '@/hooks/useDateTimeColumns';
 import {formatDuration, formatTimingTooltip} from '@/utils/formatTime';
+import {useSettings} from '@/hooks/useSettings';
 import {useTimingLabels} from '@/hooks/useTimingLabels';
 import {getStackedGridHeight} from '@/utils/multiResult';
 import type {QueryResultEntry} from '@/types/editor';
@@ -53,6 +56,7 @@ export function ResultEntryContent({
     rowHeight,
 }: ResultEntryContentProps) {
     const {t} = useTranslation();
+    const {settings} = useSettings();
     const timingLabels = useTimingLabels();
     const chartEnabled = allowChart && !compact;
     const chartState = useResultChartState(chartEnabled ? entry.id : null);
@@ -60,6 +64,7 @@ export function ResultEntryContent({
     // Shared by id with the stacked view's header, which shows the indicator there.
     const hiddenColumns = useHiddenColumns(entry.id, entry.result?.columns ?? []);
     const columnOrder = useColumnOrder(entry.id, entry.result?.columns ?? []);
+    const dateTimeColumns = useDateTimeColumns(entry.id, entry.result?.columns ?? []);
 
     if (entry.isLoading) {
         if (compact) {
@@ -172,6 +177,8 @@ export function ResultEntryContent({
                     onHiddenColumnsChange={hiddenColumns.setHidden}
                     columnOrder={columnOrder.order}
                     onColumnOrderChange={columnOrder.setOrder}
+                    dateTimeColumns={dateTimeColumns.dateTime}
+                    onDateTimeColumnsChange={dateTimeColumns.setDateTime}
                 />
             </div>
         );
@@ -180,7 +187,14 @@ export function ResultEntryContent({
     return (
         <div className="flex-1 min-h-0 min-w-0 flex flex-col">
             {/* Status bar — a size container so it can shed detail in narrow panes */}
-            <div className="@container p-2 bg-elevated text-xs text-secondary border-b border-default flex flex-wrap justify-between items-center gap-2 shrink-0">
+            <div
+                className={clsx(
+                    '@container p-2 bg-elevated text-xs text-secondary border-default flex flex-wrap justify-between items-center gap-2 shrink-0',
+                    settings.resultToolbarPosition === 'bottom'
+                        ? 'order-last border-t'
+                        : 'border-b',
+                )}
+            >
                 <div className="flex items-center gap-2 @[480px]:gap-4 min-w-0">
                     <span className="truncate whitespace-nowrap">
                         {t('editor.rowsRetrieved', {
@@ -288,6 +302,8 @@ export function ResultEntryContent({
                         onHiddenColumnsChange={hiddenColumns.setHidden}
                         columnOrder={columnOrder.order}
                         onColumnOrderChange={columnOrder.setOrder}
+                        dateTimeColumns={dateTimeColumns.dateTime}
+                        onDateTimeColumnsChange={dateTimeColumns.setDateTime}
                     />
                 </div>
             )}

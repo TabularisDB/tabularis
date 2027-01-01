@@ -1,8 +1,10 @@
 import {
     DEFAULT_MASKING_PATTERNS,
     isColumnMasked,
+    isFieldMasked,
     isSensitiveColumnName,
     normalizeMaskingPatterns,
+    type ColumnMaskingConfig,
 } from '@/utils/columnMasking';
 
 describe('normalizeMaskingPatterns', () => {
@@ -65,5 +67,26 @@ describe('isColumnMasked', () => {
         expect(isColumnMasked('contact_info', null, 'conn-1', config)).toBe(false);
         // …but a pattern match still masks.
         expect(isColumnMasked('email', null, 'conn-1', config)).toBe(true);
+    });
+});
+
+describe('isFieldMasked', () => {
+    const config: ColumnMaskingConfig = {
+        enabled: true,
+        patterns: ['email'],
+        overrides: {
+            'conn-1': {include: ['users.contact.city'], exclude: ['users.contact.email']},
+        },
+    };
+
+    it('matches the patterns on the name of the field, wherever it is', () => {
+        expect(isFieldMasked('email', 'billing.email', 'users', 'conn-1', config)).toBe(true);
+        expect(isFieldMasked('city', 'email.city', 'users', 'conn-1', config)).toBe(false);
+    });
+
+    it('matches the overrides on the whole path', () => {
+        expect(isFieldMasked('email', 'contact.email', 'users', 'conn-1', config)).toBe(false);
+        expect(isFieldMasked('city', 'contact.city', 'users', 'conn-1', config)).toBe(true);
+        expect(isFieldMasked('city', 'city', 'users', 'conn-1', config)).toBe(false);
     });
 });

@@ -38,6 +38,27 @@ export interface ConnectionStringExample {
     description?: string;
 }
 
+export interface SslModeUrlParam {
+    names: string[];
+    /** Omitted: the parameter takes the declared modes themselves. */
+    values?: Record<string, string>;
+}
+
+export interface SslModeUrlExport {
+    name: string;
+    values?: Record<string, string>;
+}
+
+/** Mirrors `src-tauri/src/drivers/ssl_modes.rs`. */
+export interface SslModesDeclaration {
+    /** From the weakest to the strongest. */
+    modes: string[];
+    default: string;
+    verifying_modes?: string[];
+    url_params?: SslModeUrlParam[];
+    url_export?: SslModeUrlExport;
+}
+
 export interface DriverCapabilities {
     schemas: boolean;
     views: boolean;
@@ -96,6 +117,8 @@ export interface DriverCapabilities {
     inline_pk?: boolean;
     /** Opts Generate SQL into the optional get_table_query_template RPC. Defaults to false. */
     table_query_templates?: boolean;
+    /** The table filter and sort are query documents (`{ field: 'value' }`), not SQL. Defaults to false. */
+    query_documents?: boolean;
     /** DDL builders honour ColumnDefinition.comment; shows the column description field. Defaults to false. */
     column_comments?: boolean;
     /** Opts the explorer's Drop table action into the optional get_drop_table_sql RPC. Defaults to false. */
@@ -133,6 +156,8 @@ export interface DriverCapabilities {
     readonly?: boolean;
     /** Implements the protected execute_read_only_query RPC. Defaults to false. */
     read_only_queries?: boolean;
+    /** A readonly driver supports literal SET/RESET SESSION scoped to an editor session. Defaults to false. */
+    readonly_session_properties?: boolean;
     /** Supports the editor's Manual commit mode: a tab's statements share one
      * transaction until Commit or Rollback, and the driver reports when it
      * ends. Without it the editor stays in auto-commit. Defaults to false. */
@@ -168,6 +193,8 @@ export interface DriverCapabilities {
     /** Shows the SSL/TLS configuration tab (mode + CA/client cert/key) in the connection modal.
      * Built-in network drivers (postgres, mysql) set this; plugins opt in via their manifest. Defaults to false. */
     supports_ssl?: boolean;
+    /** Only used with `supports_ssl`. Omitted: the host's built-in mode lists. */
+    ssl_modes?: SslModesDeclaration;
     /**
      * SQL dialect for the statement splitter / classifier. Plugins that
      * omit the field fall back to "postgres" (the dialect everyone got

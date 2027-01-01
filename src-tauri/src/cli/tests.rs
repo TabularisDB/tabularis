@@ -5,8 +5,26 @@ use std::path::PathBuf;
 fn web_args(args: &Args) -> &WebArgs {
     match args.command.as_ref() {
         Some(Command::Web(web_args)) => web_args,
-        None => panic!("expected the web subcommand"),
+        _ => panic!("expected the web subcommand"),
     }
+}
+
+#[test]
+fn parses_connections_and_capabilities_subcommands() {
+    let args = Args::try_parse_from(["tabularis", "connections"]).unwrap();
+    assert!(matches!(args.command, Some(Command::Connections(_))));
+
+    let args = Args::try_parse_from(["tabularis", "capabilities", "Sales staging"]).unwrap();
+    match args.command.as_ref() {
+        Some(Command::Capabilities(cap)) => assert_eq!(cap.connection, "Sales staging"),
+        _ => panic!("expected the capabilities subcommand"),
+    }
+
+    // `ls` is a convenience alias for `connections`.
+    let args = Args::try_parse_from(["tabularis", "ls"]).unwrap();
+    assert!(matches!(args.command, Some(Command::Connections(_))));
+
+    assert!(Args::try_parse_from(["tabularis", "capabilities"]).is_err());
 }
 
 #[test]

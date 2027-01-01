@@ -12,6 +12,12 @@ on:
       - 'src-tauri/**'
       - 'plugins/**'
       - 'tests/**'
+      - 'skills/**'
+      - 'agent-plugins/**'
+      - '.claude-plugin/**'
+      - '.agents/plugins/**'
+      - 'scripts/agent-plugins/**'
+      - 'docs/agent-plugins.md'
       - 'packages/explain/**' # imported from source by the host
       - 'packages/plugin-guest/**' # bundled into the Rust-embedded guest runtime
       - 'package.json'
@@ -30,6 +36,12 @@ on:
       - 'src-tauri/**'
       - 'plugins/**'
       - 'tests/**'
+      - 'skills/**'
+      - 'agent-plugins/**'
+      - '.claude-plugin/**'
+      - '.agents/plugins/**'
+      - 'scripts/agent-plugins/**'
+      - 'docs/agent-plugins.md'
       - 'packages/explain/**' # imported from source by the host
       - 'packages/plugin-guest/**' # bundled into the Rust-embedded guest runtime
       - 'package.json'
@@ -73,8 +85,8 @@ jobs:
 
           frontend=false
           rust=false
-          # Frontend tests also inspect Rust/Tauri files (cli.rs, capabilities, tauri.conf.json).
-          if printf '%s\n' "$changed" | grep -qE '^(packages/web-ui/|packages/explain/|packages/plugin-guest/|src-tauri/|tests/|e2e/web/|scripts/web/|docs/web/|docs/architecture/decisions/|package\.json|pnpm-lock\.yaml|eslint\.config\.js|\.github/workflows/ci\.yml)'; then
+          # Frontend tests also inspect Rust/Tauri files (cli.rs, capabilities, tauri.conf.json) and plugin schemas/manifests.
+          if printf '%s\n' "$changed" | grep -qE '^(packages/web-ui/|packages/explain/|packages/plugin-guest/|src-tauri/|plugins/|tests/|skills/|agent-plugins/|\.claude-plugin/|\.agents/plugins/|scripts/agent-plugins/|docs/agent-plugins\.md|e2e/web/|scripts/web/|docs/web/|docs/architecture/decisions/|package\.json|pnpm-lock\.yaml|eslint\.config\.js|\.github/workflows/ci\.yml)'; then
             frontend=true
           fi
           # Rust tests also embed plugin schemas/manifests, shared fixtures, and theme/schema assets via include_str!/include_bytes!.
@@ -126,6 +138,9 @@ jobs:
 
       - name: Check Web UI documentation
         run: pnpm run web:docs
+
+      - name: Check host agent plugins
+        run: pnpm run test:agent-plugins
 
       - name: Check signed Web UI parity audit
         run: pnpm run web:manual-parity
@@ -255,7 +270,7 @@ jobs:
       - name: Cache Rust dependencies
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
+          workspaces: src-tauri -> target/web-e2e
           shared-key: web-e2e-server
 
       - name: Install dependencies

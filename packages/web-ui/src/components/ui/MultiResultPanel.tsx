@@ -1,4 +1,4 @@
-import {useState, useRef, useEffect, useCallback, type Ref} from 'react';
+import {useState, useRef, useEffect, useCallback, useImperativeHandle, type Ref} from 'react';
 import {useTranslation} from 'react-i18next';
 import {
     Play,
@@ -44,6 +44,7 @@ import type {QueryResultEntry} from '@/types/editor';
 import type {CopyFormat} from '@/utils/clipboard';
 
 interface MultiResultPanelProps {
+    showTabsRef?: Ref<() => void>;
     results: QueryResultEntry[];
     activeResultId: string | undefined;
     tabId: string;
@@ -258,6 +259,7 @@ function ResultTab({
 }
 
 export function MultiResultPanel({
+    showTabsRef,
     results,
     activeResultId,
     connectionId,
@@ -293,6 +295,7 @@ export function MultiResultPanel({
     const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
     const [queryExpanded, setQueryExpanded] = useState(false);
     const [viewMode, setViewMode] = useState<'tabs' | 'stacked'>('tabs');
+    useImperativeHandle(showTabsRef, () => () => setViewMode('tabs'), []);
     const [aiRenamingEntryId, setAiRenamingEntryId] = useState<string | null>(null);
     const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
     const activeEntry = findActiveEntry(results, activeResultId);

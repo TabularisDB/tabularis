@@ -26,6 +26,7 @@ const fixtures = vi.hoisted(() => ({
     },
     guardQuery: vi.fn(),
     showAlert: vi.fn(),
+    settings: {resultPageSize: 37, safetyConfirmationDelayEnabled: false},
 }));
 
 vi.mock('react-i18next', () => {
@@ -36,7 +37,7 @@ vi.mock('react-i18next', () => {
 });
 vi.mock('@/hooks/useDatabase', () => ({useDatabase: () => fixtures.database}));
 vi.mock('@/hooks/useSettings', () => ({
-    useSettings: () => ({settings: {resultPageSize: 37, safetyConfirmationDelayEnabled: false}}),
+    useSettings: () => ({settings: fixtures.settings}),
 }));
 vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: fixtures.showAlert})}));
 vi.mock('@/hooks/useKeybindings', () => ({
@@ -189,6 +190,7 @@ describe('NotebookView typed parameters', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         fixtures.database.activeCapabilities = sqliteDriver;
+        fixtures.settings.resultPageSize = 37;
         fixtures.guardQuery.mockReset().mockResolvedValue(true);
         mockInvoke.mockReset().mockResolvedValue(queryResult);
     });
@@ -470,6 +472,24 @@ describe('NotebookView typed parameters', () => {
         await waitFor(() => expect(paramsOutdated('q')).toHaveTextContent('false'));
     });
 
+    it('marks the error of a failed run outdated when a parameter it uses changes', async () => {
+        renderNotebook({
+            params: [{name: 'limit', value: '10', type: 'number'}],
+            cells: [sqlCell('q', 'SELECT id FROM t LIMIT @limit')],
+        });
+        mockInvoke.mockRejectedValueOnce(new Error('boom'));
+        await click('Run q');
+        await waitFor(() => expect(saved().cells[0].error).toBe('boom'));
+        await click('Report mode');
+        expect(screen.queryByText('editor.notebook.reportOutdated')).not.toBeInTheDocument();
+
+        await click('Edit mode');
+        fireEvent.change(valueOf('limit'), {target: {value: '50'}});
+        await click(`${K}.apply`);
+        await click('Report mode');
+        expect(screen.getByText('editor.notebook.reportOutdated')).toBeInTheDocument();
+    });
+
     it('runs with applied values until Apply, which executes nothing and marks the output outdated', async () => {
         renderNotebook({
             params: [{name: 'limit', value: '10', type: 'number'}],
@@ -510,5 +530,75 @@ describe('NotebookView typed parameters', () => {
         expect(saved().params).toEqual([{name: 'limit', value: '10', type: 'number'}]);
         expect(valueOf('limit')).toHaveValue('10');
         expect(executedQueries()).toHaveLength(3);
+    });
+
+    it('marks only cells that use a changed parameter, and refreshes them before a dependent run', async () => {
+        renderNotebook({
+            params: [
+                {name: 'limit', value: '10', type: 'number'},
+                {name: 'other', value: '1', type: 'number'},
+            ],
+            cells: [
+                sqlCell('source', 'SELECT id FROM t LIMIT @limit'),
+                sqlCell('consumer', 'SELECT * FROM {{cell_1}}'),
+                sqlCell('independent', 'SELECT 1 AS n'),
+            ],
+        });
+        await click('Run consumer');
+        await click('Run independent');
+        expect(executedQueries()).toHaveLength(3);
+        expect(screen.queryByText(/editor\.notebook\.reportOutdated/)).not.toBeInTheDocument();
+
+        fireEvent.change(valueOf('other'), {target: {value: '2'}});
+        await click(`${K}.apply`);
+        expect(screen.queryByText(/editor\.notebook\.reportOutdated/)).not.toBeInTheDocument();
+
+        fireEvent.change(valueOf('limit'), {target: {value: '50'}});
+        await click(`${K}.apply`);
+        const labels = screen.getAllByText(/editor\.notebook\.reportOutdated/);
+        expect(labels).toHaveLength(2);
+        labels.forEach((label) => expect(label).toHaveAttribute('role', 'status'));
+        expect(executedQueries()).toHaveLength(3);
+
+        await click('Run consumer');
+        expect(executedQueries().slice(3)).toEqual([
+            'SELECT id FROM t LIMIT 50',
+            expect.stringContaining('WITH cell_1 AS'),
+        ]);
+        expect(screen.queryByText(/editor\.notebook\.reportOutdated/)).not.toBeInTheDocument();
+    });
+
+    it('refreshes a shared prerequisite once when the result limit changes', async () => {
+        fixtures.settings.resultPageSize = 10;
+        renderNotebook({
+            cells: [
+                sqlCell('intermediate', 'SELECT * FROM {{cell_2}}'),
+                sqlCell('source', 'SELECT id FROM t'),
+                sqlCell('consumer', 'SELECT * FROM {{cell_1}} JOIN {{cell_2}} USING (id)'),
+            ],
+        });
+        await click('Run consumer');
+        const limits = () =>
+            mockInvoke.mock.calls
+                .filter(([command]) => command === 'execute_query')
+                .map(([, args]) => (args as {limit: number}).limit);
+        expect(limits()).toEqual([10, 10, 10]);
+        mockInvoke.mockClear();
+
+        fixtures.settings.resultPageSize = 100;
+        await click('Report mode');
+        expect(screen.getAllByText('editor.notebook.reportOutdated')).toHaveLength(3);
+        expect(executedQueries()).toEqual([]);
+        await click('Edit mode');
+        expect(screen.getAllByText(/editor\.notebook\.reportOutdated/)).toHaveLength(3);
+
+        await click('Run consumer');
+        expect(executedQueries()).toEqual([
+            'SELECT id FROM t',
+            expect.stringContaining('FROM cell_2'),
+            expect.stringContaining('JOIN cell_2'),
+        ]);
+        expect(limits()).toEqual([100, 100, 100]);
+        expect(screen.queryByText(/editor\.notebook\.reportOutdated/)).not.toBeInTheDocument();
     });
 });

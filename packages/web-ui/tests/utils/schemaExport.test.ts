@@ -49,6 +49,17 @@ describe('sanitizeMermaidId', () => {
     it('prefixes identifiers starting with a digit', () => {
         expect(sanitizeMermaidId('2fa_tokens')).toBe('t_2fa_tokens');
     });
+
+    it('keeps letters and digits of every script', () => {
+        for (const name of ['用户', 'größe', 'имя_клиента', 'ตาราง', 'जानकारी', '𠮷野', 'جدول١']) {
+            expect(sanitizeMermaidId(name)).toBe(name);
+        }
+        expect(sanitizeMermaidId('订单 明细（旧）')).toBe('订单_明细_旧_');
+    });
+
+    it('replaces the non-ASCII characters Mermaid cannot parse', () => {
+        expect(sanitizeMermaidId('µg_per_m²')).toBe('_g_per_m_');
+    });
 });
 
 describe('generateMermaidErDiagram', () => {
@@ -106,6 +117,45 @@ describe('generateMermaidErDiagram', () => {
         expect(occurrences).toBe(1);
     });
 
+    it('keeps tables and columns with non-ASCII names apart', () => {
+        const result = generateMermaidErDiagram(
+            [
+                node('用户', [{name: '编号', type: 'int', isPk: true}]),
+                node('订单', [{name: '用户编号', type: 'int', isFk: true}]),
+            ],
+            [edge('订单', '用户', '用户编号', '编号')],
+        );
+
+        expect(result).toBe(
+            [
+                'erDiagram',
+                '    "用户" {',
+                '        int 编号 PK',
+                '    }',
+                '    "订单" {',
+                '        int 用户编号 FK',
+                '    }',
+                '    "用户" ||--o{ "订单" : "用户编号"',
+                '',
+            ].join('\n'),
+        );
+    });
+
+    it('does not let Mermaid read a key marker in a non-ASCII column or type name', () => {
+        const result = generateMermaidErDiagram(
+            [
+                node('t', [
+                    {name: 'PK编号', type: 'fk类型'},
+                    {name: 'PKG', type: 'int'},
+                ]),
+            ],
+            [],
+        );
+
+        expect(result).toContain('        fk_类型 PK_编号\n');
+        expect(result).toContain('        int PKG\n');
+    });
+
     it('falls back to a placeholder type when the column type is missing', () => {
         const result = generateMermaidErDiagram([node('logs', [{name: 'payload'}])], []);
 
@@ -134,6 +184,29 @@ describe('generateDbml', () => {
         expect(result).toContain('Table users {');
         expect(result).toContain('  id int [pk]');
         expect(result).toContain('  email varchar');
+    });
+
+    it('quotes a type that is not a plain name with arguments', () => {
+        const result = generateDbml(
+            [
+                node('t', [
+                    {name: 'id', type: 'int unsigned', isPk: true},
+                    {name: 'seen_at', type: 'timestamp with time zone'},
+                    {name: 'price', type: 'decimal(10,2)'},
+                    {name: 'tags', type: 'text[]'},
+                    {name: 'owner', type: 'record<user>'},
+                    {name: 'size', type: `enum('5" pipe','a\\b')`},
+                ]),
+            ],
+            [],
+        );
+
+        expect(result).toContain('  id "int unsigned" [pk]');
+        expect(result).toContain('  seen_at "timestamp with time zone"');
+        expect(result).toContain('  price decimal(10,2)\n');
+        expect(result).toContain('  tags text[]\n');
+        expect(result).toContain('  owner "record<user>"');
+        expect(result).toContain(`  size "enum('5\\" pipe','a\\\\b')"`);
     });
 
     it('uses an Indexes block for a composite primary key', () => {

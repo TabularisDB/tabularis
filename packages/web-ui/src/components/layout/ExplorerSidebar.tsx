@@ -67,6 +67,7 @@ import {useToast} from '@/hooks/useToast';
 import {getSavedQueryCopyName} from '@/utils/savedQueryNames';
 import {getSavedQueryExportFileName} from '@/utils/sqlFile';
 import {formatSavedQueriesAsSql} from '@/utils/savedQueryExport';
+import {resolveSqlSyntax} from '@/utils/sqlSyntax';
 import {useEscapeKey} from '@/hooks/useEscapeKey';
 import {useSettings} from '@/hooks/useSettings';
 import {useDatabase} from '@/hooks/useDatabase';
@@ -129,7 +130,7 @@ import {SidebarTriggerItem} from './sidebar/SidebarTriggerItem';
 import {QueryHistorySection} from './sidebar/QueryHistorySection';
 import {SidebarPinnedGroup} from './sidebar/SidebarPinnedGroup';
 import {useExplorerPins} from '@/hooks/useExplorerPins';
-import {useTableDecorations} from '@/hooks/useTableDecorations';
+import {usePluginDecorations} from '@/hooks/usePluginDecorations';
 import {resolvePins, type PinnedObject} from '@/utils/explorerPins';
 import {NotebooksSection} from './sidebar/NotebooksSection';
 import {LinkedFoldersSection} from './sidebar/LinkedFoldersSection';
@@ -165,6 +166,7 @@ import {getSavedQueryExcerpt, matchesSavedQuery} from '@/utils/savedQuerySearch'
 import {
     isMultiDatabaseCapable,
     isSchemaBasedMultiDb,
+    resolveSavedQueryDatabase,
     usesMultiDatabaseLayout,
     reconcileDatabaseSelection,
 } from '@/utils/database';
@@ -247,6 +249,7 @@ export const ExplorerSidebar = ({
         refreshSchemas,
         needsSchemaSelection,
         selectedDatabases,
+        availableDatabases,
         setSelectedDatabases,
         refreshDatabaseSelection,
         databaseDataMap,
@@ -433,11 +436,21 @@ export const ExplorerSidebar = ({
     const [historyQueryTarget, setHistoryQueryTarget] = useState<SavedQuery | null>(null);
     const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
 
+    const canExportSavedQueries = (toExport: readonly SavedQuery[]) =>
+        Boolean(
+            activeConnectionId &&
+            toExport.length > 0 &&
+            toExport.every((query) => query.connection_id === activeConnectionId),
+        );
     const exportSavedQueries = async (toExport: SavedQuery[], title: string) => {
-        if (toExport.length === 0) return;
+        // Loading or a failed refresh can leave the previous connection's rows visible.
+        if (!canExportSavedQueries(toExport)) return;
         try {
+            const syntax = resolveSqlSyntax(
+                activeCapabilities ?? allDrivers.find((driver) => driver.id === activeDriver),
+            );
             const saved = await saveSqlFile(platform, client, {
-                query: formatSavedQueriesAsSql(toExport, folders),
+                query: formatSavedQueriesAsSql(toExport, folders, syntax),
                 title,
                 saveAs: true,
                 filters: [{name: t('editor.sqlFileFilter'), extensions: ['sql', 'psql', 'pgsql']}],
@@ -1137,6 +1150,19 @@ export const ExplorerSidebar = ({
     };
 
     const isMultiDb = usesMultiDatabaseLayout(activeCapabilities, selectedDatabases);
+    const savedQueryDatabase = (db?: string | null) =>
+        resolveSavedQueryDatabase(db, {
+            isMultiDb,
+            supportsSchemas: activeCapabilities?.schemas === true,
+            schemas: [
+                ...schemas,
+                ...Object.values(nestedDatabaseDataMap).flatMap((entry) => entry.schemas),
+            ],
+            databases: selectedDatabases,
+            availableDatabases,
+            activeDatabaseName,
+            activeSchema,
+        });
     const canCreateDatabase = supportsCreateDatabase(activeCapabilities);
     const canCreateSchema = supportsCreateSchema(activeCapabilities);
     // The nested schema-based multi-db tree (Postgres) also has its own
@@ -1213,7 +1239,8 @@ export const ExplorerSidebar = ({
         return () => cancelAnimationFrame(rafId);
     }, [activeTable, activeSchema]);
 
-    const flatTableDecorations = useTableDecorations({
+    const flatTableDecorations = usePluginDecorations({
+        slot: 'explorer.table.decoration',
         connectionId: activeConnectionId,
         driver: activeDriver,
         database: activeDatabaseName,
@@ -1822,7 +1849,7 @@ export const ExplorerSidebar = ({
                                                     q.name,
                                                     false,
                                                     undefined,
-                                                    q.database ?? undefined,
+                                                    savedQueryDatabase(q.database),
                                                 )
                                             }
                                             onKeyDown={(e) => {
@@ -1835,7 +1862,7 @@ export const ExplorerSidebar = ({
                                                         q.name,
                                                         false,
                                                         undefined,
-                                                        q.database ?? undefined,
+                                                        savedQueryDatabase(q.database),
                                                     );
                                                 }
                                             }}
@@ -1950,7 +1977,9 @@ export const ExplorerSidebar = ({
                                                     type="button"
                                                     title={t('sidebar.exportFolder')}
                                                     aria-label={`${t('sidebar.exportFolder')}: ${folder.name}`}
-                                                    disabled={allFolderQueries.length === 0}
+                                                    disabled={
+                                                        !canExportSavedQueries(allFolderQueries)
+                                                    }
                                                     onClick={() =>
                                                         void exportSavedQueries(
                                                             allFolderQueries,
@@ -2056,7 +2085,7 @@ export const ExplorerSidebar = ({
                                                 type="button"
                                                 title={t('sidebar.exportAllQueries')}
                                                 aria-label={t('sidebar.exportAllQueries')}
-                                                disabled={queries.length === 0}
+                                                disabled={!canExportSavedQueries(sorted)}
                                                 onClick={() =>
                                                     void exportSavedQueries(
                                                         sorted,
@@ -5231,7 +5260,9 @@ export const ExplorerSidebar = ({
                                                                         sq.name,
                                                                         false,
                                                                         undefined,
-                                                                        sq.database ?? undefined,
+                                                                        savedQueryDatabase(
+                                                                            sq.database,
+                                                                        ),
                                                                     );
                                                                 }
                                                             },
@@ -5251,7 +5282,9 @@ export const ExplorerSidebar = ({
                                                                         sq.name,
                                                                         true,
                                                                         undefined,
-                                                                        sq.database ?? undefined,
+                                                                        savedQueryDatabase(
+                                                                            sq.database,
+                                                                        ),
                                                                     );
                                                                 }
                                                             },
@@ -5352,7 +5385,9 @@ export const ExplorerSidebar = ({
                                                                     await saveQuery(
                                                                         copyName,
                                                                         sq.sql,
-                                                                        sq.database,
+                                                                        savedQueryDatabase(
+                                                                            sq.database,
+                                                                        ),
                                                                     );
                                                                 } catch (error) {
                                                                     showToast(
@@ -5492,7 +5527,11 @@ export const ExplorerSidebar = ({
                     title={queryModal.query ? 'Edit Query' : 'Save Query'}
                     initialName={queryModal.query?.name ?? ''}
                     initialSql={queryModal.query?.sql ?? historyToFavoriteSQL ?? ''}
-                    initialDatabase={queryModal.query?.database ?? historyToFavoriteDB}
+                    initialDatabase={
+                        queryModal.query
+                            ? savedQueryDatabase(queryModal.query.database)
+                            : historyToFavoriteDB
+                    }
                     databases={isMultiDb ? selectedDatabases : undefined}
                     onSave={async (name: string, sql: string, database?: string | null) => {
                         if (queryModal.query) {

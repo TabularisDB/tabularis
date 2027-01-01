@@ -345,15 +345,16 @@ async fn driver_and_params(
 ) -> Result<(Arc<dyn DatabaseDriver>, ConnectionParams), String> {
     let runtime_for_resolution = runtime.clone();
     let connection_id_for_resolution = connection_id.to_string();
-    let (_driver_id, mut params) = tokio::task::spawn_blocking(move || {
-        crate::application::connections::resolve_saved_connection_params(
-            &runtime_for_resolution,
-            session_id,
-            &connection_id_for_resolution,
-        )
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let (_driver_id, mut params) =
+        crate::application::access_control::spawn_blocking_in_tenant_scope(move || {
+            crate::application::connections::resolve_saved_connection_params(
+                &runtime_for_resolution,
+                session_id,
+                &connection_id_for_resolution,
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())??;
     if let Some(db) = database.filter(|db| !db.is_empty()) {
         params.database = crate::models::DatabaseSelection::Single(db);
     }
@@ -399,20 +400,29 @@ pub async fn get_ai_schema_context(
     connection_id: &str,
     schema: Option<String>,
     database: Option<String>,
+    references: &[crate::ai_schema_context::SchemaReference],
 ) -> Result<String, String> {
+    use crate::ai_schema_context::{add_referenced, format_for_prompt, DEFAULT_MAX_TABLES};
+
     let (driver, params) =
         driver_and_params(runtime, session_id, connection_id, database.clone()).await?;
 
     let identifier_quote = driver.manifest().capabilities.identifier_quote.as_str();
-    let context = driver
-        .get_ai_schema_context(
-            &params,
-            schema.as_deref(),
-            crate::ai_schema_context::DEFAULT_MAX_TABLES,
-        )
+    let mut context = driver
+        .get_ai_schema_context(&params, schema.as_deref(), DEFAULT_MAX_TABLES)
         .await?;
-    let mut prompt = crate::ai_schema_context::format_for_prompt(
+    let other_schemas = add_referenced(
+        driver.as_ref(),
+        &params,
+        schema.as_deref(),
+        DEFAULT_MAX_TABLES,
+        references,
+        &mut context,
+    )
+    .await;
+    let mut prompt = format_for_prompt(
         &context,
+        &other_schemas,
         identifier_quote,
         schema.as_deref(),
     );
@@ -421,10 +431,18 @@ pub async fn get_ai_schema_context(
         .iter()
         .map(|table| table.name.clone())
         .collect();
+    let other_tables: Vec<crate::schema_notes::QualifiedTable<'_>> = other_schemas
+        .iter()
+        .map(|other| crate::schema_notes::QualifiedTable {
+            schema: other.schema.as_str(),
+            table: other.table.name.as_str(),
+        })
+        .collect();
     if let Some(notes) = crate::application::schema_notes::prompt_section(
         runtime.paths.config_dir(),
         connection_id,
         &tables,
+        &other_tables,
         database.as_deref(),
         schema.as_deref(),
     ) {

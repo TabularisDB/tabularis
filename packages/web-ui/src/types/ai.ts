@@ -38,10 +38,18 @@ export interface AiProviderCatalog {
 }
 
 export interface AiGenerateRequest {
+    purpose?: 'assistant' | 'question' | 'chart';
+    reasoningEffort?: string;
     provider: string;
     model: string;
     prompt: string;
     schema: string;
+}
+
+/** An identifier of the SQL a request is about, with the qualifier written before it. */
+export interface SchemaReference {
+    schema?: string;
+    name: string;
 }
 
 export interface AiInlineRequest {
@@ -86,6 +94,8 @@ export type AiActivityStatus =
 export type AiToolName =
     | 'list_connections'
     | 'list_databases'
+    | 'list_schemas'
+    | 'list_objects'
     | 'list_tables'
     | 'describe_table'
     | 'run_query'

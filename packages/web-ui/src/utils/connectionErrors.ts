@@ -36,8 +36,12 @@ export function sanitizeErrorDetail(raw: string): string {
 
 const KEYCHAIN = /secure storage|keychain|keyring|secret service|org\.freedesktop\.secrets/i;
 const SSH_CONTEXT = /\bssh\b|tunnel/i;
+const SSH_TUNNEL_TIMEOUT = /timed out waiting for (?:ssh|russh) tunnel/i;
+const SSH_UNREACHABLE_PREFIX =
+    /^(?:the ssh host could not connect to |failed to connect to ssh server(?:\s|:))/i;
+const SSH_TRANSPORT_ERROR = /^(?:ssh process exited prematurely|ssh connection failed:)/i;
 const SSH_AUTH =
-    /auth|password|passphrase|credential|permission denied|publickey|keyboard-interactive/i;
+    /\bauth(?:entication|enticated)?\b|password|passphrase|credential|permission denied|publickey|keyboard-interactive/i;
 const SSH_UNREACHABLE =
     /timed?\s?out|timeout|refused|unreachable|resolve|resolution|failed to connect|exited prematurely|failed to launch|handshake|host key/i;
 const SSM_CONTEXT = /aws ssm|ssm session|session[- ]manager|aws output:|aws cli/i;
@@ -71,6 +75,19 @@ export function classifyConnectionError(
         detail,
     });
 
+    // Tunnel-establish timeouts and forwarding/connect prefixes may include
+    // captured SSH stderr or remote hostnames mentioning `keyring` or `auth`,
+    // so classify them as unreachable before scanning for keychain or auth terms.
+    if (SSH_TUNNEL_TIMEOUT.test(raw) || SSH_UNREACHABLE_PREFIX.test(raw)) {
+        return build('ssh-unreachable');
+    }
+    // SSH transport and test messages can contain remote hostnames such as
+    // `bastion-keyring.internal:22`, so classify them before KEYCHAIN.
+    if (SSH_TRANSPORT_ERROR.test(raw)) {
+        if (SSH_AUTH.test(raw)) return build('ssh-auth');
+        if (SSH_UNREACHABLE.test(raw)) return build('ssh-unreachable');
+        return build('ssh');
+    }
     if (KEYCHAIN.test(raw)) return build('keychain');
     if (SSH_CONTEXT.test(raw)) {
         if (SSH_AUTH.test(raw)) return build('ssh-auth');

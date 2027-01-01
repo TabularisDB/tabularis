@@ -93,9 +93,9 @@ impl ConnectionCapabilityOverrides {
         result.server_session_cancel =
             base.server_session_cancel && self.server_session_cancel.unwrap_or(true);
         if let Some(quote) = &self.identifier_quote {
-            if !matches!(quote.as_str(), "\"" | "`") {
+            if !matches!(quote.as_str(), "\"" | "`" | "[") {
                 return Err(
-                    "connection metadata identifier_quote must be a double quote or backtick"
+                    "connection metadata identifier_quote must be a double quote, a backtick or ["
                         .into(),
                 );
             }
@@ -155,38 +155,159 @@ impl ConnectionMetadataOverrides {
 
 type MetadataCell = Arc<OnceCell<ConnectionMetadata>>;
 
-/// Per-process cache, bounded for temporary connections. Keys retain connection
-/// IDs and parameter hashes, never URLs, passwords, or serialized parameters.
+const MAX_INSTANCE_METADATA_ENTRIES: usize = 128;
+const MAX_METADATA_ENTRIES_PER_TENANT: usize = 64;
+const MAX_TOTAL_TENANT_METADATA_ENTRIES: usize = 256;
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct MetadataCacheKey {
+    tenant_scope: Option<String>,
+    connection_id: Option<String>,
+    fingerprint: [u8; 32],
+}
+
+struct MetadataCacheEntry {
+    cell: MetadataCell,
+    last_access: u64,
+}
+
+#[derive(Default)]
+struct MetadataCacheState {
+    entries: HashMap<MetadataCacheKey, MetadataCacheEntry>,
+    next_access: u64,
+}
+
+impl MetadataCacheState {
+    fn tick(&mut self) -> u64 {
+        self.next_access = self.next_access.wrapping_add(1).max(1);
+        self.next_access
+    }
+}
+
+/// Per-process cache, bounded for temporary and multi-tenant connections.
+/// Keys retain optional tenant scope, connection IDs, and parameter hashes —
+/// never URLs, passwords, or serialized parameters.
 #[derive(Default)]
 pub struct ConnectionMetadataCache {
-    entries: Mutex<HashMap<(Option<String>, [u8; 32]), MetadataCell>>,
+    state: Mutex<MetadataCacheState>,
 }
 
 impl ConnectionMetadataCache {
     pub async fn entry(&self, params: &ConnectionParams) -> Result<MetadataCell, String> {
+        let tenant_scope = crate::application::access_control::current_tenant_cache_scope();
+        self.entry_for_scope(tenant_scope, params).await
+    }
+
+    pub async fn entry_for_scope(
+        &self,
+        tenant_scope: Option<String>,
+        params: &ConnectionParams,
+    ) -> Result<MetadataCell, String> {
         // Sort object keys, including plugin extras, even with preserve_order enabled.
         let mut value = serde_json::to_value(params).map_err(|e| e.to_string())?;
         value.sort_all_objects();
         let bytes = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
         let fingerprint: [u8; 32] = Sha256::digest(&bytes).into();
-        let key = (params.connection_id.clone(), fingerprint);
-        let mut entries = self.entries.lock().await;
-        if let Some(entry) = entries.get(&key) {
-            return Ok(entry.clone());
+        let key = MetadataCacheKey {
+            tenant_scope: tenant_scope.clone(),
+            connection_id: params.connection_id.clone(),
+            fingerprint,
+        };
+        let mut state = self.state.lock().await;
+        if state.entries.contains_key(&key) {
+            let seq = state.tick();
+            let entry = state.entries.get_mut(&key).expect("checked above");
+            entry.last_access = seq;
+            return Ok(entry.cell.clone());
         }
-        if entries.len() >= 128 {
-            entries.clear();
+        if let Some(ref tenant) = tenant_scope {
+            let tenant_count = state
+                .entries
+                .keys()
+                .filter(|k| k.tenant_scope.as_deref() == Some(tenant.as_str()))
+                .count();
+            if tenant_count >= MAX_METADATA_ENTRIES_PER_TENANT {
+                if let Some(victim) = state
+                    .entries
+                    .iter()
+                    .filter(|(k, _)| k.tenant_scope.as_deref() == Some(tenant.as_str()))
+                    .min_by_key(|(_, e)| e.last_access)
+                    .map(|(k, _)| k.clone())
+                {
+                    state.entries.remove(&victim);
+                }
+            }
+            let total_tenant_count = state
+                .entries
+                .keys()
+                .filter(|k| k.tenant_scope.is_some())
+                .count();
+            if total_tenant_count >= MAX_TOTAL_TENANT_METADATA_ENTRIES {
+                if let Some(victim) = state
+                    .entries
+                    .iter()
+                    .filter(|(k, _)| k.tenant_scope.is_some())
+                    .min_by_key(|(_, e)| e.last_access)
+                    .map(|(k, _)| k.clone())
+                {
+                    state.entries.remove(&victim);
+                }
+            }
+        } else {
+            let instance_count = state
+                .entries
+                .keys()
+                .filter(|k| k.tenant_scope.is_none())
+                .count();
+            if instance_count >= MAX_INSTANCE_METADATA_ENTRIES {
+                if let Some(victim) = state
+                    .entries
+                    .iter()
+                    .filter(|(k, _)| k.tenant_scope.is_none())
+                    .min_by_key(|(_, e)| e.last_access)
+                    .map(|(k, _)| k.clone())
+                {
+                    state.entries.remove(&victim);
+                }
+            }
         }
+        let seq = state.tick();
         let cell = Arc::new(OnceCell::new());
-        entries.insert(key, cell.clone());
+        state.entries.insert(
+            key,
+            MetadataCacheEntry {
+                cell: cell.clone(),
+                last_access: seq,
+            },
+        );
         Ok(cell)
     }
 
     pub async fn invalidate(&self, connection_id: Option<&str>) {
-        self.entries
+        self.state
             .lock()
             .await
-            .retain(|(id, _), _| id.as_deref() != connection_id);
+            .entries
+            .retain(|k, _| k.connection_id.as_deref() != connection_id);
+    }
+
+    /// Invalidate cached discovery results for one tenant (and optional
+    /// connection ID), leaving every other tenant's cached metadata intact.
+    pub async fn invalidate_for_tenant(&self, tenant_id: &str, connection_id: Option<&str>) {
+        self.state.lock().await.entries.retain(|k, _| {
+            if k.tenant_scope.as_deref() != Some(tenant_id) {
+                return true;
+            }
+            match connection_id {
+                Some(target) => k.connection_id.as_deref() != Some(target),
+                None => false,
+            }
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn len(&self) -> usize {
+        self.state.lock().await.entries.len()
     }
 }
 

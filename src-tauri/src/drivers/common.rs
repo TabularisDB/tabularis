@@ -1,5 +1,6 @@
 mod blob;
 mod column_type;
+mod identifiers;
 mod query;
 mod routines;
 mod safe_int;
@@ -16,6 +17,7 @@ pub use column_type::{
     full_type_without_unknown_srid, unknown_srid_error, SRID_UNKNOWN_MARKER,
     UNKNOWN_SRID_ERROR_CODE,
 };
+pub use identifiers::quote_identifier;
 pub use query::{
     build_count_query, build_paginated_query, build_paginated_query_for, calculate_offset,
     calculate_query_timing, calculate_query_timing_from_start, check_explainable_statement,

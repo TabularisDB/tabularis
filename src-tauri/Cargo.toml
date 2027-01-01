@@ -1,6 +1,6 @@
 [package]
 name = "tabularis"
-version = "0.38.0"
+version = "0.39.0"
 description = "tabularis - A database manager for developers"
 authors = ["Debba"]
 edition = "2021"
@@ -46,7 +46,8 @@ strip = true
 tauri-build = { version = "2.5.3", features = [], optional = true }
 
 [dependencies]
-serde_json = { version = "1.0", features = ["raw_value"] }
+# float_roundtrip: a REAL value sent back by the grid must parse to the stored double.
+serde_json = { version = "1.0", features = ["raw_value", "float_roundtrip"] }
 tempfile = "3.24.0"
 jsonschema = { version = "0.18", default-features = false }
 fs2 = "0.4"
@@ -157,7 +158,9 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Storage_FileSystem",
     "Win32_Security",
+    "Win32_System_Console",
     "Win32_System_JobObjects",
     "Win32_System_Pipes",
     "Win32_System_Threading",

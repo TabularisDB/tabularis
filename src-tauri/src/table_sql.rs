@@ -12,8 +12,13 @@ use std::io::BufRead;
 
 use serde::{Deserialize, Serialize};
 
+use crate::drivers::driver_trait::SqlDialect;
 use crate::drivers::sql_syntax::{LiteralStyle, QuoteEscape, QuoteKind, SqlSyntax};
 use crate::dump_utils::DumpDialect;
+
+mod trigger_body;
+
+use trigger_body::TriggerBody;
 
 #[cfg(test)]
 mod tests;
@@ -502,6 +507,8 @@ pub struct SqlScanRules {
     nested_block_comments: bool,
     dollar_quoting: bool,
     e_strings: bool,
+    /// `CREATE TRIGGER … BEGIN …; END;` is one statement (SQLite).
+    trigger_bodies: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -569,6 +576,7 @@ impl SqlScanRules {
             nested_block_comments: syntax.nested_block_comments,
             dollar_quoting: syntax.dollar_quoting,
             e_strings: syntax.e_strings,
+            trigger_bodies: syntax.dialect == Some(SqlDialect::Sqlite),
         }
     }
 }
@@ -590,12 +598,14 @@ enum ScanState {
 /// across calls, so it can be fed a file line by line.
 pub(crate) struct Scanner {
     state: ScanState,
+    trigger_body: TriggerBody,
 }
 
 impl Default for Scanner {
     fn default() -> Self {
         Self {
             state: ScanState::Code,
+            trigger_body: TriggerBody::default(),
         }
     }
 }
@@ -619,9 +629,16 @@ impl Scanner {
         matches!(self.state, ScanState::BlockComment(_))
     }
 
+    /// Whether the lines read so far stop inside a `CREATE TRIGGER` whose
+    /// body may hold more statements.
+    pub(crate) fn in_trigger(&self, rules: &SqlScanRules) -> bool {
+        rules.trigger_bodies && self.trigger_body.is_open()
+    }
+
     /// Reads a whole line. Returns whether the last code character so far,
-    /// leaving out whitespace and comments, is a `;`. `ends` is the answer
-    /// for the lines before it, which a line without code doesn't change.
+    /// leaving out whitespace and comments, is a `;` that ends a statement.
+    /// `ends` is the answer for the lines before it, which a line without
+    /// code doesn't change.
     pub(crate) fn line_ends_statement(
         &mut self,
         rules: &SqlScanRules,
@@ -633,14 +650,21 @@ impl Scanner {
             let was_in_comment = self.in_comment();
             let (len, code) = self.step(rules, line, at);
             match code {
-                Some(ch) if ch.is_whitespace() => {}
-                Some(ch) => ends = ch == ';',
-                None if was_in_comment || self.in_comment() => {}
-                None => ends = false,
+                Some(ch) => {
+                    self.trigger_body.read(ch);
+                    if !ch.is_whitespace() {
+                        ends = ch == ';';
+                    }
+                }
+                None if was_in_comment || self.in_comment() => self.trigger_body.read(' '),
+                None => {
+                    self.trigger_body.read_quoted();
+                    ends = false;
+                }
             }
             at += len;
         }
-        ends
+        ends && !self.in_trigger(rules)
     }
 
     /// Reads up to a statement delimiter set with `DELIMITER`. Returns where

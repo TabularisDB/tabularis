@@ -308,4 +308,42 @@ describe('QueryModal', () => {
 
         expect(sqlEditor).toHaveValue('SELECT 2');
     });
+
+    it('keeps unsaved name and SQL edits when initialDatabase updates while open', async () => {
+        mockOnSave.mockResolvedValueOnce(undefined);
+
+        const {rerender} = render(
+            <QueryModal
+                isOpen={true}
+                onClose={mockOnClose}
+                onSave={mockOnSave}
+                initialName="Cleanup"
+                initialSql="SELECT 1"
+                initialDatabase="public"
+            />,
+        );
+
+        fireEvent.change(screen.getByDisplayValue('Cleanup'), {target: {value: 'Cleanup v2'}});
+        fireEvent.change(screen.getByTestId('monaco-editor'), {target: {value: 'SELECT 2'}});
+
+        rerender(
+            <QueryModal
+                isOpen={true}
+                onClose={mockOnClose}
+                onSave={mockOnSave}
+                initialName="Cleanup"
+                initialSql="SELECT 1"
+                initialDatabase={undefined}
+            />,
+        );
+
+        expect(screen.getByDisplayValue('Cleanup v2')).toBeInTheDocument();
+        expect(screen.getByTestId('monaco-editor')).toHaveValue('SELECT 2');
+
+        fireEvent.submit(document.querySelector('form')!);
+
+        await waitFor(() => {
+            expect(mockOnSave).toHaveBeenCalledWith('Cleanup v2', 'SELECT 2', null);
+        });
+    });
 });

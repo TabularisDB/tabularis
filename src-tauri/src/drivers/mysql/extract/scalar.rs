@@ -16,6 +16,14 @@ pub(super) fn extract_decimal_value(
         return None;
     }
 
+    // MySQL sends the digits as text. `String` does not accept the DECIMAL
+    // type, hence the unchecked read.
+    if let Ok(text) = row.try_get_unchecked::<String, _>(index) {
+        if exceeds_rust_decimal(&text) {
+            return Some(serde_json::Value::String(text));
+        }
+    }
+
     if let Ok(value) = row.try_get::<Decimal, _>(index) {
         return Some(serde_json::Value::String(value.to_string()));
     }
@@ -25,6 +33,12 @@ pub(super) fn extract_decimal_value(
     }
 
     None
+}
+
+/// Whether a MySQL DECIMAL may not fit into a `rust_decimal::Decimal`, which
+/// keeps 28 digits: it rounds a longer fraction and refuses a longer integer.
+pub(super) fn exceeds_rust_decimal(text: &str) -> bool {
+    text.bytes().filter(u8::is_ascii_digit).count() > 28
 }
 
 pub(super) fn extract_fallback_value(

@@ -30,7 +30,7 @@ pub async fn call(
         provider_values(runtime, cache, &manifest)
     };
     let variables = json!({"settings":settings,"model":request["model"],"prompt":request["prompt"],"system_prompt":request["system_prompt"]});
-    let mut builder = client_builder(method == "generate");
+    let mut builder = client_builder(matches!(method, "generate" | "generate_assistant"));
     let policy = if manifest.ai_assistant.direct {
         crate::proxy::HttpProxyPolicy::Disabled
     } else {
@@ -111,7 +111,7 @@ pub(crate) async fn execute(
     method: &str,
 ) -> Result<Value, String> {
     match method {
-        "generate" => {
+        "generate" | "generate_assistant" => {
             let mut last_error = "AI assistant has no generation request".to_string();
             for request in &manifest.ai_assistant.generate.requests {
                 let value = match send(client, manifest, request, variables, key, true).await {
@@ -122,7 +122,15 @@ pub(crate) async fn execute(
                     }
                 };
                 match reply_text(manifest, &variables["model"], value).await {
-                    Ok(text) => return Ok(json!(text)),
+                    // An assistant answer can start with an example and continue in Markdown.
+                    Ok(text) if method == "generate_assistant" => return Ok(json!(text.trim())),
+                    Ok(text) => {
+                        let sql = recipe::plain_text(&text);
+                        if sql.is_empty() && manifest.ai_assistant.response_method.is_some() {
+                            return Err(format!("{} returned no text", manifest.name));
+                        }
+                        return Ok(json!(sql));
+                    }
                     // The gateway answered and the plugin turned the reply down:
                     // asking again would only be paid twice.
                     Err(error) if manifest.ai_assistant.response_method.is_some() => {

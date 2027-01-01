@@ -64,6 +64,20 @@ describe('HiddenColumnsIndicator', () => {
         expect(chip()).toHaveTextContent('dataGrid.columnVisibility.hiddenCount:1');
     });
 
+    it.each([
+        ['below the chip', 40, {top: '64px', bottom: ''}],
+        ['above a chip at the bottom of the window', 740, {top: '', bottom: '32px'}],
+    ])('opens the list %s', (_, top, expected) => {
+        vi.stubGlobal('innerHeight', 768);
+        render(<Host initial={new Set([1])} />);
+        vi.spyOn(chip(), 'getBoundingClientRect').mockReturnValue(new DOMRect(100, top, 60, 20));
+        fireEvent.click(chip());
+
+        const {style} = screen.getByRole('dialog');
+        expect({top: style.top, bottom: style.bottom}).toEqual(expected);
+        vi.unstubAllGlobals();
+    });
+
     it('closes the list when the chip is pressed again', () => {
         render(<Host initial={new Set([1])} />);
         fireEvent.click(chip());

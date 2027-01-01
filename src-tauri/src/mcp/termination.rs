@@ -1,5 +1,5 @@
-//! Stops plugin processes when the MCP server is terminated by a signal
-//! (issue #1280), and the connection tunnels on every shutdown (issue #1797).
+//! Stops plugin processes and tunnels when a headless Tabularis process (the
+//! MCP server or the CLI) is terminated by a signal (#1280, #1797).
 //!
 //! When a client closes stdin, `run_mcp_server` returns and dropping the
 //! Tokio runtime kills every plugin child (`kill_on_drop`). MCP clients also
@@ -19,7 +19,7 @@
 /// Stop the SSH, Kubernetes and SSM tunnels and the proxy forwards opened for
 /// connections, so none outlives the server, including tunnels that are still
 /// starting and not cached yet.
-pub(super) fn stop_tunnels() {
+pub(crate) fn stop_tunnels() {
     crate::ssh_tunnel::stop_all_tunnels();
     crate::k8s_tunnel::stop_all_tunnels();
     crate::ssm_tunnel::stop_all_tunnels();
@@ -31,7 +31,7 @@ pub(super) fn stop_tunnels() {
 /// Stop the tunnels and kill the plugin processes, then exit, on SIGTERM,
 /// SIGHUP or SIGINT.
 #[cfg(unix)]
-pub(super) fn stop_plugins_on_termination_signal() {
+pub(crate) fn stop_plugins_on_termination_signal() {
     use tokio::signal::unix::{signal, SignalKind};
 
     for kind in [
@@ -52,7 +52,7 @@ pub(super) fn stop_plugins_on_termination_signal() {
         tokio::spawn(async move {
             if stream.recv().await.is_some() {
                 eprintln!(
-                    "[MCP] Received signal {}, stopping tunnels and plugin drivers",
+                    "Received signal {}, stopping tunnels and plugin drivers",
                     kind.as_raw_value()
                 );
                 // Before the tunnels: the database is asked to stop through them.
@@ -65,8 +65,26 @@ pub(super) fn stop_plugins_on_termination_signal() {
     }
 }
 
-/// Windows has no termination signal for a windowless process: clients call
-/// `TerminateProcess`, and the job object in `plugins::process_lifetime`
-/// stops the plugins.
-#[cfg(not(unix))]
-pub(super) fn stop_plugins_on_termination_signal() {}
+/// Windows console interrupts do not run destructors. Stop the console's
+/// child helpers synchronously, then exit; plugins are stopped by the process
+/// job object as on any other Windows exit.
+#[cfg(windows)]
+pub(crate) fn stop_plugins_on_termination_signal() {
+    unsafe {
+        windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(console_ctrl_handler), 1);
+    }
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn console_ctrl_handler(ctrl_type: u32) -> i32 {
+    if matches!(ctrl_type, 0 | 1 | 2 | 5 | 6) {
+        stop_tunnels();
+        std::process::exit(130);
+    }
+    0
+}
+
+/// Other non-Unix targets have no termination signal path: the OS terminates
+/// the process and its job object stops the plugins.
+#[cfg(not(any(unix, windows)))]
+pub(crate) fn stop_plugins_on_termination_signal() {}

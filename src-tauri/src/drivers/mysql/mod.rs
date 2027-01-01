@@ -1,5 +1,6 @@
 pub mod export;
 pub mod extract;
+pub mod triggers;
 pub mod types;
 
 mod bit_values;
@@ -33,8 +34,8 @@ use crate::commands::TransactionalCancelSignal;
 use crate::drivers::cancellable::{Cancellable, CancellableQuery};
 use crate::drivers::common::parse_unsafe_bigint_string;
 use crate::models::{
-    ConnectionParams, ForeignKey, Index, Pagination, QueryResult, RoutineInfo, RoutineParameter,
-    TableColumn, TableInfo, TriggerInfo, ViewInfo,
+    ColumnSource, ConnectionParams, ForeignKey, Index, Pagination, QueryResult, RoutineInfo,
+    RoutineParameter, TableColumn, TableInfo, TriggerInfo, ViewInfo,
 };
 use crate::pool_manager::get_mysql_pool;
 use bit_values::{bit_number_for_column, bit_numbers_for_columns, typed_bit_number};
@@ -43,10 +44,10 @@ use extract::extract_value;
 use helpers::{
     escape_identifier, inline_str_placeholders, is_raw_sql_function, is_wkt_geometry,
     mysql_alter_column_with_unknown_srid, mysql_bytes_literal, mysql_column_attributes_unchanged,
-    mysql_column_types, mysql_default_sql, mysql_is_invisible, mysql_on_update,
+    mysql_column_types, mysql_default_sql, mysql_is_generated, mysql_is_invisible, mysql_on_update,
     mysql_reports_hex_binary_defaults, mysql_row_max_length, mysql_row_str, mysql_row_str_opt,
-    mysql_server_flags, mysql_spatial_column_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup,
-    mysql_string_literal, mysql_supports_srs_lookup, qualified_name,
+    mysql_script_sql_mode, mysql_server_flags, mysql_spatial_column_type, mysql_spatial_srs_ids,
+    mysql_spatial_srs_lookup, mysql_string_literal, mysql_supports_srs_lookup, qualified_name,
     sql_mode_has_no_backslash_escapes, SpatialSrsLookup,
 };
 use row_identity::get_where_column_types;
@@ -169,6 +170,29 @@ async fn conn_no_backslash_escapes(conn: &mut sqlx::MySqlConnection) -> Result<b
         .await
         .map_err(|e| e.to_string())?;
     Ok(sql_mode_has_no_backslash_escapes(&mysql_row_str(&row, 0)))
+}
+
+/// Makes a connection run a SQL file in the server's `sql_mode`, as the
+/// `mysql` client does: routines keep the mode they are created with and views
+/// are parsed under it, so `||` in them must not turn into concatenation.
+pub(crate) async fn use_script_sql_mode(conn: &mut sqlx::MySqlConnection) -> Result<(), String> {
+    use sqlx::Executor;
+    let row = conn
+        .fetch_one(sqlx::raw_sql(
+            "SELECT @@SESSION.sql_mode, @@GLOBAL.sql_mode",
+        ))
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(mode) = mysql_script_sql_mode(&mysql_row_str(&row, 0), &mysql_row_str(&row, 1)) {
+        let sql = format!(
+            "SET SESSION sql_mode = {}",
+            mysql_string_literal(&mode, false)
+        );
+        conn.execute(sqlx::raw_sql(&sql))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// The SRID attribute of the spatial columns of a table.
@@ -410,6 +434,36 @@ fn push_pk_condition(
     Ok(())
 }
 
+/// [`push_pk_condition`] for a column whose type is known. MySQL compares a text
+/// column with an integer as doubles, which cannot tell long ids apart, so text
+/// columns get the text itself.
+fn push_row_condition(
+    qb: &mut sqlx::QueryBuilder<'_, sqlx::MySql>,
+    col: &str,
+    val: &serde_json::Value,
+    text: TextProto,
+    col_types: &row_identity::WhereColumnTypes,
+) -> Result<(), String> {
+    if let serde_json::Value::String(s) = val {
+        if col_types.text_columns.contains(col) && parse_unsafe_bigint_string(s).is_some() {
+            qb.push(format!("`{}` = ", escape_identifier(col)));
+            if text.enabled {
+                qb.push(mysql_string_literal(s, text.no_backslash_escapes));
+            } else {
+                qb.push_bind(s.clone());
+            }
+            return Ok(());
+        }
+    }
+    push_pk_condition(
+        qb,
+        col,
+        val,
+        text,
+        col_types.decimal_columns.get(col).copied(),
+    )
+}
+
 fn push_expected_condition(
     qb: &mut sqlx::QueryBuilder<'_, sqlx::MySql>,
     col: &str,
@@ -603,7 +657,7 @@ pub async fn get_columns(
                 is_pk: key == "PRI",
                 is_nullable: null_str == "YES",
                 is_auto_increment,
-                is_generated: false,
+                is_generated: mysql_is_generated(&extra),
                 is_invisible: mysql_is_invisible(&extra),
                 default_value,
                 character_maximum_length,
@@ -761,7 +815,7 @@ pub async fn get_all_columns_batch(
             is_pk: key == "PRI",
             is_nullable: null_str == "YES",
             is_auto_increment,
-            is_generated: false,
+            is_generated: mysql_is_generated(&extra),
             is_invisible: mysql_is_invisible(&extra),
             default_value,
             character_maximum_length,
@@ -936,6 +990,7 @@ pub async fn get_indexes(
                 }) as i32,
                 is_expression,
                 is_partial: false,
+                is_deferrable: false,
                 prefix_length,
             }
         })
@@ -1042,13 +1097,7 @@ async fn mysql_fetch_one_with_pk(
         if !first {
             qb3.push(" AND ");
         }
-        push_pk_condition(
-            &mut qb3,
-            col,
-            val,
-            text,
-            col_types.decimal_columns.get(col).copied(),
-        )?;
+        push_row_condition(&mut qb3, col, val, text, &col_types)?;
         first = false;
     }
     if text.enabled {
@@ -1082,13 +1131,7 @@ async fn mysql_execute_with_pk(
         if !first {
             qb.push(" AND ");
         }
-        push_pk_condition(
-            &mut qb,
-            col,
-            val,
-            text,
-            col_types.decimal_columns.get(col).copied(),
-        )?;
+        push_row_condition(&mut qb, col, val, text, &col_types)?;
         first = false;
     }
     // With a real primary key the WHERE already matches at most one row; for
@@ -1162,16 +1205,11 @@ fn push_mysql_update_value(
                     qb.push_bind(s.clone());
                 }
                 qb.push(")");
-            } else if let Some(n) = parse_unsafe_bigint_string(s) {
-                // Bigints outside JS safe range come back from the UI as strings
-                // (see drivers::common::i64_to_json). Bind them as native i64 so
-                // BIGINT columns receive the exact value.
-                if text.enabled {
-                    qb.push(n.to_string());
-                } else {
-                    qb.push_bind(n);
-                }
             } else if text.enabled {
+                // Also for bigints outside JS safe range, which come back from the
+                // UI as strings (see drivers::common::i64_to_json): BIGINT columns
+                // read them exactly. A bound integer would stay the type of this
+                // cached statement, and MySQL 8 would turn later text into one.
                 qb.push(mysql_string_literal(s, text.no_backslash_escapes));
             } else {
                 qb.push_bind(s.clone());
@@ -1273,13 +1311,7 @@ pub async fn update_record_with_expected(
         if !first {
             qb.push(" AND ");
         }
-        push_pk_condition(
-            &mut qb,
-            col,
-            val,
-            text,
-            col_types.decimal_columns.get(col).copied(),
-        )?;
+        push_row_condition(&mut qb, col, val, text, &col_types)?;
         first = false;
     }
     for (col, val) in &expected_pairs {
@@ -1374,12 +1406,6 @@ pub async fn insert_record(
                             separated.push_bind_unseparated(s);
                         }
                         separated.push_unseparated(")");
-                    } else if let Some(n) = parse_unsafe_bigint_string(&s) {
-                        if text.enabled {
-                            separated.push(n.to_string());
-                        } else {
-                            separated.push_bind(n);
-                        }
                     } else if text.enabled {
                         separated.push(mysql_string_literal(&s, text.no_backslash_escapes));
                     } else {
@@ -1789,6 +1815,33 @@ async fn acquire_mysql_conn(
     Ok(cancel::InFlight::new(conn, &pool))
 }
 
+/// Column names and sources of a query that returned no rows: `sqlx` reads them
+/// from the first row, so they come from describing the statement instead.
+/// `describe` prepares without the statement cache, which would keep the names
+/// from before an `ALTER TABLE`. Behind a bastion prepares are rejected, and
+/// the names stay unknown.
+async fn empty_result_columns(
+    conn: &mut sqlx::MySqlConnection,
+    sql: &str,
+    text: TextProto,
+) -> (Vec<String>, Vec<Option<ColumnSource>>) {
+    use sqlx::Executor;
+    if text.enabled {
+        return Default::default();
+    }
+    match conn.describe(sql).await {
+        Ok(described) => described
+            .columns()
+            .iter()
+            .map(|c| {
+                let source = c.source().map(multi_result::column_source_from_mysql);
+                (c.name().to_string(), source)
+            })
+            .unzip(),
+        Err(_) => Default::default(),
+    }
+}
+
 /// Executes one statement on an already-acquired connection. Used by both
 /// `execute_query` (one statement, one connection) and `execute_batch`
 /// (many statements, one shared connection — required for session-local
@@ -1968,8 +2021,12 @@ async fn exec_on_mysql_conn(
     } else {
         result_sets.remove(0)
     };
-    let columns = primary.columns;
-    let column_sources = Some(primary.column_sources).filter(|s| !s.is_empty());
+    let (columns, column_sources) = if primary.columns.is_empty() && result_sets.is_empty() {
+        empty_result_columns(conn, &final_query, text).await
+    } else {
+        (primary.columns, primary.column_sources)
+    };
+    let column_sources = Some(column_sources).filter(|s| !s.is_empty());
     let mut json_rows = primary.rows;
     if primary.truncated {
         truncated = true;
@@ -2911,6 +2968,7 @@ impl MysqlDriver {
                     serial_type: String::new(),
                     inline_pk: false,
                     table_query_templates: false,
+                    query_documents: false,
                     column_comments: true,
                     drop_table_sql: false,
                     column_stats: false,
@@ -2924,6 +2982,7 @@ impl MysqlDriver {
                     explain: true,
                     readonly: false,
                     read_only_queries: true,
+                    readonly_session_properties: false,
                     manual_commit: true,
                     write_undo: false,
                     table_copy: false,
@@ -2936,6 +2995,7 @@ impl MysqlDriver {
                     server_session_cancel: true,
                     server_session_blocking_chains: true,
                     supports_ssl: true,
+                    ssl_modes: None,
                     unix_socket: true,
                     sql_dialect: Some(SqlDialect::Mysql),
                     sql_syntax: None,

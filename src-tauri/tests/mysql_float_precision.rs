@@ -133,6 +133,67 @@ async fn exercise_float_identity(connection: &mut MySqlConnection, params: &Conn
     }
 }
 
+async fn exercise_wide_decimals(connection: &mut MySqlConnection, params: &ConnectionParams) {
+    const FRACTION: &str = "0.123456789012345678901234567891";
+    const INTEGER: &str = "-12345678901234567890123456789012345678901234567890123456789012345";
+    execute(
+        connection,
+        "CREATE TABLE wide_decimals (fraction DECIMAL(65,30), whole DECIMAL(65,0), small DECIMAL(10,2), marker INT)",
+    )
+    .await;
+    for text_protocol in [false, true] {
+        let params = ConnectionParams {
+            enable_cleartext_plugin: Some(text_protocol),
+            ..params.clone()
+        };
+        execute(connection, "TRUNCATE TABLE wide_decimals").await;
+        execute(
+            connection,
+            &format!("INSERT INTO wide_decimals VALUES ({FRACTION}, {INTEGER}, 1.10, 0), (NULL, NULL, NULL, 0)"),
+        )
+        .await;
+        let result = mysql::execute_query(
+            &params,
+            "SELECT fraction, whole, small FROM wide_decimals ORDER BY small DESC",
+            None,
+            1,
+            None,
+        )
+        .await
+        .expect("read wide DECIMAL values");
+        assert_eq!(
+            result.rows[0],
+            vec![
+                serde_json::json!(FRACTION),
+                serde_json::json!(INTEGER),
+                serde_json::json!("1.10"),
+            ]
+        );
+        assert_eq!(result.rows[1], vec![serde_json::Value::Null; 3]);
+
+        // The displayed values still find their row in a table without a key.
+        let identity = std::collections::HashMap::from([
+            ("fraction".to_string(), result.rows[0][0].clone()),
+            ("whole".to_string(), result.rows[0][1].clone()),
+            ("small".to_string(), result.rows[0][2].clone()),
+        ]);
+        assert_eq!(
+            mysql::update_record(
+                &params,
+                "wide_decimals",
+                &identity,
+                "marker",
+                serde_json::json!(1),
+                1024,
+            )
+            .await
+            .expect("update by displayed DECIMAL identity"),
+            1
+        );
+        close_pool(&params).await;
+    }
+}
+
 async fn exercise_decimal_expected_values(
     connection: &mut MySqlConnection,
     params: &ConnectionParams,
@@ -229,6 +290,57 @@ async fn exercise_decimal_expected_values(
             .expect("stale 40-digit DECIMAL(60,0) check"),
             0
         );
+        close_pool(&params).await;
+    }
+}
+
+async fn exercise_json_integers(connection: &mut MySqlConnection, params: &ConnectionParams) {
+    const STORED: &str = r#"{"id":9007199254740993,"name":"a"}"#;
+    execute(
+        connection,
+        "CREATE TABLE json_integers (id INT PRIMARY KEY, data JSON)",
+    )
+    .await;
+    for text_protocol in [false, true] {
+        let params = ConnectionParams {
+            enable_cleartext_plugin: Some(text_protocol),
+            ..params.clone()
+        };
+        execute(connection, "TRUNCATE TABLE json_integers").await;
+        execute(
+            connection,
+            &format!("INSERT INTO json_integers VALUES (1, '{STORED}')"),
+        )
+        .await;
+        let result = mysql::execute_query(&params, "SELECT data FROM json_integers", None, 1, None)
+            .await
+            .expect("read JSON with a large integer");
+        // MySQL sends a parsed value, MariaDB text. MCP returns either as it is.
+        let read = match &result.rows[0][0] {
+            serde_json::Value::String(text) => text.clone(),
+            value => value.to_string(),
+        };
+        assert_eq!(read, STORED);
+
+        let edited = STORED.replace("\"a\"", "\"b\"");
+        let pk = std::collections::HashMap::from([("id".to_string(), serde_json::json!(1))]);
+        mysql::update_record(
+            &params,
+            "json_integers",
+            &pk,
+            "data",
+            serde_json::json!(edited),
+            1024,
+        )
+        .await
+        .expect("save the edited JSON text");
+        let stored: (i64, String) = sqlx::query_as(
+            "SELECT CAST(JSON_EXTRACT(data, '$.id') AS SIGNED), CAST(JSON_UNQUOTE(JSON_EXTRACT(data, '$.name')) AS CHAR) FROM json_integers",
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .expect("read the stored JSON fields");
+        assert_eq!(stored, (9_007_199_254_740_993, "b".to_string()));
         close_pool(&params).await;
     }
 }
@@ -388,7 +500,9 @@ async fn float_display_and_row_identity() {
         created = true;
         execute(&mut connection, &format!("USE {}", quoted(&schema))).await;
         exercise_float_identity(&mut connection, &params).await;
+        exercise_json_integers(&mut connection, &params).await;
         exercise_decimal_expected_values(&mut connection, &params).await;
+        exercise_wide_decimals(&mut connection, &params).await;
         exercise_case_sensitive_text_expected_values(&mut connection, &params).await;
     })
     .catch_unwind()

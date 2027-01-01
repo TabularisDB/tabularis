@@ -3,6 +3,8 @@ import {fireEvent, render, screen} from '@testing-library/react';
 import {ResultEntryContent} from '@/components/ui/ResultEntryContent';
 import type {QueryResult, QueryResultEntry} from '@/types/editor';
 
+vi.mock('@/hooks/useSettings', () => ({useSettings: () => ({settings: {}})}));
+
 // Counts imports of the chart module, which pulls in Recharts.
 const chartModule = vi.hoisted(() => ({loads: 0}));
 vi.mock('@/components/ui/ResultChart', () => {

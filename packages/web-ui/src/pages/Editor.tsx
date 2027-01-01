@@ -12,7 +12,6 @@ import {
     canRenameTab,
     getTabDisplayTitle,
     getTabFullTitle,
-    normalizeSmartQuotes,
     reconstructTableQuery,
     resolveTabPageSize,
 } from '@/utils/editor';
@@ -103,6 +102,7 @@ import {
     isReadonly,
     speaksGenericSql,
     supportsExplain,
+    usesQueryDocuments,
 } from '@/utils/driverCapabilities';
 import {canShowPreviewAction, supportsDmlPreview} from '@/utils/dmlPreview';
 import type {DmlPreview} from '@/api/contract';
@@ -119,6 +119,9 @@ import {
 import {AiQueryModal} from '@/components/modals/AiQueryModal';
 import {AiExplainModal} from '@/components/modals/AiExplainModal';
 import {AiDropdownButton} from '@/components/ui/AiDropdownButton';
+import {AiSqlEditPanel} from '@/components/ui/AiSqlEditPanel';
+import {useAiPanelDocking} from '@/hooks/useAiPanelDocking';
+import {captureSqlSelection, type SqlSelection} from '@/utils/aiSqlEdit';
 import {VisualExplainModal} from '@/components/modals/VisualExplainModal';
 import {
     Play,
@@ -187,6 +190,7 @@ import {batchSnapshotLimit, isSnapshotResult, snapshotPage} from '@/utils/batchS
 import {ResultViewToggle} from '@/components/ui/ResultViewToggle';
 import {LazyResultMap} from '@/components/ui/LazyResultMap';
 import {useRevealRow} from '@/hooks/useRevealRow';
+import type {ResultView} from '@/utils/resultChart';
 import {TransposeIcon} from '@/components/icons/TransposeIcon';
 import {HiddenColumnsIndicator} from '@/components/ui/HiddenColumnsIndicator';
 import {NewRowModal} from '@/components/modals/NewRowModal';
@@ -235,8 +239,11 @@ import {extractQueryParams, interpolateQueryParams} from '@/utils/queryParameter
 import {formatDuration, formatTimingTooltip} from '@/utils/formatTime';
 import {useTimingLabels} from '@/hooks/useTimingLabels';
 import {useResultChartState} from '@/hooks/useResultChartState';
+import {isDocumentParadigm} from '@/utils/documentView';
+import {DocumentView} from '@/components/ui/DocumentView';
 import {useHiddenColumns} from '@/hooks/useHiddenColumns';
 import {useColumnOrder} from '@/hooks/useColumnOrder';
+import {useDateTimeColumns} from '@/hooks/useDateTimeColumns';
 import {notifyQueryFinished} from '@/utils/queryNotification';
 import {
     buildSyncPayload,
@@ -325,6 +332,12 @@ import {
     type CellValueFilterOperator,
 } from '@/utils/cellValueFilter';
 import {
+    buildDocumentFilter,
+    combineDocumentFilters,
+    resolveTypedValue,
+} from '@/utils/documentFilter';
+import {normalizeClauseQuotes} from '@/utils/smartQuotes';
+import {
     getColumnStatsSource,
     loadColumnStats,
     loadPluginColumnStats,
@@ -379,6 +392,7 @@ import {
     tableLayoutScope,
     updateTableLayout,
 } from '@/utils/tableLayout';
+import {restoreDocumentSort} from '@/utils/documentSort';
 import {filterPresetsLocation} from '@/utils/filterPresets';
 import {NO_HIDDEN_COLUMNS} from '@/utils/hiddenColumns';
 import {buildStructuredFilterClause, type FilterCombinator} from '@/utils/filterBar';
@@ -797,6 +811,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // selection and content change.
     const [runContext, setRunContext] = useState<RunContext>({
         hasSelection: false,
+        hasSingleSelection: false,
         statementCount: 0,
     });
     // The label only distinguishes ≤1 from >1 statements, so bail out of count
@@ -805,6 +820,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const handleRunContextChange = useCallback((context: RunContext) => {
         setRunContext((previous) =>
             previous.hasSelection === context.hasSelection &&
+            previous.hasSingleSelection === context.hasSingleSelection &&
             previous.statementCount > 1 === context.statementCount > 1
                 ? previous
                 : context,
@@ -899,11 +915,27 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // Grid | Chart toggle for a query tab's single result (table tabs keep the grid).
     const resultChartEnabled =
         !!activeTab && !isTableTab && (activeTab.result?.columns.length ?? 0) > 0;
-    const resultChart = useResultChartState(resultChartEnabled ? activeTab.id : null);
+    // Document databases also get a read-only Documents view, which is their default.
+    const isDocumentDriver = isDocumentParadigm(
+        allDrivers.find((driver) => driver.id === activeDriver)?.paradigms,
+    );
+    const queryDocuments = usesQueryDocuments(activeCapabilities);
+    const documentViewEnabled = isDocumentDriver && (activeTab?.result?.columns.length ?? 0) > 0;
+    const resultViewEnabled = resultChartEnabled || documentViewEnabled;
+    const resultViews: ResultView[] = [
+        'grid',
+        ...(documentViewEnabled ? (['documents'] as const) : []),
+        ...(resultChartEnabled ? (['chart', 'map'] as const) : []),
+    ];
+    const resultChart = useResultChartState(
+        resultViewEnabled ? (activeTab?.id ?? null) : null,
+        documentViewEnabled ? 'documents' : 'grid',
+    );
     const showResultChart = resultChartEnabled && resultChart.view === 'chart';
     const showResultMap = resultChartEnabled && resultChart.view === 'map';
-    // Chart and Map replace the grid, so the grid's own toolbars step aside for both.
-    const showNonGridResult = showResultChart || showResultMap;
+    const showDocumentView = documentViewEnabled && resultChart.view === 'documents';
+    // Chart, Map and Documents replace the grid, so the grid's own toolbars step aside.
+    const showNonGridResult = showResultChart || showResultMap || showDocumentView;
     const {request: revealRow, reveal: revealGridRow, clear: clearRevealRow} = useRevealRow();
     // Columns hidden in the active tab's grid (#1299).
     const resultHiddenColumns = useHiddenColumns(
@@ -1127,6 +1159,17 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 : undefined,
         [activeTab?.activeResultId, activeTab?.results],
     );
+    const entryChart = useResultChartState(activeResultEntry?.id ?? null);
+    const showResultTabs = useRef<(() => void) | null>(null);
+    const chartSource = activeResultEntry ?? activeTab;
+    const aiChartResult =
+        activeTab &&
+        !pinnedResult?.showing &&
+        !detachedTabIds.has(activeTab.id) &&
+        !chartSource?.error &&
+        !chartSource?.isLoading
+            ? chartSource?.result
+            : null;
     // Export writes what is shown: the pinned copy's rows, never a re-run of its query.
     const pinnedExportResult = useMemo<QueryResult | undefined>(
         () =>
@@ -1169,6 +1212,34 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         selectedDatabases,
         activeSchema,
     );
+
+    const aiEditDatabase =
+        activeTabFlatDatabase ?? activeTab?.database ?? activeDatabaseName ?? undefined;
+    const aiEditScope =
+        settings.aiEnabled &&
+        activeConnectionId &&
+        activeTab?.type === 'console' &&
+        !activeTab.readOnly &&
+        isEditorOpen
+            ? JSON.stringify([
+                  activeConnectionId,
+                  activeTab.id,
+                  aiEditDatabase,
+                  settings.aiProvider,
+                  settings.aiModel,
+              ])
+            : null;
+    const [aiSelection, setAiSelection] = useState<SqlSelection | null>(null);
+    // A selection and its conversation belong to one console, database and provider.
+    // Not to a schema: browsing the Explorer changes the active one, and the next
+    // request reads its context from there.
+    if (aiSelection && aiSelection.scope !== aiEditScope) setAiSelection(null);
+    const editSelectionWithAi = useCallback(() => {
+        if (!aiEditScope || !activeTabId) return;
+        const selection = captureSqlSelection(editorsRef.current[activeTabId], aiEditScope);
+        if (selection) setAiSelection(selection);
+        else showToast(t('ai.selectSql'), {kind: 'info'});
+    }, [activeTabId, aiEditScope, showToast, t]);
 
     const rememberTableLayout = settings.rememberTableLayout !== false;
     const activeTableLayoutDatabase = activeTab?.database ?? activeDatabaseName ?? null;
@@ -1395,6 +1466,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const tabScrollRef = useRef<HTMLDivElement>(null);
     // Tabs run along the top by default, or down the left side when set to vertical.
     const verticalTabs = resolveTabLayout(settings.tabLayout) === 'vertical';
+    const dockAiPanel = useAiPanelDocking(editorRootRef, !!aiSelection, verticalTabs);
+    const resultToolbarsAtBottom = settings.resultToolbarPosition === 'bottom';
     const [canScrollLeft, setCanScrollLeft] = useState(false);
     const [canScrollRight, setCanScrollRight] = useState(false);
 
@@ -1403,7 +1476,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         if (!el || !activeTabId) return;
         const idx = tabs.findIndex((t) => t.id === activeTabId);
         if (idx === -1) return;
-        const tabEl = el.children[idx] as HTMLElement | undefined;
+        const tabEl = el.querySelectorAll('[data-tab-id]')[idx];
         tabEl?.scrollIntoView({behavior: 'smooth', block: 'nearest', inline: 'nearest'});
     }, [activeTabId, tabs]);
 
@@ -1424,7 +1497,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             setActiveTabId(targetTab.id);
             const el = tabScrollRef.current;
             if (!el) return;
-            const tabEl = el.children[targetIndex] as HTMLElement | undefined;
+            const tabEl = el.querySelectorAll('[data-tab-id]')[targetIndex];
             tabEl?.scrollIntoView({
                 behavior: 'smooth',
                 block: 'nearest',
@@ -1629,6 +1702,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // The result column names the grid shows: unique labels for a join result,
     // so a repeated name such as `id` gets its own lock reason.
     const gridColumnNames = joinEdit?.gridColumns ?? activeTab?.result?.columns;
+    // Integer columns shown as date/time in the active tab's grid (#693).
+    const resultDateTimeColumns = useDateTimeColumns(activeTab?.id ?? null, gridColumnNames ?? []);
     const joinColumnLocks = useMemo(() => {
         if (!joinEdit) return undefined;
         const locks = new Map<string, string>();
@@ -1727,8 +1802,16 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                       activeTab?.pkColumns,
                       activeTab?.columnMetadata,
                       activeTab?.result?.columns,
+                      activeCapabilities ?? activeDriver,
                   ),
-        [joinEdit, activeTab?.pkColumns, activeTab?.columnMetadata, activeTab?.result?.columns],
+        [
+            joinEdit,
+            activeTab?.pkColumns,
+            activeTab?.columnMetadata,
+            activeTab?.result?.columns,
+            activeCapabilities,
+            activeDriver,
+        ],
     );
 
     const selectionHasPending = useMemo(() => {
@@ -2155,8 +2238,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 if (!mayRun) return true;
                 if (backgroundRefresh && !canApplyRefresh(targetTab)) return false;
 
-                // Check for parameters
-                const params = extractQueryParams(textToRun, activeDialect);
+                // Check for parameters. A query document has none: `:word` is text in a value.
+                const isDocumentQuery = queryDocuments && targetTab?.type === 'table';
+                const params = isDocumentQuery ? [] : extractQueryParams(textToRun, activeDialect);
                 if (params.length > 0) {
                     const storedParams = paramsOverride || targetTab.queryParams || {};
                     const missingParams = params.filter(
@@ -2551,6 +2635,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             activeConnectionId,
             updateTab,
             settings.resultPageSize,
+            queryDocuments,
             settings.notifyLongQueries,
             settings.notifyLongQueriesThresholdSec,
             fetchPkColumn,
@@ -2952,15 +3037,21 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 return;
                             }
                             const colNames = cols.map((c) => c.name);
-                            const reconciled = reconcileStructuredFilters(
-                                saved.structuredFilters ?? [],
-                                colNames,
-                            );
+                            // Structured filters build SQL conditions, and the document toolbar
+                            // has no way to show or remove them.
+                            const reconciled = queryDocuments
+                                ? {
+                                      filters: [],
+                                      changed: (saved.structuredFilters?.length ?? 0) > 0,
+                                  }
+                                : reconcileStructuredFilters(
+                                      saved.structuredFilters ?? [],
+                                      colNames,
+                                  );
                             const combinator: FilterCombinator = saved.filterCombinator ?? 'AND';
-                            const sanitizedSort = sanitizeSortClauseForColumns(
-                                saved.sortClause,
-                                colNames,
-                            );
+                            const sanitizedSort = queryDocuments
+                                ? restoreDocumentSort(saved.sortClause)
+                                : sanitizeSortClauseForColumns(saved.sortClause, colNames);
                             const filterClause = buildStructuredFilterClause(
                                 reconciled.filters,
                                 activeCapabilities ?? activeDriver,
@@ -3048,6 +3139,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             bumpTabLayoutVersion,
             client,
             isMultiDb,
+            queryDocuments,
             rememberTableLayout,
             runAutoQuery,
             runQuery,
@@ -4600,6 +4692,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             operator: CellValueFilterOperator,
             value: unknown,
             columnType?: string,
+            cell?: {storedValue: unknown},
         ) => {
             const currentTab = tabsRef.current.find((tb) => tb.id === activeTabIdRef.current);
             if (!currentTab) return;
@@ -4612,19 +4705,28 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
             const sourceType =
                 columnType || currentTab.columnMetadata?.find((c) => c.name === column)?.data_type;
-            const added = buildCellValueFilterClause(
-                column,
-                operator,
-                value,
-                activeCapabilities ?? activeDriver ?? null,
-                sourceType,
-            );
-            handleToolbarUpdate(
-                combineFilterClauses(
+            let filter: string;
+            if (queryDocuments) {
+                const rows = currentTab.result?.rows ?? [];
+                const index = currentTab.result?.columns.indexOf(column) ?? -1;
+                const typed = (text: unknown) => resolveTypedValue(rows, index, text, sourceType);
+                let operand: unknown;
+                if (cell) operand = cell.storedValue;
+                else operand = Array.isArray(value) ? value.map(typed) : typed(value);
+                filter = combineDocumentFilters(
                     currentTab.filterClause,
-                    added,
-                    activeCapabilities ?? activeDriver ?? null,
-                ),
+                    buildDocumentFilter(column, operator, operand),
+                );
+            } else {
+                const driver = activeCapabilities ?? activeDriver ?? null;
+                filter = combineFilterClauses(
+                    currentTab.filterClause,
+                    buildCellValueFilterClause(column, operator, value, driver, sourceType),
+                    driver,
+                );
+            }
+            handleToolbarUpdate(
+                filter,
                 currentTab.sortClause || '',
                 currentTab.limitClause,
                 undefined,
@@ -4634,7 +4736,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 },
             );
         },
-        [activeDriver, activeCapabilities, handleToolbarUpdate],
+        [activeDriver, activeCapabilities, queryDocuments, handleToolbarUpdate],
     );
 
     const activeResult = activeTab?.result;
@@ -4695,7 +4797,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 table: currentTab.activeTable,
                 schema: activeCapabilities?.schemas === true ? currentTab.schema : undefined,
                 column,
-                where: filter ? normalizeSmartQuotes(filter) : undefined,
+                where: filter ? normalizeClauseQuotes(filter, activeCapabilities) : undefined,
                 support,
             };
             if (columnStatsSource === 'plugin') {
@@ -4928,6 +5030,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             currentTab.pkColumns,
                             currentTab.columnMetadata,
                             currentTab.result?.columns,
+                            activeCapabilities ?? activeDriver,
                         )?.columns;
                         nextOriginals = capturePendingOriginalValue(nextOriginals, {
                             rowKey: pkKey,
@@ -4969,7 +5072,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 };
             });
         },
-        [updateTab],
+        [updateTab, activeCapabilities, activeDriver],
     );
 
     const handleUndoGrid = useCallback(() => {
@@ -7278,7 +7381,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     return (
         <div
             ref={editorRootRef}
-            className={clsx('relative flex flex-col h-full bg-base', verticalTabs && 'pl-56')}
+            className={clsx(
+                'relative flex flex-col h-full bg-base',
+                verticalTabs && 'pl-56',
+                dockAiPanel && 'pr-96',
+            )}
         >
             {commandPaletteScopeBridge}
             {/* Tab Bar — tinted with the active connection's accent color */}
@@ -8205,6 +8312,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         : undefined
                                 }
                                 onRunContextChange={isActive ? handleRunContextChange : undefined}
+                                onEditSelectionWithAi={
+                                    isActive && aiEditScope ? editSelectionWithAi : undefined
+                                }
                                 onMount={(editor, monaco) =>
                                     handleEditorMount(editor, monaco, tab.id)
                                 }
@@ -8238,6 +8348,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             setIsAiModalOpen(true);
                                         }}
                                         onExplain={() => setIsAiExplainModalOpen(true)}
+                                        onEditSelection={
+                                            isActive && aiEditScope
+                                                ? editSelectionWithAi
+                                                : undefined
+                                        }
+                                        hasSelection={runContext.hasSingleSelection}
                                         disableAll={!activeConnectionId}
                                         disableExplain={!tab.query?.trim()}
                                     />
@@ -8264,6 +8380,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             resetToken={toolbarResetTokens[activeTab?.id ?? ''] ?? 0}
                             placeholderColumn={placeholders.column}
                             placeholderSort={placeholders.sort}
+                            queryStyle={queryDocuments ? 'document' : 'sql'}
                             defaultLimit={settings.resultPageSize || 100}
                             columnMetadata={activeTab?.columnMetadata}
                             tableName={activeTab?.activeTable}
@@ -8419,6 +8536,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             </div>
                         ) : activeTab.results && activeTab.results.length > 0 ? (
                             <MultiResultPanel
+                                showTabsRef={showResultTabs}
                                 commandTargetRef={dataGridCommandTargetRef}
                                 getInitialScrollTop={(entryId) =>
                                     scrollTopByEntryKeyRef.current.get(`${activeTab.id}:${entryId}`)
@@ -8573,7 +8691,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     </div>
                                 )}
                                 {activeTab.result && (
-                                    <div className="@container min-w-0 p-2 bg-elevated text-xs text-secondary border-b border-default flex flex-wrap justify-between items-center gap-2 shrink-0">
+                                    <div
+                                        className={clsx(
+                                            '@container min-w-0 p-2 bg-elevated text-xs text-secondary border-default flex flex-wrap justify-between items-center gap-2 shrink-0',
+                                            resultToolbarsAtBottom
+                                                ? 'order-2 border-t'
+                                                : 'border-b',
+                                        )}
+                                    >
                                         <div className="flex items-center gap-2 @[480px]:gap-4 min-w-0">
                                             <span className="truncate whitespace-nowrap">
                                                 <RowRangeLabel
@@ -8656,11 +8781,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             </button>
                                         )}
 
-                                        {resultChartEnabled && (
+                                        {resultViewEnabled && (
                                             <ResultViewToggle
                                                 className={
                                                     showNonGridResult ? 'ml-auto' : undefined
                                                 }
+                                                views={resultViews}
                                                 view={resultChart.view}
                                                 onChange={resultChart.setView}
                                             />
@@ -8822,9 +8948,16 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     </div>
                                 )}
 
-                                {/* Data Manipulation Toolbar (Below Header) */}
+                                {/* Data Manipulation Toolbar (next to the header, on the grid's side) */}
                                 {showDataToolbar && (
-                                    <div className="@container p-1 px-2 bg-elevated border-b border-default flex items-center gap-2 flex-wrap">
+                                    <div
+                                        className={clsx(
+                                            '@container p-1 px-2 bg-elevated border-default flex items-center gap-2 flex-wrap',
+                                            resultToolbarsAtBottom
+                                                ? 'order-1 border-t'
+                                                : 'border-b',
+                                        )}
+                                    >
                                         {gridEditsOutsideTransaction && (
                                             <span className="text-xs text-muted">
                                                 {t('editor.transaction.gridReadOnly')}
@@ -9058,6 +9191,17 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             tableName={activeTab.activeTable}
                                             connectionId={activeConnectionId}
                                         />
+                                    ) : showDocumentView && activeTab.result ? (
+                                        <div className="flex-1 min-h-0 overflow-hidden">
+                                            <DocumentView
+                                                key={activeTab.id}
+                                                columns={activeTab.result.columns}
+                                                rows={activeTab.result.rows}
+                                                keyColumns={rowIdentity?.columns}
+                                                tableName={activeTab.activeTable}
+                                                connectionId={activeConnectionId}
+                                            />
+                                        </div>
                                     ) : (
                                         <div className="flex-1 min-h-0 overflow-hidden">
                                             <OrderedDataGrid
@@ -9067,6 +9211,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 key={`${activeTab.id}-${activeTab.sortClause || 'none'}-${activeTab.filterClause || 'none'}-${activeTab.type === 'table' ? 'table' : activeTab.result?.rows.length || 0}`}
                                                 columns={gridColumnNames || []}
                                                 data={activeTab.result?.rows || []}
+                                                extendedJson={isDocumentDriver}
                                                 tableName={activeTab.activeTable}
                                                 columnLocks={joinColumnLocks}
                                                 joinEdit={joinEditBinding ?? undefined}
@@ -9198,6 +9343,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 layoutResetVersion={activeTabLayoutVersion}
                                                 columnOrder={resultColumnOrder.order}
                                                 onColumnOrderChange={resultColumnOrder.setOrder}
+                                                dateTimeColumns={resultDateTimeColumns.dateTime}
+                                                onDateTimeColumnsChange={
+                                                    resultDateTimeColumns.setDateTime
+                                                }
                                             />
                                         </div>
                                     )}
@@ -9299,25 +9448,47 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     isOpen={saveQueryModal.isOpen}
                     onClose={() => setSaveQueryModal({...saveQueryModal, isOpen: false})}
                     initialSql={saveQueryModal.sql}
-                    initialDatabase={
-                        activeTabFlatDatabase ??
-                        activeTab?.schema ??
-                        activeSchema ??
-                        activeDatabaseName
-                    }
+                    initialDatabase={resolveHistoryDatabase(
+                        {database: activeTab?.database, schema: activeTab?.schema},
+                        isMultiDb,
+                        activeDatabaseName,
+                        activeTabQuerySchema,
+                    )}
                     databases={isMultiDb ? selectedDatabases : undefined}
                     onSave={async (name, sql, database) =>
                         await saveQuery(
                             name,
                             sql,
                             database ??
-                                activeTabFlatDatabase ??
-                                activeTab?.schema ??
-                                activeSchema ??
-                                activeDatabaseName,
+                                resolveHistoryDatabase(
+                                    {database: activeTab?.database, schema: activeTab?.schema},
+                                    isMultiDb,
+                                    activeDatabaseName,
+                                    activeTabQuerySchema,
+                                ),
                         )
                     }
                     title={t('editor.saveQuery')}
+                />
+            )}
+            {aiSelection && activeConnectionId && (
+                <AiSqlEditPanel
+                    key={aiSelection.id}
+                    selection={aiSelection}
+                    result={aiChartResult}
+                    onShowChart={(config) => {
+                        const chart = activeResultEntry ? entryChart : resultChart;
+                        chart.setConfig(config);
+                        chart.setView('chart');
+                        showResultTabs.current?.();
+                        setIsResultsCollapsed(false);
+                    }}
+                    docked={dockAiPanel}
+                    connectionId={activeConnectionId}
+                    database={aiEditDatabase}
+                    schema={activeTabQuerySchema ?? undefined}
+                    syntax={activeDialect}
+                    onClose={() => setAiSelection(null)}
                 />
             )}
             <AiQueryModal

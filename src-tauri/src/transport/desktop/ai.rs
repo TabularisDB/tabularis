@@ -66,13 +66,24 @@ pub async fn get_ai_models(
 }
 
 #[tauri::command]
-pub async fn generate_ai_query(app: AppHandle, req: AiGenerateRequest) -> Result<String, String> {
-    generate_query(
+pub async fn generate_ai_query(
+    app: AppHandle,
+    req: AiGenerateRequest,
+    request_id: Option<String>,
+) -> Result<String, String> {
+    crate::application::ai::generate_query(
         &app.state::<RuntimeContext>(),
         &app.state::<std::sync::Arc<CredentialCache>>(),
+        None,
         req,
+        request_id,
     )
     .await
+}
+
+#[tauri::command]
+pub fn cancel_ai_generation(app: AppHandle, request_id: String) -> Result<(), String> {
+    crate::application::ai::cancel_generation(&app.state::<RuntimeContext>(), None, request_id)
 }
 
 #[tauri::command]
