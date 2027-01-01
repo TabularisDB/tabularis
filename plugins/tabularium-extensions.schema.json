@@ -120,6 +120,11 @@
           "default": false,
           "description": "Generate SQL SELECT/UPDATE/DELETE previews through the optional get_table_query_template RPC."
         },
+        "query_documents": {
+          "type": "boolean",
+          "default": false,
+          "description": "The filter and sort of a table are query documents, for example { status: 'active' } and { _id: -1 }, instead of SQL conditions. The host puts them as written after WHERE and ORDER BY in the table query, and hides the actions that build SQL conditions."
+        },
         "column_comments": {
           "type": "boolean",
           "default": false,

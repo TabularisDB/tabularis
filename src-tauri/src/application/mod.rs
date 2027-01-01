@@ -1,8 +1,12 @@
 pub mod access_control;
 pub mod ai;
 pub mod api;
+pub mod cli_access;
+#[cfg(test)]
+mod cli_access_tests;
 pub mod connection_files;
 pub mod connection_lifecycle;
+pub mod connection_resolution;
 pub mod connections;
 pub mod data_files;
 pub mod database_objects;
@@ -10,6 +14,7 @@ pub mod database_transfers;
 pub mod delete_impact;
 pub mod dml_preview;
 pub mod file_transfers;
+mod frontend_json;
 pub mod generic_exports;
 pub mod host_settings;
 pub mod import_row_modes;
@@ -23,6 +28,7 @@ pub mod missing_database;
 pub mod notebooks;
 pub mod object_catalog;
 pub mod operations;
+pub mod output;
 pub mod persistence;
 pub mod plugin_accounts;
 pub mod plugin_assets;
@@ -50,9 +56,9 @@ pub mod write_undo;
 pub mod xlsx_import;
 
 pub use access_control::{
-    AccessGrant, AccessGrantKey, AccessGrantStore, AccessScope, AuthenticatedPrincipal,
-    ConnectionAccessTarget, DatabaseCheck, GrantCommitOutcome, GrantFilter, GrantMutationKind,
-    TENANT_ACCESS_DENIED,
+    AccessGrant, AccessGrantKey, AccessGrantStore, AccessGrantSubject, AccessScope,
+    AuthenticatedPrincipal, ConnectionAccessTarget, DatabaseCheck, GrantCommitOutcome, GrantFilter,
+    GrantMutationKind, GrantSubjectType, TENANT_ACCESS_DENIED,
 };
 pub use api::{
     ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel, RequestLease,

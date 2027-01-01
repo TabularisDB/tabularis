@@ -1,6 +1,7 @@
 import type {Tab, SchemaCache, TableSchema} from '@/types/editor';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import {quoteTableRef} from './identifiers';
+import {normalizeClauseQuotes} from './smartQuotes';
 import {optionsFor, scanNonCodeSpans, type DialectInput} from './sqlSplitter';
 import {maskSqlComments, trimSqlPreservingTrailingLineComment} from './sqlSplitter/comments';
 import {breakTrailingLineComment, resolveSqlSyntax} from './sqlSyntax';
@@ -487,16 +488,6 @@ export interface ReconstructQueryOptions {
 }
 
 /**
- * Fold macOS "Smart Quotes" (curly ‘ ’ “ ”) back to straight ASCII quotes.
- * SQL engines only accept straight ' as a string delimiter, so a filter typed
- * as `status = 'x'` that the OS rewrote to `status = ‘x’` fails to parse
- * ("unterminated quoted string").
- */
-export function normalizeSmartQuotes(s: string): string {
-    return s.replace(/[‘’‚‛]/g, "'").replace(/[“”„‟]/g, '"');
-}
-
-/**
  * Reconstruct a SELECT query for a table tab with filters, sort, and limit.
  * Optional overrides replace the tab's own clause values when provided.
  * When wrapLimitSubquery is true, the LIMIT is applied via a subquery wrapper
@@ -518,9 +509,9 @@ export function reconstructTableQuery(
         options?.limitOverride !== undefined ? options.limitOverride : tab.limitClause;
 
     const filter = filterClause
-        ? `WHERE ${breakTrailingLineComment(normalizeSmartQuotes(filterClause), driver)}`
+        ? `WHERE ${breakTrailingLineComment(normalizeClauseQuotes(filterClause, driver), driver)}`
         : '';
-    const sort = sortClause ? `ORDER BY ${normalizeSmartQuotes(sortClause)}` : '';
+    const sort = sortClause ? `ORDER BY ${normalizeClauseQuotes(sortClause, driver)}` : '';
     const quotedTable = quoteTableRef(tab.activeTable, driver, tab.schema);
     const dialect = typeof driver === 'string' ? driver : resolveSqlSyntax(driver);
     const dialectOptions = optionsFor(dialect);

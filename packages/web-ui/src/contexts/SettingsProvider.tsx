@@ -53,6 +53,7 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
     const themeFontFamily = currentTheme.typography.fontFamily.base;
     const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
     const [isLoading, setIsLoading] = useState(true);
+    const [settingsLoaded, setSettingsLoaded] = useState(false);
     const [languageState, setLanguageState] = useState<LanguageState>({
         language: null,
         ready: false,
@@ -201,6 +202,13 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
                         finalSettings.erDiagramDefaultLayout =
                             DEFAULT_SETTINGS.erDiagramDefaultLayout;
                     }
+
+                    // A missing Rust Option serializes as null; normalize it so
+                    // the settings array is always iterable.
+                    if (!Array.isArray(finalSettings.cliAllowedConnections)) {
+                        finalSettings.cliAllowedConnections =
+                            DEFAULT_SETTINGS.cliAllowedConnections;
+                    }
                 }
 
                 const languageAlreadyApplied = isLanguageApplied(finalSettings.language);
@@ -209,6 +217,7 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
                     requestedLanguageRef.current = finalSettings.language;
                 }
 
+                setSettingsLoaded(true);
                 setSettings(finalSettings);
                 // Discovery can perform network requests. Publish persisted settings first,
                 // and never overwrite a selection made while discovery was in flight.
@@ -518,6 +527,7 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
                 updateSetting,
                 updateSettings,
                 isLoading,
+                settingsLoaded,
                 isLanguageReady,
                 isLanguageSettled,
             }}

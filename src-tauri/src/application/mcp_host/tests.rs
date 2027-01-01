@@ -31,6 +31,24 @@ fn lists_codex_as_command_client() {
 }
 
 #[test]
+fn lists_grok_as_command_client() {
+    let clients = get_all_clients();
+    let grok = clients
+        .iter()
+        .find(|client| client.id == "grok")
+        .expect("Grok Build should be listed as an MCP client");
+
+    assert_eq!(grok.name, "Grok Build (terminal)");
+    assert_eq!(grok.client_type, "command");
+    assert!(
+        grok.config_path
+            .as_ref()
+            .is_some_and(|path| path.ends_with(".grok/config.toml")),
+        "Grok Build config path should point to ~/.grok/config.toml"
+    );
+}
+
+#[test]
 fn lists_cursor_as_grok_build_file_client() {
     let clients = get_all_clients();
     let cursor = clients
@@ -150,6 +168,14 @@ fn builds_codex_manual_command() {
 }
 
 #[test]
+fn builds_grok_manual_command() {
+    assert_eq!(
+        build_manual_command("grok", "/Applications/Tabularis.app/tabularis").as_deref(),
+        Some("grok mcp add tabularis -- /Applications/Tabularis.app/tabularis --mcp")
+    );
+}
+
+#[test]
 fn builds_claude_code_manual_command() {
     assert_eq!(
         build_manual_command("claude_code", "/Applications/Tabularis.app/tabularis").as_deref(),
@@ -162,7 +188,7 @@ fn builds_claude_code_manual_command() {
 #[cfg(not(windows))]
 #[test]
 fn unix_manual_command_quotes_executable_for_both_clients() {
-    for client_id in ["codex", "claude_code"] {
+    for client_id in ["codex", "grok", "claude_code"] {
         for executable in [
             "/Applications/My App/tabularis",
             "/Applications/Bob's App/tabularis",
@@ -200,6 +226,32 @@ args = ["--mcp"]
     .unwrap();
 
     assert!(is_client_installed("codex", &config_path));
+}
+
+#[test]
+fn detects_and_validates_grok_toml_config() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let config_path = temp_dir.path().join("config.toml");
+
+    fs::write(
+        &config_path,
+        r#"
+[mcp_servers.tabularis]
+command = "/Applications/Tabularis.app/tabularis"
+args = ["--mcp"]
+"#,
+    )
+    .unwrap();
+    assert!(is_client_installed("grok", &config_path));
+
+    for invalid in [
+        "[mcp_servers]\nother = 'tabularis'",
+        "[mcp_servers]\ntabularis = \"/app/tabularis\"",
+        "[mcp_servers.tabularis",
+    ] {
+        fs::write(&config_path, invalid).unwrap();
+        assert!(!is_client_installed("grok", &config_path), "{invalid}");
+    }
 }
 
 #[test]
@@ -279,6 +331,7 @@ fn missing_config_files_are_not_installed() {
     let missing_path = temp_dir.path().join("missing");
 
     assert!(!is_client_installed("codex", &missing_path));
+    assert!(!is_client_installed("grok", &missing_path));
     assert!(!is_client_installed("claude_code", &missing_path));
 }
 

@@ -126,24 +126,42 @@ pub(super) fn for_each_lossy_line_with_limit<R: std::io::Read, F: FnMut(String, 
     let mut buf_reader = BufReader::new(reader);
     let mut line = Vec::new();
     let mut skipping = false;
+    // Set when a read ends right after `max_line_bytes` content bytes plus a
+    // lone `\r`, until the next byte confirms whether it completes a `\r\n`.
+    let mut pending_cr = false;
 
     loop {
         let chunk = match buf_reader.fill_buf() {
             Ok([]) => {
-                if !line.is_empty() || skipping {
-                    on_line(String::from_utf8_lossy(&line).into_owned(), skipping);
+                if !line.is_empty() || skipping || pending_cr {
+                    on_line(
+                        String::from_utf8_lossy(&line).into_owned(),
+                        skipping || pending_cr,
+                    );
                 }
                 break;
             }
             Ok(chunk) => chunk,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => {
-                if !line.is_empty() || skipping {
+                if !line.is_empty() || skipping || pending_cr {
                     on_line(String::from_utf8_lossy(&line).into_owned(), true);
                 }
                 break;
             }
         };
+
+        if pending_cr {
+            pending_cr = false;
+            if chunk[0] == b'\n' {
+                buf_reader.consume(1);
+                on_line(String::from_utf8_lossy(&line).into_owned(), false);
+                line.clear();
+                continue;
+            }
+            // The deferred `\r` was a content byte past `max_line_bytes`.
+            skipping = true;
+        }
 
         if let Some(newline_pos) = chunk.iter().position(|&b| b == b'\n') {
             let content_end = if newline_pos > 0 && chunk[newline_pos - 1] == b'\r' {
@@ -173,7 +191,11 @@ pub(super) fn for_each_lossy_line_with_limit<R: std::io::Read, F: FnMut(String, 
                 let take = chunk_len.min(remaining);
                 line.extend_from_slice(&chunk[..take]);
                 if take < chunk_len {
-                    skipping = true;
+                    if chunk_len - take == 1 && chunk[take] == b'\r' {
+                        pending_cr = true;
+                    } else {
+                        skipping = true;
+                    }
                 }
             }
             buf_reader.consume(chunk_len);

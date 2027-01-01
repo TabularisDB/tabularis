@@ -82,6 +82,19 @@ pub fn save_config(app: AppHandle, config: AppConfig) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn set_cli_connection_access(
+    app: AppHandle,
+    connection_id: String,
+    allowed: bool,
+) -> Result<Vec<String>, String> {
+    crate::application::persistence::set_cli_connection_access(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        &connection_id,
+        allowed,
+    )
+}
+
+#[tauri::command]
 pub fn get_schema_preference(
     app: AppHandle,
     connection_id: String,

@@ -4300,7 +4300,9 @@ fn provider_save_racing_a_profile_delete_keeps_the_link() {
 
 #[test]
 fn filter_connections_file_for_principal_filters_groups_tags_and_credential_profiles() {
-    use crate::application::{AccessGrant, AccessGrantStore, AuthenticatedPrincipal};
+    use crate::application::{
+        AccessGrant, AccessGrantStore, AuthenticatedPrincipal, GrantSubjectType,
+    };
     use crate::models::{ConnectionGroup, ConnectionTag, CredentialProfile};
 
     let temp = tempfile::tempdir().unwrap();
@@ -4310,7 +4312,8 @@ fn filter_connections_file_for_principal_filters_groups_tags_and_credential_prof
             temp.path(),
             AccessGrant {
                 tenant_id: "tenant-a".into(),
-                user_id: "alice".into(),
+                subject_type: GrantSubjectType::User,
+                subject_id: "alice".into(),
                 connection_id: "conn-a".into(),
                 allowed_databases: Some(vec!["app_prod".into()]),
             },

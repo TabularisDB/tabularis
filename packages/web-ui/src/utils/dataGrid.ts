@@ -5,7 +5,7 @@
 
 import {formatGeometricValue, isGeometricType} from './geometry';
 import {formatBlobValue, isBlobColumn, isBlobWireFormat} from './blob';
-import {isJsonColumn} from './json';
+import {isJsonColumn, isJsonContent, jsonTextLosesDigits} from './json';
 import type {ResultCommands} from '@/types/commands';
 import type {FormatTone} from './conditionalFormatting';
 import {DEFAULT_FONT_SIZE} from './settings';
@@ -21,6 +21,9 @@ import {
     trimSqlPreservingTrailingLineComment,
 } from './sqlSplitter/comments';
 import {resolveSqlSyntax} from './sqlSyntax';
+import {getDocumentSortInfo, updateDocumentSort} from './documentSort';
+import {usesQueryDocuments} from './driverCapabilities';
+import {storedValue} from './extendedJson';
 
 /** Sentinel value indicating that the database DEFAULT value should be used */
 export const USE_DEFAULT_SENTINEL = '__USE_DEFAULT__';
@@ -300,14 +303,19 @@ export function rowToRecord(columns: string[], row: unknown[]): Record<string, u
     return Object.fromEntries(columns.map((name, i) => [name, row[i]]));
 }
 
-/** Build an object mapping PK column names to their values from a data row. */
+/**
+ * Build an object mapping PK column names to their values from a data row. A row the grid shows
+ * without Extended JSON wrappers gives the stored values, so the key of a row is the same for the
+ * grid and for the editor, and an id keeps its type.
+ */
 export function buildPkMap(
     pkColumns: string[],
     row: unknown[],
     pkIndices: number[],
 ): Record<string, unknown> {
+    const stored = storedValue(row);
     // SQL column names, including "__proto__", must be own data properties.
-    return Object.fromEntries(pkColumns.map((name, i) => [name, row[pkIndices[i]]]));
+    return Object.fromEntries(pkColumns.map((name, i) => [name, stored[pkIndices[i]]]));
 }
 
 /**
@@ -516,6 +524,10 @@ export function formatCellValue(
     }
 
     if (columnType && isJsonColumn(columnType)) {
+        // JSON sent as text because JavaScript cannot hold one of its numbers.
+        if (typeof value === 'string' && isJsonContent(value) && jsonTextLosesDigits(value)) {
+            return value;
+        }
         return JSON.stringify(value);
     }
 
@@ -1056,6 +1068,7 @@ export function getColumnSortInfo(
     byColumn: Map<string, {direction: SortDirection; priority: number}>;
     termCount: number;
 } {
+    if (usesQueryDocuments(driver)) return getDocumentSortInfo(sortClause);
     const resolved = resolveSortClause(columnNames, sortClause, getSortDialectOptions(driver));
     return {
         byColumn: resolved.byColumn,
@@ -1075,6 +1088,9 @@ export function updateSortClause(
     driver?: string | PluginManifest | DriverCapabilities | null,
     columnNames: readonly string[] = [columnName],
 ): string {
+    if (usesQueryDocuments(driver)) {
+        return updateDocumentSort(currentSortClause, columnName, additive, defaultSortDirection);
+    }
     const dialectOptions = getSortDialectOptions(driver);
     const terms = parseSortClause(currentSortClause, dialectOptions);
     const lookup = prepareSortColumnLookup(columnNames, columnName);

@@ -73,6 +73,7 @@ fn metadata_cannot_change_connection_setup_or_lift_readonly() {
         "in_memory",
         "connection_uri",
         "supports_ssl",
+        "ssl_modes",
         "no_connection_required",
     ] {
         let mut capabilities = serde_json::Map::new();
@@ -265,7 +266,7 @@ async fn clearing_cache_detaches_inflight_results_and_bounds_temporary_connectio
         next.connection_id = Some(i.to_string());
         cache.entry(&next).await.unwrap();
     }
-    assert!(cache.entries.lock().await.len() <= 128);
+    assert!(cache.len().await <= 128);
 }
 
 async fn rpc_driver(enabled: bool) -> RpcDriver {
@@ -407,4 +408,58 @@ async fn only_remote_method_not_found_falls_back() {
     driver.for_connection(&params).await.err().unwrap();
     assert_eq!(driver.get_databases(&params).await.unwrap(), ["5"]);
     driver.shutdown().await;
+}
+
+#[tokio::test]
+async fn metadata_cache_isolates_tenants_and_prevents_cross_tenant_eviction() {
+    use crate::application::access_control::scope_tenant_cache;
+
+    let cache = ConnectionMetadataCache::default();
+    let shared_params = params("jdbc:postgresql://localhost/shared");
+
+    // Two tenants get distinct OnceCells for identical connection parameters.
+    let cell_a = scope_tenant_cache(Some("tenant-a".into()), async {
+        cache.entry(&shared_params).await.unwrap()
+    })
+    .await;
+    let cell_b = scope_tenant_cache(Some("tenant-b".into()), async {
+        cache.entry(&shared_params).await.unwrap()
+    })
+    .await;
+    let cell_instance = cache.entry(&shared_params).await.unwrap();
+
+    assert!(!Arc::ptr_eq(&cell_a, &cell_b));
+    assert!(!Arc::ptr_eq(&cell_a, &cell_instance));
+    assert!(!Arc::ptr_eq(&cell_b, &cell_instance));
+
+    // Invalidating tenant-a does not touch tenant-b or instance entries.
+    cache
+        .invalidate_for_tenant("tenant-a", shared_params.connection_id.as_deref())
+        .await;
+    let cell_a_after = scope_tenant_cache(Some("tenant-a".into()), async {
+        cache.entry(&shared_params).await.unwrap()
+    })
+    .await;
+    let cell_b_after = scope_tenant_cache(Some("tenant-b".into()), async {
+        cache.entry(&shared_params).await.unwrap()
+    })
+    .await;
+    assert!(!Arc::ptr_eq(&cell_a, &cell_a_after));
+    assert!(Arc::ptr_eq(&cell_b, &cell_b_after));
+
+    // Tenant-a filling up its own per-tenant quota does not evict tenant-b's warm entry.
+    scope_tenant_cache(Some("tenant-a".into()), async {
+        for i in 0..100 {
+            let mut next = shared_params.clone();
+            next.connection_id = Some(format!("tenant-a-conn-{i}"));
+            cache.entry(&next).await.unwrap();
+        }
+    })
+    .await;
+    let cell_b_still_warm = scope_tenant_cache(Some("tenant-b".into()), async {
+        cache.entry(&shared_params).await.unwrap()
+    })
+    .await;
+    assert!(Arc::ptr_eq(&cell_b, &cell_b_still_warm));
+    assert!(cache.len().await <= MAX_TOTAL_TENANT_METADATA_ENTRIES + MAX_INSTANCE_METADATA_ENTRIES);
 }

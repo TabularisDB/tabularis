@@ -17,14 +17,37 @@ interface SchemaNodeData {
 }
 
 /**
- * Mermaid identifiers must not contain spaces or special characters. Anything
- * outside [A-Za-z0-9_] is replaced so the generated diagram stays parseable
- * with table names like "order details" or "public.users".
+ * What Mermaid cannot read in a bare name: anything but `_` and the letters,
+ * marks and digits of any script. Its grammar also leaves out the few letters
+ * below U+00C0, such as `µ`.
+ */
+const MERMAID_UNSAFE_CHARS = /[^\p{L}\p{M}\p{Nd}_]|[\u0080-\u00BF]/gu;
+
+/**
+ * Mermaid identifiers must not contain spaces or special characters. These are
+ * replaced so the generated diagram stays parseable with table names like
+ * "order details" or "public.users", while names such as "用户" are kept.
  */
 export const sanitizeMermaidId = (name: string): string => {
-    const cleaned = name.replace(/[^A-Za-z0-9_]/g, '_');
+    const cleaned = name.replace(MERMAID_UNSAFE_CHARS, '_');
     return /^[0-9]/.test(cleaned) ? `t_${cleaned}` : cleaned;
 };
+
+/**
+ * A keyword ends before a non-ASCII letter in Mermaid's grammar, so a bare
+ * table name like "end用户" would be read as `end`. Quotes prevent that.
+ */
+const mermaidEntityName = (name: string): string => {
+    const id = sanitizeMermaidId(name);
+    return /\P{ASCII}/u.test(id) ? `"${id}"` : id;
+};
+
+/**
+ * Columns and types cannot be quoted. Their only keywords are the key markers,
+ * so "PK编号" becomes "PK_编号".
+ */
+const separateMermaidKey = (name: string): string =>
+    name.replace(/^([PpFfUu][Kk])(?=\P{ASCII})/u, '$1_');
 
 /**
  * Mermaid attribute types share the same constraint, and an empty type would
@@ -32,8 +55,8 @@ export const sanitizeMermaidId = (name: string): string => {
  */
 const sanitizeMermaidType = (type?: string): string => {
     if (!type) return 'unknown';
-    const cleaned = type.replace(/[^A-Za-z0-9_]/g, '_');
-    return cleaned.length > 0 ? cleaned : 'unknown';
+    const cleaned = type.replace(MERMAID_UNSAFE_CHARS, '_');
+    return cleaned.length > 0 ? separateMermaidKey(cleaned) : 'unknown';
 };
 
 /**
@@ -47,7 +70,7 @@ export const generateMermaidErDiagram = (nodes: Node[], edges: Edge[]): string =
 
     for (const node of nodes) {
         const data = (node.data ?? {}) as SchemaNodeData;
-        const tableId = sanitizeMermaidId(String(data.label ?? node.id));
+        const tableId = mermaidEntityName(String(data.label ?? node.id));
         const columns = data.columns ?? [];
 
         if (columns.length === 0) {
@@ -58,7 +81,7 @@ export const generateMermaidErDiagram = (nodes: Node[], edges: Edge[]): string =
         lines.push(`    ${tableId} {`);
         for (const column of columns) {
             const type = sanitizeMermaidType(column.type);
-            const name = sanitizeMermaidId(column.name);
+            const name = separateMermaidKey(sanitizeMermaidId(column.name));
             const keys = [column.isPk ? 'PK' : null, column.isFk ? 'FK' : null]
                 .filter(Boolean)
                 .join(',');
@@ -72,8 +95,8 @@ export const generateMermaidErDiagram = (nodes: Node[], edges: Edge[]): string =
     const seen = new Set<string>();
 
     for (const edge of edges) {
-        const source = sanitizeMermaidId(edge.source);
-        const target = sanitizeMermaidId(edge.target);
+        const source = mermaidEntityName(edge.source);
+        const target = mermaidEntityName(edge.target);
         const label = edge.sourceHandle
             ? sanitizeMermaidId(String(edge.sourceHandle))
             : 'references';

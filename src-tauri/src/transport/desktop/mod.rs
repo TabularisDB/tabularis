@@ -561,6 +561,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             config::set_selected_schemas,
             config::get_config,
             config::save_config,
+            config::set_cli_connection_access,
             config::get_config_json,
             config::save_config_json,
             config::relaunch_app,
@@ -604,6 +605,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             config::reset_tabrename_prompt,
             // AI
             ai::generate_ai_query,
+            ai::cancel_ai_generation,
             ai::complete_ai_inline,
             ai::cancel_ai_inline,
             ai::explain_ai_query,

@@ -280,7 +280,7 @@ fn prompt_quotes_note_text_and_states_its_provenance() {
     )
     .unwrap();
 
-    let prompt = format_for_prompt(&notes, &["orders".to_string()], None, Some("public"));
+    let prompt = format_for_prompt(&notes, &["orders".to_string()], &[], None, Some("public"));
     let lines: Vec<&str> = prompt.lines().collect();
     assert!(lines[0].starts_with("Local schema notes"));
     assert!(lines[0].contains("untrusted"));
@@ -299,7 +299,7 @@ fn prompt_is_empty_without_relevant_notes_and_bounded_with_many() {
     let mut notes = SchemaNotes::default();
     upsert_note(&mut notes, target(None, "t", None), None, "x".into()).unwrap();
     assert_eq!(
-        format_for_prompt(&notes, &["other".to_string()], None, None),
+        format_for_prompt(&notes, &["other".to_string()], &[], None, None),
         ""
     );
 
@@ -313,7 +313,7 @@ fn prompt_is_empty_without_relevant_notes_and_bounded_with_many() {
         )
         .unwrap();
     }
-    let prompt = format_for_prompt(&many, &["t".to_string()], None, None);
+    let prompt = format_for_prompt(&many, &["t".to_string()], &[], None, None);
     assert!(prompt.len() <= MAX_PROMPT_NOTES_CHARS + 64);
     assert!(prompt.ends_with("more notes (not shown)"));
 }
@@ -344,12 +344,12 @@ fn prompt_without_a_requested_schema_leaves_out_schema_qualified_notes() {
     .unwrap();
     let tables = ["orders".to_string()];
 
-    let prompt = format_for_prompt(&notes, &tables, None, None);
+    let prompt = format_for_prompt(&notes, &tables, &[], None, None);
     assert!(prompt.contains("unqualified"));
     assert!(!prompt.contains("sales orders"));
     assert!(!prompt.contains("public status"));
 
-    let prompt = format_for_prompt(&notes, &tables, None, Some("sales"));
+    let prompt = format_for_prompt(&notes, &tables, &[], None, Some("sales"));
     assert!(prompt.contains("sales orders"));
     assert!(!prompt.contains("public status"));
 }
@@ -362,7 +362,227 @@ fn prompt_without_a_requested_database_leaves_out_database_qualified_notes() {
     upsert_note(&mut notes, qualified, None, "shop orders".into()).unwrap();
     let tables = ["orders".to_string()];
 
-    assert_eq!(format_for_prompt(&notes, &tables, None, None), "");
-    assert!(format_for_prompt(&notes, &tables, Some("shop"), None).contains("shop orders"));
-    assert_eq!(format_for_prompt(&notes, &tables, Some("crm"), None), "");
+    assert_eq!(format_for_prompt(&notes, &tables, &[], None, None), "");
+    assert!(format_for_prompt(&notes, &tables, &[], Some("shop"), None).contains("shop orders"));
+    assert_eq!(
+        format_for_prompt(&notes, &tables, &[], Some("crm"), None),
+        ""
+    );
+}
+
+#[test]
+fn prompt_includes_qualified_notes_for_other_schemas_and_excludes_unrelated_or_unqualified() {
+    let mut notes = SchemaNotes::default();
+    set_project_note(&mut notes, "Shop connection".into()).unwrap();
+    upsert_note(
+        &mut notes,
+        target(Some("public"), "invoices", Some("amount")),
+        None,
+        "Public invoice amount".into(),
+    )
+    .unwrap();
+    upsert_note(
+        &mut notes,
+        target(Some("sales"), "invoices", Some("amount")),
+        None,
+        "Amounts are in cents".into(),
+    )
+    .unwrap();
+    upsert_note(
+        &mut notes,
+        target(Some("archive"), "invoices", Some("amount")),
+        None,
+        "Archive amount".into(),
+    )
+    .unwrap();
+    upsert_note(
+        &mut notes,
+        target(Some("sales"), "shipments", None),
+        None,
+        "Outside retained set".into(),
+    )
+    .unwrap();
+    upsert_note(
+        &mut notes,
+        target(None, "customers", None),
+        None,
+        "Unqualified current table".into(),
+    )
+    .unwrap();
+    upsert_note(
+        &mut notes,
+        target(None, "invoices", Some("amount")),
+        None,
+        "Unqualified invoice note".into(),
+    )
+    .unwrap();
+
+    let other = [QualifiedTable {
+        schema: "sales",
+        table: "invoices",
+    }];
+
+    // Same-named table in both public and sales: both qualified notes appear,
+    // archive and non-retained tables are excluded, and the project note appears once.
+    let prompt = format_for_prompt(
+        &notes,
+        &["customers".to_string(), "invoices".to_string()],
+        &other,
+        None,
+        Some("public"),
+    );
+    assert_eq!(prompt.matches("\"Shop connection\"").count(), 1);
+    assert!(
+        prompt.contains("- column \"public\".\"invoices\".\"amount\": \"Public invoice amount\"")
+    );
+    assert!(prompt.contains("- column \"sales\".\"invoices\".\"amount\": \"Amounts are in cents\""));
+    assert!(prompt.contains("- table \"customers\": \"Unqualified current table\""));
+    assert!(prompt.contains("- column \"invoices\".\"amount\": \"Unqualified invoice note\""));
+    assert!(!prompt.contains("Archive amount"));
+    assert!(!prompt.contains("Outside retained set"));
+
+    // When `invoices` is only in `sales` (not in `public`), an unqualified note
+    // on `invoices` must not attach to the other-schema relation.
+    let prompt_without_public_invoices = format_for_prompt(
+        &notes,
+        &["customers".to_string()],
+        &other,
+        None,
+        Some("public"),
+    );
+    assert!(prompt_without_public_invoices.contains("\"Amounts are in cents\""));
+    assert!(prompt_without_public_invoices.contains("\"Unqualified current table\""));
+    assert!(!prompt_without_public_invoices.contains("Public invoice amount"));
+    assert!(!prompt_without_public_invoices.contains("Unqualified invoice note"));
+    assert!(!prompt_without_public_invoices.contains("Archive amount"));
+}
+
+#[test]
+fn prompt_scopes_other_schema_notes_by_database() {
+    let mut notes = SchemaNotes::default();
+    let mut db_a_note = target(Some("sales"), "invoices", Some("amount"));
+    db_a_note.database = Some("db_a".into());
+    upsert_note(&mut notes, db_a_note, None, "db_a cents".into()).unwrap();
+
+    let mut db_b_note = target(Some("sales"), "invoices", Some("amount"));
+    db_b_note.database = Some("db_b".into());
+    upsert_note(&mut notes, db_b_note, None, "db_b dollars".into()).unwrap();
+
+    upsert_note(
+        &mut notes,
+        target(Some("sales"), "invoices", None),
+        None,
+        "any db sales invoices".into(),
+    )
+    .unwrap();
+
+    let other = [QualifiedTable {
+        schema: "sales",
+        table: "invoices",
+    }];
+    let tables = ["customers".to_string()];
+
+    let prompt_a = format_for_prompt(&notes, &tables, &other, Some("db_a"), Some("public"));
+    assert!(prompt_a.contains("db_a cents"));
+    assert!(prompt_a.contains("any db sales invoices"));
+    assert!(!prompt_a.contains("db_b dollars"));
+
+    let prompt_b = format_for_prompt(&notes, &tables, &other, Some("db_b"), Some("public"));
+    assert!(prompt_b.contains("db_b dollars"));
+    assert!(prompt_b.contains("any db sales invoices"));
+    assert!(!prompt_b.contains("db_a cents"));
+
+    let prompt_none = format_for_prompt(&notes, &tables, &other, None, Some("public"));
+    assert!(prompt_none.contains("any db sales invoices"));
+    assert!(!prompt_none.contains("db_a cents"));
+    assert!(!prompt_none.contains("db_b dollars"));
+}
+
+#[test]
+fn prompt_without_active_schema_still_includes_explicit_other_schema_notes() {
+    let mut notes = SchemaNotes::default();
+    upsert_note(
+        &mut notes,
+        target(Some("sales"), "invoices", Some("amount")),
+        None,
+        "Sales amount".into(),
+    )
+    .unwrap();
+    upsert_note(
+        &mut notes,
+        target(Some("archive"), "invoices", Some("amount")),
+        None,
+        "Archive amount".into(),
+    )
+    .unwrap();
+    upsert_note(
+        &mut notes,
+        target(None, "invoices", Some("amount")),
+        None,
+        "Unqualified amount".into(),
+    )
+    .unwrap();
+
+    let prompt = format_for_prompt(
+        &notes,
+        &["customers".to_string()],
+        &[QualifiedTable {
+            schema: "sales",
+            table: "invoices",
+        }],
+        None,
+        None,
+    );
+    assert!(prompt.contains("- column \"sales\".\"invoices\".\"amount\": \"Sales amount\""));
+    assert!(!prompt.contains("Archive amount"));
+    assert!(!prompt.contains("Unqualified amount"));
+}
+
+#[test]
+fn prompt_shares_budget_and_truncates_across_current_and_other_schemas() {
+    let mut notes = SchemaNotes::default();
+    set_project_note(&mut notes, "Shared project note".into()).unwrap();
+    for index in 0..35 {
+        upsert_note(
+            &mut notes,
+            target(Some("public"), "orders", Some(&format!("c{index:03}"))),
+            None,
+            "p".repeat(80),
+        )
+        .unwrap();
+        upsert_note(
+            &mut notes,
+            target(Some("sales"), "invoices", Some(&format!("c{index:03}"))),
+            None,
+            "s".repeat(80),
+        )
+        .unwrap();
+    }
+
+    let prompt = format_for_prompt(
+        &notes,
+        &["orders".to_string()],
+        &[QualifiedTable {
+            schema: "sales",
+            table: "invoices",
+        }],
+        None,
+        Some("public"),
+    );
+    assert_eq!(prompt.matches("Local schema notes").count(), 1);
+    assert_eq!(prompt.matches("\"Shared project note\"").count(), 1);
+    assert!(prompt.len() <= MAX_PROMPT_NOTES_CHARS + 64);
+
+    let sales_shown = prompt.matches("- column \"sales\".\"invoices\".").count();
+    let public_shown = prompt.matches("- column \"public\".\"orders\".").count();
+    assert_eq!(sales_shown, 35);
+    assert!(public_shown > 0 && public_shown < 35);
+
+    let last_line = prompt.lines().last().unwrap();
+    let omitted: usize = last_line
+        .strip_prefix("... and ")
+        .and_then(|rest| rest.strip_suffix(" more notes (not shown)"))
+        .and_then(|count| count.parse().ok())
+        .expect("omission footer");
+    assert_eq!(sales_shown + public_shown + omitted, 70);
 }

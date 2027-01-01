@@ -66,6 +66,7 @@ fn enforces_remote_credentials_origins_rate_limits_and_capability_policy() {
             window: Duration::from_secs(60),
             lockout: Duration::from_secs(60),
         },
+        trust_proxy_groups: false,
     };
     let mut insecure_config = config.clone();
     insecure_config.public_origin = "http://tabularis.example.com".to_string();
@@ -167,6 +168,7 @@ fn bounds_the_session_store_without_displacing_live_sessions() {
             max_body_bytes: 1_048_576,
             authorization: AuthorizationLevel::Database,
             rate_limit: LoginRateLimitConfig::default(),
+            trust_proxy_groups: false,
         },
         RemoteAuthentication::proxy("a-proxy-shared-secret-with-32-bytes"),
     )
@@ -698,6 +700,7 @@ async fn password_login_resumes_a_connection_link() {
             max_body_bytes: 1_048_576,
             authorization: AuthorizationLevel::Database,
             rate_limit: LoginRateLimitConfig::default(),
+            trust_proxy_groups: false,
         },
         RemoteAuthentication::password("correct horse battery staple"),
     )
@@ -871,6 +874,7 @@ async fn rejects_non_loopback_binding_without_explicit_remote_authentication() {
         allow_high_risk: false,
         connection_policy: crate::application::ManagedConnectionPolicy::standalone(),
         access_scope: crate::application::AccessScope::Instance,
+        trust_proxy_groups: false,
         server_file_browser_roots: Vec::new(),
         application: test_application(temp.path()),
         events: WebEventBus::default(),
@@ -918,6 +922,7 @@ async fn authenticates_remote_password_and_proxy_requests_with_auditing() {
         max_body_bytes: 1_048_576,
         authorization: AuthorizationLevel::Database,
         rate_limit: LoginRateLimitConfig::default(),
+        trust_proxy_groups: false,
     };
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -3477,6 +3482,7 @@ fn login_client_churn_cannot_clear_an_existing_lockout() {
             max_body_bytes: 1024,
             authorization: AuthorizationLevel::Database,
             rate_limit: LoginRateLimitConfig::default(),
+            trust_proxy_groups: false,
         },
         RemoteAuthentication::password("correct horse battery staple"),
     )
@@ -3519,6 +3525,7 @@ async fn rejects_new_proxy_sessions_at_capacity_without_logging_out_existing_cli
             max_body_bytes: 1024,
             authorization: AuthorizationLevel::Database,
             rate_limit: LoginRateLimitConfig::default(),
+            trust_proxy_groups: false,
         },
         RemoteAuthentication::proxy(secret),
     )

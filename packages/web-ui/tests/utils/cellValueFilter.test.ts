@@ -426,6 +426,12 @@ describe('cellValueFilter', () => {
             }
         });
 
+        it('does not offer the LIKE operators for a value that is not text in a text column', () => {
+            expect(getCellValueFilterOperators('abc', {columnType: 'text', isText: false})).toEqual(
+                ['=', '<>'],
+            );
+        });
+
         it('does not offer the LIKE operators for an empty string', () => {
             expect(getCellValueFilterOperators('', {columnType: 'text'})).toEqual(['=', '<>']);
         });

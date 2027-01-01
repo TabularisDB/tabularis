@@ -278,15 +278,16 @@ pub async fn import_with_runtime(
 
     let resolved = runtime.clone();
     let connection_id = req.connection_id.clone();
-    let (_, mut params) = tokio::task::spawn_blocking(move || {
-        crate::application::connections::resolve_saved_connection_params(
-            &resolved,
-            session_id,
-            &connection_id,
-        )
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    let (_, mut params) =
+        crate::application::access_control::spawn_blocking_in_tenant_scope(move || {
+            crate::application::connections::resolve_saved_connection_params(
+                &resolved,
+                session_id,
+                &connection_id,
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())??;
     // The blocking thread does not see the window scope.
     let saved_read_only = params.read_only;
     crate::application::read_only::apply_active_unlock(runtime, &req.connection_id, &mut params);

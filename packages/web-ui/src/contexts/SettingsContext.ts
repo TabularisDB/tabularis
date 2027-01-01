@@ -78,6 +78,8 @@ export interface Settings {
     resultZebraStripes?: boolean;
     /** Result grid row density: "comfortable" (default, 35 px rows) or "compact" (shorter rows that follow the font size). */
     resultGridDensity?: ResultGridDensity;
+    /** Where the row count, pagination and edit toolbars of a result sit: above the grid ("top", default) or below it ("bottom"). */
+    resultToolbarPosition?: 'top' | 'bottom';
     /** Where the editor's open tabs sit: along the top ("horizontal") or down the left ("vertical"). Default: "horizontal". */
     tabLayout?: 'horizontal' | 'vertical';
     /** Show a thick bar in the active connection's color along the bottom of the window. Default: false. */
@@ -198,6 +200,7 @@ export interface Settings {
     mcpDisabledDefault?: boolean;
     mcpDisabledConnections?: string[];
     mcpAllowedConnections?: string[];
+    cliAllowedConnections?: string[];
     mcpApprovalMode?: 'off' | 'writes_only' | 'all';
     mcpApprovalTimeoutSeconds?: number;
     mcpPreflightExplain?: boolean;
@@ -274,6 +277,8 @@ export interface SettingsContextType {
      * updating local state only after persistence succeeds and rejecting on failure. */
     updateSettings: (patch: Partial<Settings>) => Promise<void>;
     isLoading: boolean;
+    /** True only after the saved settings loaded successfully from the backend. */
+    settingsLoaded: boolean;
     isLanguageReady: boolean;
     isLanguageSettled: boolean;
 }
@@ -292,6 +297,7 @@ export const DEFAULT_SETTINGS: Settings = {
     stickyColumnHeaders: true,
     resultZebraStripes: false,
     resultGridDensity: 'comfortable',
+    resultToolbarPosition: 'top',
     tabLayout: 'horizontal',
     connectionColorBar: false,
     christmasMode: true,
@@ -365,6 +371,7 @@ export const DEFAULT_SETTINGS: Settings = {
     mcpDisabledDefault: false,
     mcpDisabledConnections: [],
     mcpAllowedConnections: [],
+    cliAllowedConnections: [],
     mcpApprovalMode: 'writes_only',
     mcpApprovalTimeoutSeconds: 120,
     mcpPreflightExplain: true,

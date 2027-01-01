@@ -579,6 +579,23 @@ describe('SettingsProvider', () => {
         expect(result.current.settings.aiEnabled).toBe(false);
     });
 
+    it.each([null, undefined])(
+        'normalizes a missing CLI allow-list (%s) to an empty array',
+        async (saved) => {
+            vi.mocked(invoke).mockImplementation((cmd: string) =>
+                Promise.resolve(cmd === 'get_config' ? {cliAllowedConnections: saved} : undefined),
+            );
+            const {result} = renderHook(() => useSettings(), {
+                wrapper: ({children}: {children: React.ReactNode}) =>
+                    React.createElement(SettingsProvider, null, children),
+            });
+
+            await waitFor(() => expect(result.current.isLoading).toBe(false));
+            expect(Array.isArray(result.current.settings.cliAllowedConnections)).toBe(true);
+            expect(result.current.settings.cliAllowedConnections).toEqual([]);
+        },
+    );
+
     it('should auto-detect AI provider when aiEnabled but provider not set', async () => {
         vi.mocked(invoke).mockImplementation((cmd: string, args?: any) => {
             if (cmd === 'get_config') {
@@ -1055,5 +1072,27 @@ describe('SettingsProvider', () => {
             });
             expect(result.current.settings.fontFamily).toBe('Hack');
         });
+    });
+    it('exposes settingsLoaded only after the initial config loads', async () => {
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(SettingsProvider, null, children);
+        const {result} = renderHook(() => useSettings(), {wrapper});
+
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+        expect(result.current.settingsLoaded).toBe(true);
+    });
+
+    it('leaves settingsLoaded false when the initial config load fails', async () => {
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+        vi.mocked(invoke).mockImplementation((cmd: string) =>
+            cmd === 'get_config' ? Promise.reject(new Error('offline')) : Promise.resolve({}),
+        );
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(SettingsProvider, null, children);
+        const {result} = renderHook(() => useSettings(), {wrapper});
+
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+        expect(result.current.settingsLoaded).toBe(false);
+        consoleError.mockRestore();
     });
 });

@@ -58,6 +58,8 @@ export const CONTRAST_PAIRS: ContrastPair[] = [
     ...pairs(['text.primary'], ['bg.tooltip', 'surface.tertiary'], TEXT_CONTRAST),
     ...pairs(['text.accent'], ['bg.base', 'bg.elevated', 'surface.secondary'], TEXT_CONTRAST),
     ...pairs(['text.inverse'], ['accent.primary'], TEXT_CONTRAST),
+    // Hovered Stop icon in the SQL chat composer (the resting 10% tint is covered below).
+    ...pairs(['accent.error'], ['tint:accent.error/15@bg.base'], UI_CONTRAST),
     ...ACCENT_TONES.flatMap((tone) =>
         pairs([`onAccent:accent.${tone}`], [`accent.${tone}`], TEXT_CONTRAST),
     ),

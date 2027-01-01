@@ -56,6 +56,7 @@ import type {
     AiExplainRequest,
     AiGenerateRequest,
     AiInlineRequest,
+    SchemaReference,
     AiKeyStatus,
     AiNameRequest,
     AiNotebookExport,
@@ -1703,7 +1704,12 @@ export interface CommandMap {
         AiProviderModels,
         'sensitive'
     >;
-    generate_ai_query: CommandDefinition<{req: AiGenerateRequest}, string, 'sensitive'>;
+    generate_ai_query: CommandDefinition<
+        {req: AiGenerateRequest; requestId?: string},
+        string,
+        'sensitive'
+    >;
+    cancel_ai_generation: CommandDefinition<{requestId: string}, void, 'sensitive'>;
     complete_ai_inline: CommandDefinition<{req: AiInlineRequest}, string, 'sensitive'>;
     cancel_ai_inline: CommandDefinition<{requestId: string}, void, 'sensitive'>;
     explain_ai_query: CommandDefinition<{req: AiExplainRequest}, string, 'sensitive'>;
@@ -1712,7 +1718,11 @@ export interface CommandMap {
     generate_cell_name: CommandDefinition<{req: AiNameRequest}, string, 'sensitive'>;
     generate_tab_rename: CommandDefinition<{req: AiNameRequest}, string, 'sensitive'>;
     suggest_table_name: CommandDefinition<{req: AiTableNameRequest}, string, 'sensitive'>;
-    get_ai_schema_context: CommandDefinition<MetadataRequest, string, 'database'>;
+    get_ai_schema_context: CommandDefinition<
+        MetadataRequest & {references?: SchemaReference[]},
+        string,
+        'database'
+    >;
     get_ai_activity: CommandDefinition<
         {filter?: AiEventFilter} | undefined,
         AiActivityEvent[],
@@ -1732,6 +1742,11 @@ export interface CommandMap {
 
     get_config: CommandDefinition<undefined, PersistedConfig, 'local-admin'>;
     save_config: CommandDefinition<{config: PersistedConfig}, void, 'local-admin'>;
+    set_cli_connection_access: CommandDefinition<
+        {connectionId: string; allowed: boolean},
+        string[],
+        'local-admin'
+    >;
     get_config_json: CommandDefinition<undefined, string, 'local-admin'>;
     save_config_json: CommandDefinition<{json: string}, void, 'local-admin'>;
 

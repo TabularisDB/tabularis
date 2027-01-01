@@ -116,6 +116,9 @@ pub struct AppConfig {
     /// Data grid row density: `"comfortable"` (35 px rows) or `"compact"`
     /// (shorter rows that follow the font size). Default: `"comfortable"`.
     pub result_grid_density: Option<String>,
+    /// Where the toolbars of a query result sit: `"top"` (above the grid) or
+    /// `"bottom"` (below it). Default: `"top"`.
+    pub result_toolbar_position: Option<String>,
     /// Where the editor's open tabs sit: `"horizontal"` (along the top) or
     /// `"vertical"` (down the left). Default: `"horizontal"`.
     pub tab_layout: Option<String>,
@@ -304,6 +307,12 @@ pub struct AppConfig {
     /// Opt-in list used when `mcp_disabled_default` is `true`: only listed
     /// connections are exposed and allowed in MCP.
     pub mcp_allowed_connections: Option<Vec<String>>,
+
+    // ----- CLI Connection Access -----
+    /// Connection ids the local CLI may use. CLI access is opt-in per
+    /// connection and is independent of MCP access. Missing or empty means
+    /// every connection is hidden from the CLI. Default: no connections.
+    pub cli_allowed_connections: Option<Vec<String>>,
 
     // ----- MCP Approval Gate -----
     /// `"off"` | `"writes_only"` | `"all"`. Default: `"writes_only"`.
@@ -560,6 +569,18 @@ pub fn is_connection_mcp_enabled(config: &AppConfig, connection_id: &str) -> boo
             .map(|v| v.iter().any(|s| s == connection_id))
             .unwrap_or(false)
     }
+}
+
+/// True when `connection_id` is enabled for the local CLI.
+///
+/// Unlike MCP access there is no default-allow mode: CLI access is opt-in per
+/// connection, so an absent list means no connection is visible.
+pub fn is_connection_cli_enabled(config: &AppConfig, connection_id: &str) -> bool {
+    config
+        .cli_allowed_connections
+        .as_ref()
+        .map(|v| v.iter().any(|s| s == connection_id))
+        .unwrap_or(false)
 }
 
 /// Composes the config-storage key for per-connection schema selection/
@@ -1095,6 +1116,38 @@ mod tests {
         assert!(is_connection_mcp_enabled(&config, "staging"));
         assert!(!is_connection_mcp_enabled(&config, "prod"));
         assert!(!is_connection_mcp_enabled(&config, "other"));
+    }
+
+    #[test]
+    fn is_connection_cli_enabled_is_off_by_default() {
+        let config = AppConfig::default();
+        assert!(!is_connection_cli_enabled(&config, "c1"));
+    }
+
+    #[test]
+    fn is_connection_cli_enabled_requires_exact_allow_listed_id() {
+        let mut config = AppConfig::default();
+        config.cli_allowed_connections = Some(vec!["staging".into()]);
+        assert!(is_connection_cli_enabled(&config, "staging"));
+        assert!(!is_connection_cli_enabled(&config, "prod"));
+        assert!(!is_connection_cli_enabled(&config, "staging "));
+    }
+
+    #[test]
+    fn cli_allowed_connections_round_trips_through_config_json() {
+        let mut config = AppConfig::default();
+        config.cli_allowed_connections = Some(vec!["staging".into()]);
+        let json = serde_json::to_value(&config).unwrap();
+        assert_eq!(
+            json["cliAllowedConnections"],
+            serde_json::json!(["staging"])
+        );
+        assert_eq!(
+            serde_json::from_value::<AppConfig>(json)
+                .unwrap()
+                .cli_allowed_connections,
+            Some(vec!["staging".to_string()])
+        );
     }
 
     #[test]

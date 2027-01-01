@@ -704,6 +704,41 @@ async fn keyless_rows_match_full_precision_real_values_from_json() {
 }
 
 #[tokio::test]
+async fn long_codes_with_leading_zeros_stay_text() {
+    let (params, _file) = setup_test_db().await;
+    let pool = SqlitePoolOptions::new()
+        .connect_with(SqliteConnectOptions::new().filename(params.database.primary()))
+        .await
+        .expect("connect to test DB");
+    sqlx::query("CREATE TABLE parcels (code TEXT PRIMARY KEY, old_code TEXT)")
+        .execute(&pool)
+        .await
+        .expect("create parcels");
+
+    let code = "012345678901234567";
+    let row = HashMap::from([("code".to_string(), serde_json::json!(code))]);
+    super::insert_record(&params, "parcels", row.clone(), 1024)
+        .await
+        .expect("insert parcel");
+    super::update_record(
+        &params,
+        "parcels",
+        &row,
+        "old_code",
+        serde_json::json!(code),
+        1024,
+    )
+    .await
+    .expect("update parcel");
+
+    let stored: Vec<(String, String)> = sqlx::query_as("SELECT code, old_code FROM parcels")
+        .fetch_all(&pool)
+        .await
+        .expect("read parcels");
+    assert_eq!(stored, vec![(code.to_string(), code.to_string())]);
+}
+
+#[tokio::test]
 async fn keyless_rows_match_infinite_real_values_and_the_same_word_as_text() {
     let (params, _file) = setup_test_db().await;
     let path = params.database.primary().to_string();
@@ -1910,4 +1945,79 @@ async fn json_objects_and_arrays_are_saved_as_text() {
     let stored: String = sqlx::query_scalar(read).fetch_one(&pool).await.unwrap();
     assert_eq!(stored, r#"[1,"two"]"#);
     pool.close().await;
+}
+
+/// A query that matches no rows still reports its column names, also on a page
+/// past the end and for repeated names (#2058).
+#[tokio::test]
+async fn empty_result_keeps_column_names() {
+    let (params, _file) = setup_test_db().await;
+    for (sql, limit, page, columns) in [
+        (
+            "SELECT id, name FROM users WHERE id = 0",
+            None,
+            1,
+            vec!["id", "name"],
+        ),
+        (
+            "SELECT id, name FROM users WHERE false",
+            Some(100),
+            1,
+            vec!["id", "name"],
+        ),
+        (
+            "SELECT id, name FROM users",
+            Some(100),
+            5,
+            vec!["id", "name"],
+        ),
+        (
+            "SELECT * FROM users LIMIT 1+1",
+            Some(100),
+            5,
+            vec!["id", "name"],
+        ),
+        (
+            "SELECT 1 AS id, 2 AS id WHERE 1 = 0",
+            None,
+            1,
+            vec!["id", "id"],
+        ),
+    ] {
+        let result = super::execute_query(&params, sql, limit, page)
+            .await
+            .expect("query runs");
+        assert!(result.rows.is_empty(), "{sql}");
+        assert_eq!(result.columns, columns, "{sql}");
+    }
+}
+
+/// On one connection, the same empty query reports the columns after an
+/// `ALTER TABLE`, not the names cached when it first ran. Reading the names
+/// does not run a write again.
+#[tokio::test]
+async fn empty_result_columns_follow_schema_changes() {
+    let (params, _file) = setup_test_db().await;
+    let queries = [
+        "CREATE TABLE s (a INTEGER)",
+        "SELECT * FROM s",
+        "ALTER TABLE s ADD COLUMN b INTEGER",
+        "SELECT * FROM s",
+        "ALTER TABLE s RENAME COLUMN a TO c",
+        "SELECT * FROM s",
+        "WITH one AS (SELECT 1) INSERT INTO s (c) SELECT * FROM one",
+        "SELECT COUNT(*) AS n FROM s",
+    ]
+    .map(String::from);
+
+    let results = super::execute_batch(&params, &queries, Some(100), 1, None)
+        .await
+        .expect("batch runs");
+
+    let columns = |i: usize| results[i].result.as_ref().expect("result").columns.clone();
+    assert_eq!(columns(1), ["a"]);
+    assert_eq!(columns(3), ["a", "b"]);
+    assert_eq!(columns(5), ["c", "b"]);
+    let count = &results[7].result.as_ref().expect("count").rows[0][0];
+    assert_eq!(count, &serde_json::json!(1));
 }
