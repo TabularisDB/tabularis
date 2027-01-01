@@ -3,11 +3,13 @@ import {GripHorizontal, X} from 'lucide-react';
 import {useTranslation} from 'react-i18next';
 import clsx from 'clsx';
 import {PanelDatabaseProvider} from './PanelDatabaseProvider';
+import {ActiveTabPath} from './TitleBarParts';
 import {EditorProvider} from '@/contexts/EditorProvider';
 import {Editor} from '@/pages/Editor';
 import {useConnectionLayoutContext} from '@/hooks/useConnectionLayoutContext';
 import {useDatabase} from '@/hooks/useDatabase';
 import {useDrivers} from '@/hooks/useDrivers';
+import {useOverlayTitleBar} from '@/hooks/useOverlayTitleBar';
 import {getConnectionAccent} from '@/utils/driverUI';
 import {
     computeLayoutGeometry,
@@ -49,6 +51,7 @@ export const SplitPaneLayout = ({layout, connectionIds}: SplitView) => {
     const {switchConnection, connectionDataMap, connections} = useDatabase();
     const {allDrivers} = useDrivers();
     const {t} = useTranslation();
+    const overlayTitleBar = useOverlayTitleBar();
 
     const [draggedPanelId, setDraggedPanelId] = useState<string | null>(null);
     const [dropTarget, setDropTarget] = useState<{connId: string; edge: SplitEdge} | null>(null);
@@ -227,57 +230,63 @@ export const SplitPaneLayout = ({layout, connectionIds}: SplitView) => {
                             />
                         )}
 
-                        {/* Panel header — same accent wash as the editor tab bar below,
+                        <PanelDatabaseProvider connectionId={connId}>
+                            <EditorProvider>
+                                {/* Panel header — same accent wash as the editor tab bar below,
                 with the connection's accent color for the title text. */}
-                        <div
-                            className="flex items-center justify-between h-7 px-3 border-b shrink-0 transition-colors"
-                            style={{
-                                backgroundImage: isActivePanel
-                                    ? `linear-gradient(${accent}30, ${accent}20)`
-                                    : `linear-gradient(${accent}18, ${accent}10)`,
-                                borderBottomColor: `${accent}${isActivePanel ? '50' : '26'}`,
-                            }}
-                        >
-                            <div className="flex items-center gap-1.5 min-w-0">
                                 <div
-                                    // Mouse-only drag grip; hidden from assistive tech since it cannot be operated from the keyboard.
-                                    aria-hidden="true"
-                                    onMouseDown={(e) =>
-                                        startPanelMove(
-                                            connId,
-                                            connectionDataMap[connId]?.connectionName ?? connId,
-                                            e,
-                                        )
-                                    }
-                                    className="shrink-0 cursor-grab active:cursor-grabbing text-muted hover:text-primary"
-                                    title={t('sidebar.movePanel')}
+                                    className="flex items-center justify-between h-7 px-3 border-b shrink-0 transition-colors"
+                                    style={{
+                                        backgroundImage: isActivePanel
+                                            ? `linear-gradient(${accent}30, ${accent}20)`
+                                            : `linear-gradient(${accent}18, ${accent}10)`,
+                                        borderBottomColor: `${accent}${isActivePanel ? '50' : '26'}`,
+                                    }}
                                 >
-                                    <GripHorizontal size={12} />
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                        <div
+                                            // Mouse-only drag grip; hidden from assistive tech since it cannot be operated from the keyboard.
+                                            aria-hidden="true"
+                                            onMouseDown={(e) =>
+                                                startPanelMove(
+                                                    connId,
+                                                    connectionDataMap[connId]?.connectionName ??
+                                                        connId,
+                                                    e,
+                                                )
+                                            }
+                                            className="shrink-0 cursor-grab active:cursor-grabbing text-muted hover:text-primary"
+                                            title={t('sidebar.movePanel')}
+                                        >
+                                            <GripHorizontal size={12} />
+                                        </div>
+                                        <span
+                                            className="text-xs truncate transition-colors"
+                                            style={{
+                                                color: `${accent}${isActivePanel ? 'ff' : 'b3'}`,
+                                            }}
+                                        >
+                                            {connectionDataMap[connId]?.connectionName ?? connId}
+                                        </span>
+                                        {overlayTitleBar.enabled && (
+                                            <ActiveTabPath showConnection={false} />
+                                        )}
+                                    </div>
+                                    <button
+                                        onClick={() => handleClosePanel(connId)}
+                                        className="ml-2 p-0.5 rounded text-muted hover:text-primary hover:bg-surface-secondary transition-colors shrink-0"
+                                        title={t('sidebar.closePanel')}
+                                    >
+                                        <X size={12} />
+                                    </button>
                                 </div>
-                                <span
-                                    className="text-xs truncate transition-colors"
-                                    style={{color: `${accent}${isActivePanel ? 'ff' : 'b3'}`}}
-                                >
-                                    {connectionDataMap[connId]?.connectionName ?? connId}
-                                </span>
-                            </div>
-                            <button
-                                onClick={() => handleClosePanel(connId)}
-                                className="ml-2 p-0.5 rounded text-muted hover:text-primary hover:bg-surface-secondary transition-colors shrink-0"
-                                title={t('sidebar.closePanel')}
-                            >
-                                <X size={12} />
-                            </button>
-                        </div>
 
-                        {/* Editor */}
-                        <div className="flex-1 overflow-hidden min-h-0">
-                            <PanelDatabaseProvider connectionId={connId}>
-                                <EditorProvider>
+                                {/* Editor */}
+                                <div className="flex-1 overflow-hidden min-h-0">
                                     <Editor commandScopeId={connId} />
-                                </EditorProvider>
-                            </PanelDatabaseProvider>
-                        </div>
+                                </div>
+                            </EditorProvider>
+                        </PanelDatabaseProvider>
                     </div>
                 );
             })}

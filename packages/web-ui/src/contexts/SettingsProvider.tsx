@@ -11,6 +11,7 @@ import {
     getFontCSS,
 } from '@/utils/settings';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
+import {detectPlatformEnvironment} from '@/platform/environment';
 import {resolveAutoLanguage} from '@/i18n/language';
 import {useTheme} from '@/hooks/useTheme';
 
@@ -326,6 +327,39 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
             cleanup?.();
         };
     }, [client]);
+
+    // The backend restyles the title bar of every window, so each page has to follow.
+    useEffect(() => {
+        if (isLoading || detectPlatformEnvironment() !== 'tauri') return;
+        let latestRefresh = 0;
+        const refresh = () => {
+            const current = ++latestRefresh;
+            return client
+                .call('get_config', undefined)
+                .then(({windowDecorations, overlayTitleBar, titleBarItems}) => {
+                    if (current !== latestRefresh) return; // a newer read is on its way
+                    setSettings((prev) => ({
+                        ...prev,
+                        windowDecorations,
+                        overlayTitleBar,
+                        titleBarItems,
+                    }));
+                })
+                .catch((error: unknown) =>
+                    console.error('Failed to refresh title bar settings:', error),
+                );
+        };
+        const subscription = client.subscribe('tabularis://title-bar-changed', refresh);
+        // Read once more: a change since the startup read had no listener here yet.
+        subscription
+            .then(refresh)
+            .catch((error: unknown) =>
+                console.warn('Failed to subscribe to tabularis://title-bar-changed:', error),
+            );
+        return () => {
+            subscription.then((unsubscribe) => unsubscribe()).catch(() => {});
+        };
+    }, [client, isLoading]);
 
     // Update i18n when language changes
     useEffect(() => {

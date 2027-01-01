@@ -71,3 +71,30 @@ fn decoration_modes_use_camel_case_config_values() {
         "\"alwaysHide\""
     );
 }
+
+#[test]
+fn title_bar_is_merged_only_on_macos_when_enabled_and_shown() {
+    let config = |overlay, decorations| AppConfig {
+        overlay_title_bar: overlay,
+        window_decorations: decorations,
+        ..AppConfig::default()
+    };
+    assert!(!overlay_title_bar_enabled(&config(None, None)));
+    assert!(!overlay_title_bar_enabled(&config(Some(false), None)));
+    assert_eq!(
+        overlay_title_bar_enabled(&config(Some(true), None)),
+        cfg!(target_os = "macos")
+    );
+    assert!(!overlay_title_bar_enabled(&config(
+        Some(true),
+        Some(WindowDecorationsMode::AlwaysHide)
+    )));
+}
+
+#[test]
+fn only_main_layout_windows_merge_their_title_bar() {
+    assert!(shows_main_layout("main"));
+    assert!(shows_main_layout("connection-window-1"));
+    assert!(!shows_main_layout("task-manager"));
+    assert!(!shows_main_layout("results-window-1"));
+}

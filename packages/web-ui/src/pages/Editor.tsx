@@ -284,6 +284,8 @@ import {getConnectionAccent} from '@/utils/driverUI';
 import {resolveTabLayout} from '@/utils/tabLayout';
 import {useSavedQueries} from '@/hooks/useSavedQueries';
 import {useQueryHistory} from '@/hooks/useQueryHistory';
+import {ActiveTabPath} from '@/components/layout/TitleBarParts';
+import {useOverlayTitleBar} from '@/hooks/useOverlayTitleBar';
 import {useSettings} from '@/hooks/useSettings';
 import {refreshConnectionTransactions, useTabTransactions} from '@/hooks/useTabTransactions';
 import {useTabTransactionMode} from '@/hooks/useTabTransactionMode';
@@ -514,6 +516,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const {allDrivers} = useDrivers();
     const {explorerConnectionId} = useConnectionLayoutContext();
     const {settings} = useSettings();
+    const overlayTitleBar = useOverlayTitleBar();
     const {saveQuery} = useSavedQueries();
     const {addEntry: addHistoryEntry} = useQueryHistory();
     const {
@@ -7377,6 +7380,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // connection color when present, falling back to the default blue otherwise.
     const tabAccentColor = tabBarAccent ?? 'var(--accent-primary)';
     const tabTint = (percent: number) => tint(tabAccentColor, percent);
+    // Visible only when the sidebar has no room for it; a split pane has it in its header.
+    const showsTabPath = overlayTitleBar.enabled && commandScopeId === undefined;
 
     return (
         <div
@@ -7427,7 +7432,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         </button>
                     </>
                 )}
+                {/* No room beside vertical tabs, so it gets a row above them, level with the title bar. */}
+                {showsTabPath && verticalTabs && (
+                    <ActiveTabPath className="order-first h-title-bar shrink-0 border-b border-default px-3 leading-(--spacing-title-bar) empty:hidden group-has-[[data-sidebar-path]]/layout:hidden" />
+                )}
                 <div
+                    {...(verticalTabs ? undefined : overlayTitleBar.dragRegion)}
                     ref={tabScrollRef}
                     onScroll={updateScrollArrows}
                     onDragOver={handleTabsContainerDragOver}
@@ -7663,6 +7673,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 backgroundColor: tabAccentColor,
                             }}
                         />
+                    )}
+                    {showsTabPath && !verticalTabs && (
+                        <ActiveTabPath className="flex-1 self-center px-3 text-center group-has-[[data-sidebar-path]]/layout:hidden" />
                     )}
                 </div>
                 {/* Beside the tabs when horizontal, a row above them when vertical. */}

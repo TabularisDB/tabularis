@@ -260,6 +260,12 @@ pub struct AppConfig {
     /// Controls native window decorations. Automatic hides them for recognized
     /// tiling window managers and keeps them on other desktop environments.
     pub window_decorations: Option<WindowDecorationsMode>,
+    /// macOS only: draw the app's own content behind the window buttons instead
+    /// of below a separate title bar. Default: false.
+    pub overlay_title_bar: Option<bool>,
+    /// What the merged title bar shows (`logo`, `connection`, `database`, `schema`,
+    /// `table`). Default: everything.
+    pub title_bar_items: Option<Vec<String>>,
     /// IANA timezone name (e.g. `Asia/Tokyo`) used to render timestamps in the
     /// UI and exports. `None` or `"auto"` follows the OS local timezone.
     pub display_timezone: Option<String>,

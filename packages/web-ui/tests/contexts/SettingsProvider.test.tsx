@@ -2,7 +2,7 @@ import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
 import {renderHook, waitFor, act} from '@testing-library/react';
 import {SettingsProvider} from '@/contexts/SettingsProvider';
 import {useSettings} from '@/hooks/useSettings';
-import {invoke} from '@tauri-apps/api/core';
+import {invoke, isTauri} from '@tauri-apps/api/core';
 import {listen, type EventCallback} from '@tauri-apps/api/event';
 import React from 'react';
 import type {Settings} from '@/contexts/SettingsContext';
@@ -887,6 +887,99 @@ describe('SettingsProvider', () => {
         expect(consoleErrorSpy).toHaveBeenCalled();
 
         consoleErrorSpy.mockRestore();
+    });
+
+    it('follows title bar settings changed in another window', async () => {
+        vi.mocked(isTauri).mockReturnValue(true);
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(SettingsProvider, null, children);
+        const {result} = renderHook(() => useSettings(), {wrapper});
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+        const saved = {
+            windowDecorations: 'automatic',
+            overlayTitleBar: true,
+            titleBarItems: ['table'],
+        };
+        vi.mocked(invoke).mockImplementation((cmd: string) =>
+            cmd === 'get_config'
+                ? Promise.resolve({...saved, fontFamily: 'Hack'})
+                : Promise.reject(new Error(`Unexpected command: ${cmd}`)),
+        );
+        const {fontFamily} = result.current.settings;
+        act(() => {
+            eventHandlers['tabularis://title-bar-changed']({
+                event: 'tabularis://title-bar-changed',
+                id: 1,
+                payload: null,
+            });
+        });
+
+        await waitFor(() => expect(result.current.settings).toMatchObject(saved));
+        expect(result.current.settings.fontFamily).toBe(fontFamily);
+        expect(invoke).not.toHaveBeenCalledWith('save_config', expect.anything());
+    });
+
+    it('catches a title bar change made before it was listening', async () => {
+        vi.mocked(isTauri).mockReturnValue(true);
+        let saved = {overlayTitleBar: false};
+        vi.mocked(invoke).mockImplementation((cmd: string) =>
+            cmd === 'get_config'
+                ? Promise.resolve(saved)
+                : Promise.reject(new Error(`Unexpected command: ${cmd}`)),
+        );
+        vi.mocked(listen).mockImplementation((event) => {
+            // Another window saves while this listener is still being registered.
+            if (event === 'tabularis://title-bar-changed') saved = {overlayTitleBar: true};
+            return Promise.resolve(() => {});
+        });
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(SettingsProvider, null, children);
+        const {result} = renderHook(() => useSettings(), {wrapper});
+
+        await waitFor(() => expect(result.current.settings.overlayTitleBar).toBe(true));
+    });
+
+    it('does not follow the title bar outside the desktop app', async () => {
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(SettingsProvider, null, children);
+        const {result} = renderHook(() => useSettings(), {wrapper});
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+        expect(eventHandlers).not.toHaveProperty(['tabularis://title-bar-changed']);
+        expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'get_config')).toHaveLength(
+            1,
+        );
+    });
+
+    it('ignores an older title bar read that finishes last', async () => {
+        vi.mocked(isTauri).mockReturnValue(true);
+        const reads: ((config: Partial<Settings>) => void)[] = [];
+        vi.mocked(invoke).mockResolvedValueOnce({overlayTitleBar: false});
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(SettingsProvider, null, children);
+        vi.mocked(listen).mockImplementation((event, handler) => {
+            eventHandlers[event as string] = handler as EventCallback<unknown>;
+            if (event === 'tabularis://title-bar-changed')
+                vi.mocked(invoke).mockImplementation((cmd: string) =>
+                    cmd === 'get_config'
+                        ? new Promise((resolve) => reads.push(resolve))
+                        : Promise.reject(new Error(`Unexpected command: ${cmd}`)),
+                );
+            return Promise.resolve(() => {});
+        });
+        const {result} = renderHook(() => useSettings(), {wrapper});
+        await waitFor(() => expect(reads).toHaveLength(1));
+        eventHandlers['tabularis://title-bar-changed']({
+            event: 'tabularis://title-bar-changed',
+            id: 1,
+            payload: null,
+        });
+        expect(reads).toHaveLength(2);
+
+        await act(async () => reads[1]({overlayTitleBar: true}));
+        await act(async () => reads[0]({overlayTitleBar: false}));
+        expect(result.current.settings.overlayTitleBar).toBe(true);
     });
 
     describe('tabularis://plugin-activated', () => {
