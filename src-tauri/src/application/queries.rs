@@ -484,6 +484,7 @@ pub async fn run_single_query(
     let database_hint = database.clone();
     let (driver, params, _admitted) =
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
+    let driver_id = params.driver.clone();
 
     super::read_only::validate_session_query(
         driver.as_ref(),
@@ -611,7 +612,7 @@ pub async fn run_single_query(
     }
 
     match result {
-        Ok(Ok((query_result, in_transaction))) => {
+        Ok(Ok((mut query_result, in_transaction))) => {
             // `COMMIT AND CHAIN` leaves a transaction open, so the boundary is
             // passed on: what the tab held was committed and is visible now.
             let tab_key = tab_session.as_ref().map(|session| session.key());
@@ -632,6 +633,7 @@ pub async fn run_single_query(
                 change,
                 schema,
             );
+            super::frontend_json::prepare_result(&driver_id, &mut query_result);
             enforce_response_size(policy, &query_result)?;
             log::info!(
                 "Query executed successfully, returned {} rows",
@@ -796,8 +798,10 @@ pub async fn execute_query_batch(
     let progress: Option<Arc<BatchProgressFn>> = batch_id.map(|batch_id| {
         let events = runtime.events.clone();
         let session_id = scope.session_id;
+        let driver_id = driver_id.clone();
         Arc::new(move |index, statement: &BatchStatementResult| {
-            if enforce_response_size(policy, statement).is_err() {
+            let statement = super::frontend_json::prepared_statement(&driver_id, statement);
+            if enforce_response_size(policy, &statement).is_err() {
                 return;
             }
             let payload = serde_json::json!({
@@ -891,7 +895,7 @@ pub async fn execute_query_batch(
     }
 
     match result {
-        Ok(Ok((batch_results, in_transaction))) => {
+        Ok(Ok((mut batch_results, in_transaction))) => {
             // One event per batch: a statement counts when it ran without error.
             let ran = |flags: &[bool], index: usize| {
                 flags.get(index).copied().unwrap_or(false)
@@ -933,6 +937,9 @@ pub async fn execute_query_batch(
                 change,
                 schema,
             );
+            for result in batch_results.iter_mut().filter_map(|s| s.result.as_mut()) {
+                super::frontend_json::prepare_result(&driver_id, result);
+            }
             enforce_response_size(policy, &batch_results)?;
             let mut noted_missing = std::collections::HashSet::new();
             for (dropped, statement) in dropped_per_statement.iter().zip(&batch_results) {
