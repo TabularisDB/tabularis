@@ -52,6 +52,7 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
     const themeFontFamily = currentTheme.typography.fontFamily.base;
     const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
     const [isLoading, setIsLoading] = useState(true);
+    const [settingsLoaded, setSettingsLoaded] = useState(false);
     const [languageState, setLanguageState] = useState<LanguageState>({
         language: null,
         ready: false,
@@ -215,6 +216,7 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
                     requestedLanguageRef.current = finalSettings.language;
                 }
 
+                setSettingsLoaded(true);
                 setSettings(finalSettings);
                 // Discovery can perform network requests. Publish persisted settings first,
                 // and never overwrite a selection made while discovery was in flight.
@@ -491,6 +493,7 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
                 updateSetting,
                 updateSettings,
                 isLoading,
+                settingsLoaded,
                 isLanguageReady,
                 isLanguageSettled,
             }}

@@ -25,7 +25,7 @@ export function McpSafetySection() {
     const {showAlert} = useAlert();
     const showAlertRef = useRef(showAlert);
     const {t} = useTranslation();
-    const {settings, updateSetting} = useSettings();
+    const {settings, updateSetting, settingsLoaded = true} = useSettings();
     const [connections, setConnections] = useState<ConnectionItem[]>([]);
     const [connectionsError, setConnectionsError] = useState<string | null>(null);
     const [savingAccess, setSavingAccess] = useState(false);
@@ -97,13 +97,18 @@ export function McpSafetySection() {
     };
 
     const toggleCliConnectionAccess = async (id: string) => {
-        if (savingCliAccess) return;
-        const next = toggleConnectionOverride(cliAllowedList, id);
+        if (savingCliAccess || !settingsLoaded) return;
+        const allowed = !cliAllowedList.includes(id);
         setSavingCliAccess(true);
         try {
             // Persist first: updateSetting catches save failures, which would
             // leave the checkbox showing access the CLI does not actually have.
-            await client.call('save_config', {config: {cliAllowedConnections: next}});
+            // The backend reads the current list under its write lock, so a
+            // stale window cannot restore a grant revoked in another window.
+            const next = await client.call('set_cli_connection_access', {
+                connectionId: id,
+                allowed,
+            });
             await updateSetting('cliAllowedConnections', next, {alreadySaved: true});
         } catch (error) {
             showAlert(String(error), {kind: 'error'});
@@ -236,6 +241,15 @@ export function McpSafetySection() {
                     description={t('mcp.safety.cliAccessDesc')}
                     vertical
                 >
+                    {savingCliAccess && (
+                        <span role="status" aria-label={t('common.loading')}>
+                            <Loader2
+                                size={14}
+                                className="animate-spin text-accent"
+                                aria-hidden="true"
+                            />
+                        </span>
+                    )}
                     {connections.length > 0 && (
                         <div className="space-y-1.5 max-h-48 overflow-auto pr-2">
                             {connections.map((c) => (
@@ -248,7 +262,7 @@ export function McpSafetySection() {
                                         checked={cliAllowedList.includes(c.id)}
                                         onChange={() => toggleCliConnectionAccess(c.id)}
                                         aria-label={`${t('mcp.safety.cliAccessTitle')}: ${c.name}`}
-                                        disabled={savingCliAccess}
+                                        disabled={savingCliAccess || !settingsLoaded}
                                         className="accent-accent-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                     />
                                     <span className="font-mono text-xs">{c.name}</span>

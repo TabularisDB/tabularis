@@ -980,4 +980,26 @@ describe('SettingsProvider', () => {
             expect(result.current.settings.fontFamily).toBe('Hack');
         });
     });
+    it('exposes settingsLoaded only after the initial config loads', async () => {
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(SettingsProvider, null, children);
+        const {result} = renderHook(() => useSettings(), {wrapper});
+
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+        expect(result.current.settingsLoaded).toBe(true);
+    });
+
+    it('leaves settingsLoaded false when the initial config load fails', async () => {
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+        vi.mocked(invoke).mockImplementation((cmd: string) =>
+            cmd === 'get_config' ? Promise.reject(new Error('offline')) : Promise.resolve({}),
+        );
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(SettingsProvider, null, children);
+        const {result} = renderHook(() => useSettings(), {wrapper});
+
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+        expect(result.current.settingsLoaded).toBe(false);
+        consoleError.mockRestore();
+    });
 });

@@ -75,6 +75,10 @@ pub enum PersistenceCommand {
     SetLastActiveConnection(Option<String>),
     GetLastOpenConnections,
     SetLastOpenConnections(Vec<String>),
+    SetCliConnectionAccess {
+        connection_id: String,
+        allowed: bool,
+    },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -149,6 +153,10 @@ pub async fn execute(
             set_last_open_connections(runtime, state, session_id, connection_ids)?;
             Ok(Value::Null)
         }
+        PersistenceCommand::SetCliConnectionAccess {
+            connection_id,
+            allowed,
+        } => json(set_cli_connection_access(runtime, &connection_id, allowed)?),
     }
 }
 
@@ -209,6 +217,26 @@ pub fn set_selected_schemas(
         }
     })
     .map(|_| ())
+}
+
+/// Atomically grant or revoke one connection's CLI access. The read-modify-write
+/// happens under the persistence write lock against the current on-disk list,
+/// so a stale settings window cannot restore a revoked connection (or drop a
+/// concurrently added one).
+pub fn set_cli_connection_access(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+    allowed: bool,
+) -> Result<Vec<String>, String> {
+    let saved = update_config(runtime, |config| {
+        let mut list = config.cli_allowed_connections.take().unwrap_or_default();
+        list.retain(|id| id != connection_id);
+        if allowed {
+            list.push(connection_id.to_string());
+        }
+        config.cli_allowed_connections = Some(list);
+    })?;
+    Ok(saved.cli_allowed_connections.unwrap_or_default())
 }
 
 pub fn set_schema_preference(

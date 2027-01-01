@@ -88,7 +88,7 @@ pub(crate) async fn expand_ssh_params(
 ) -> Result<ConnectionParams, ConnectionResolutionError> {
     let mut expanded = params.clone();
 
-    if !params.ssh_enabled.unwrap_or(false) {
+    if !crate::application::tunnels::uses_ssh_login(params) {
         return Ok(expanded);
     }
 

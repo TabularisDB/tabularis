@@ -238,13 +238,20 @@ describe('McpSafetySection connection access', () => {
 
 describe('McpSafetySection CLI access', () => {
     const updateSetting = vi.fn();
+    const connections = [
+        {id: 'prod-1', name: 'Production'},
+        {id: 'stage-1', name: 'Staging'},
+    ];
 
     beforeEach(() => {
         vi.clearAllMocks();
-        mockInvoke.mockResolvedValue([
-            {id: 'prod-1', name: 'Production'},
-            {id: 'stage-1', name: 'Staging'},
-        ]);
+        mockInvoke.mockImplementation((command: string, args?: {allowed?: boolean}) => {
+            if (command === 'get_connections') return Promise.resolve(connections);
+            if (command === 'set_cli_connection_access') {
+                return Promise.resolve(args?.allowed ? ['stage-1'] : []);
+            }
+            return Promise.resolve([]);
+        });
     });
 
     it('is off by default and toggles the separate CLI allow-list', async () => {
@@ -271,8 +278,9 @@ describe('McpSafetySection CLI access', () => {
                 alreadySaved: true,
             }),
         );
-        expect(mockInvoke).toHaveBeenCalledWith('save_config', {
-            config: {cliAllowedConnections: ['stage-1']},
+        expect(mockInvoke).toHaveBeenCalledWith('set_cli_connection_access', {
+            connectionId: 'stage-1',
+            allowed: true,
         });
         expect(updateSetting.mock.calls).toEqual([
             ['cliAllowedConnections', ['stage-1'], {alreadySaved: true}],
@@ -303,6 +311,11 @@ describe('McpSafetySection CLI access', () => {
     });
 
     it('toggles a connection off and preserves the other allow-listed ids', async () => {
+        mockInvoke.mockImplementation((command: string) =>
+            command === 'set_cli_connection_access'
+                ? Promise.resolve(['prod-1'])
+                : Promise.resolve(connections),
+        );
         vi.mocked(useSettings).mockReturnValue({
             settings: {cliAllowedConnections: ['stage-1', 'prod-1']},
             updateSetting,
@@ -319,15 +332,17 @@ describe('McpSafetySection CLI access', () => {
                 alreadySaved: true,
             }),
         );
+        expect(mockInvoke).toHaveBeenCalledWith('set_cli_connection_access', {
+            connectionId: 'stage-1',
+            allowed: false,
+        });
     });
 
     it('leaves the checkbox unchanged and shows an error when saving fails', async () => {
-        const connections = [
-            {id: 'prod-1', name: 'Production'},
-            {id: 'stage-1', name: 'Staging'},
-        ];
         mockInvoke.mockImplementation((command: string) =>
-            command === 'save_config' ? Promise.reject('disk full') : Promise.resolve(connections),
+            command === 'set_cli_connection_access'
+                ? Promise.reject('disk full')
+                : Promise.resolve(connections),
         );
         vi.mocked(useSettings).mockReturnValue({
             settings: {},
@@ -346,9 +361,56 @@ describe('McpSafetySection CLI access', () => {
         );
         expect(updateSetting).not.toHaveBeenCalled();
         expect(staging).not.toBeChecked();
-        expect(mockInvoke).toHaveBeenCalledWith('save_config', {
-            config: {cliAllowedConnections: ['stage-1']},
+        expect(mockInvoke).toHaveBeenCalledWith('set_cli_connection_access', {
+            connectionId: 'stage-1',
+            allowed: true,
         });
+    });
+
+    it('disables CLI checkboxes until saved settings loaded', async () => {
+        vi.mocked(useSettings).mockReturnValue({
+            settings: {cliAllowedConnections: ['stage-1']},
+            updateSetting,
+            settingsLoaded: false,
+        } as never);
+
+        render(<McpSafetySection />);
+        const staging = await screen.findByRole('checkbox', {
+            name: 'mcp.safety.cliAccessTitle: Staging',
+        });
+        expect(staging).toBeDisabled();
+        fireEvent.click(staging);
+        expect(updateSetting).not.toHaveBeenCalled();
+        expect(mockInvoke).not.toHaveBeenCalledWith('set_cli_connection_access', expect.anything());
+    });
+
+    it('shows a loading status in the CLI section while saving', async () => {
+        let finish!: (allowed: string[]) => void;
+        mockInvoke.mockImplementation((command: string) =>
+            command === 'set_cli_connection_access'
+                ? new Promise<string[]>((resolve) => (finish = resolve))
+                : Promise.resolve(connections),
+        );
+        vi.mocked(useSettings).mockReturnValue({
+            settings: {},
+            updateSetting,
+        } as never);
+
+        render(<McpSafetySection />);
+        const staging = await screen.findByRole('checkbox', {
+            name: 'mcp.safety.cliAccessTitle: Staging',
+        });
+        fireEvent.click(staging);
+        expect(await screen.findByRole('status', {name: 'common.loading'})).toBeInTheDocument();
+        finish(['stage-1']);
+        await waitFor(() =>
+            expect(updateSetting).toHaveBeenCalledWith('cliAllowedConnections', ['stage-1'], {
+                alreadySaved: true,
+            }),
+        );
+        await waitFor(() =>
+            expect(screen.queryByRole('status', {name: 'common.loading'})).not.toBeInTheDocument(),
+        );
     });
 });
 

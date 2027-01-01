@@ -109,6 +109,35 @@ fn a_revoked_connection_maps_to_not_found_denied_exit_code() {
 
 #[tokio::test]
 async fn every_command_result_runs_cleanup_before_returning_the_code() {
+    const CHILD_ENV: &str = "TABULARIS_CLI_CLEANUP_TEST_CHILD";
+    if std::env::var_os(CHILD_ENV).is_none() {
+        // The test drains process-global tunnel caches and stops external
+        // drivers, so run it in its own test process like the isolated MCP
+        // tunnel tests do. That keeps parallel K8s tunnel fixtures intact.
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            tokio::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "transport::cli::commands::tests::every_command_result_runs_cleanup_before_returning_the_code",
+                    "--nocapture",
+                ])
+                .env(CHILD_ENV, "1")
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .expect("isolated CLI cleanup test should finish promptly")
+        .unwrap();
+        assert!(
+            output.status.success(),
+            "isolated CLI cleanup test failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        return;
+    }
+
     // finish_command stops every external driver in the process-global
     // registry; serialise with plugin/registry tests that keep fixtures.
     let _registry = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;

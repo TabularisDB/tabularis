@@ -658,3 +658,30 @@ fn set_last_active_connection_for_desktop_rejects_malformed_config() {
     assert!(result.is_err());
     assert_eq!(std::fs::read_to_string(&config_path).unwrap(), malformed);
 }
+
+#[test]
+fn set_cli_connection_access_updates_one_id_atomically() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path());
+
+    let granted = set_cli_connection_access(&runtime, "prod-1", true).unwrap();
+    assert_eq!(granted, vec!["prod-1".to_string()]);
+    assert_eq!(
+        load_config(&runtime).cli_allowed_connections,
+        Some(vec!["prod-1".to_string()])
+    );
+
+    let granted = set_cli_connection_access(&runtime, "stage-1", true).unwrap();
+    assert_eq!(granted, vec!["prod-1".to_string(), "stage-1".to_string()]);
+
+    let revoked = set_cli_connection_access(&runtime, "prod-1", false).unwrap();
+    assert_eq!(revoked, vec!["stage-1".to_string()]);
+    assert_eq!(
+        load_config(&runtime).cli_allowed_connections,
+        Some(vec!["stage-1".to_string()])
+    );
+
+    // Granting an existing id again does not duplicate it.
+    let unchanged = set_cli_connection_access(&runtime, "stage-1", true).unwrap();
+    assert_eq!(unchanged, vec!["stage-1".to_string()]);
+}

@@ -271,6 +271,8 @@ export interface SettingsContextType {
      * updating local state only after persistence succeeds and rejecting on failure. */
     updateSettings: (patch: Partial<Settings>) => Promise<void>;
     isLoading: boolean;
+    /** True only after the saved settings loaded successfully from the backend. */
+    settingsLoaded: boolean;
     isLanguageReady: boolean;
     isLanguageSettled: boolean;
 }

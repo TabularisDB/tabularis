@@ -65,8 +65,26 @@ pub(crate) fn stop_plugins_on_termination_signal() {
     }
 }
 
-/// Windows has no termination signal for a windowless process: clients call
-/// `TerminateProcess`, and the job object in `plugins::process_lifetime`
-/// stops the plugins.
-#[cfg(not(unix))]
+/// Windows console interrupts do not run destructors. Stop the console's
+/// child helpers synchronously, then exit; plugins are stopped by the process
+/// job object as on any other Windows exit.
+#[cfg(windows)]
+pub(crate) fn stop_plugins_on_termination_signal() {
+    unsafe {
+        windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(console_ctrl_handler), 1);
+    }
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn console_ctrl_handler(ctrl_type: u32) -> i32 {
+    if matches!(ctrl_type, 0 | 1 | 2 | 5 | 6) {
+        stop_tunnels();
+        std::process::exit(130);
+    }
+    0
+}
+
+/// Other non-Unix targets have no termination signal path: the OS terminates
+/// the process and its job object stops the plugins.
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn stop_plugins_on_termination_signal() {}
