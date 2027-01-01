@@ -7,6 +7,7 @@ mod temporal;
 #[cfg(test)]
 mod tests;
 
+pub use json::json_for_frontend;
 use sqlx::Row;
 
 pub fn extract_value(

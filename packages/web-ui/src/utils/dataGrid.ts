@@ -5,7 +5,7 @@
 
 import {formatGeometricValue, isGeometricType} from './geometry';
 import {formatBlobValue, isBlobColumn, isBlobWireFormat} from './blob';
-import {isJsonColumn} from './json';
+import {isJsonColumn, isJsonContent, jsonTextLosesDigits} from './json';
 import type {ResultCommands} from '@/types/commands';
 import type {FormatTone} from './conditionalFormatting';
 import {DEFAULT_FONT_SIZE} from './settings';
@@ -524,6 +524,10 @@ export function formatCellValue(
     }
 
     if (columnType && isJsonColumn(columnType)) {
+        // JSON sent as text because JavaScript cannot hold one of its numbers.
+        if (typeof value === 'string' && isJsonContent(value) && jsonTextLosesDigits(value)) {
+            return value;
+        }
         return JSON.stringify(value);
     }
 

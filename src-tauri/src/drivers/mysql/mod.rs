@@ -40,7 +40,7 @@ use crate::models::{
 use crate::pool_manager::get_mysql_pool;
 use bit_values::{bit_number_for_column, bit_numbers_for_columns, typed_bit_number};
 pub use explain::explain_query;
-use extract::extract_value;
+use extract::{extract_value, json_for_frontend};
 use helpers::{
     escape_identifier, inline_str_placeholders, is_raw_sql_function, is_wkt_geometry,
     mysql_alter_column_with_unknown_srid, mysql_bytes_literal, mysql_column_attributes_unchanged,
@@ -2002,7 +2002,7 @@ async fn exec_on_mysql_conn(
                     let mut json_row = Vec::new();
                     for (i, _) in row.columns().iter().enumerate() {
                         let val = extract_value(&row, i, None);
-                        json_row.push(val);
+                        json_row.push(json_for_frontend(val));
                     }
                     collector.push_row(json_row);
                 }

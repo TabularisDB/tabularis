@@ -233,6 +233,53 @@ async fn exercise_decimal_expected_values(
     }
 }
 
+async fn exercise_json_integers(connection: &mut MySqlConnection, params: &ConnectionParams) {
+    const STORED: &str = r#"{"id":9007199254740993,"name":"a"}"#;
+    execute(
+        connection,
+        "CREATE TABLE json_integers (id INT PRIMARY KEY, data JSON)",
+    )
+    .await;
+    for text_protocol in [false, true] {
+        let params = ConnectionParams {
+            enable_cleartext_plugin: Some(text_protocol),
+            ..params.clone()
+        };
+        execute(connection, "TRUNCATE TABLE json_integers").await;
+        execute(
+            connection,
+            &format!("INSERT INTO json_integers VALUES (1, '{STORED}')"),
+        )
+        .await;
+        let result = mysql::execute_query(&params, "SELECT data FROM json_integers", None, 1, None)
+            .await
+            .expect("read JSON with a large integer");
+        // As text: a JSON number would be rounded by the frontend.
+        assert_eq!(result.rows, vec![vec![serde_json::json!(STORED)]]);
+
+        let edited = STORED.replace("\"a\"", "\"b\"");
+        let pk = std::collections::HashMap::from([("id".to_string(), serde_json::json!(1))]);
+        mysql::update_record(
+            &params,
+            "json_integers",
+            &pk,
+            "data",
+            serde_json::json!(edited),
+            1024,
+        )
+        .await
+        .expect("save the edited JSON text");
+        let stored: (i64, String) = sqlx::query_as(
+            "SELECT CAST(JSON_EXTRACT(data, '$.id') AS SIGNED), CAST(JSON_UNQUOTE(JSON_EXTRACT(data, '$.name')) AS CHAR) FROM json_integers",
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .expect("read the stored JSON fields");
+        assert_eq!(stored, (9_007_199_254_740_993, "b".to_string()));
+        close_pool(&params).await;
+    }
+}
+
 async fn exercise_case_sensitive_text_expected_values(
     connection: &mut MySqlConnection,
     params: &ConnectionParams,
@@ -388,6 +435,7 @@ async fn float_display_and_row_identity() {
         created = true;
         execute(&mut connection, &format!("USE {}", quoted(&schema))).await;
         exercise_float_identity(&mut connection, &params).await;
+        exercise_json_integers(&mut connection, &params).await;
         exercise_decimal_expected_values(&mut connection, &params).await;
         exercise_case_sensitive_text_expected_values(&mut connection, &params).await;
     })
