@@ -6,6 +6,7 @@ use calamine::{DataRef, Reader, SheetType, SheetVisible, Xlsx};
 use chrono::{Datelike, NaiveTime, Timelike};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
+use unicode_normalization::char::is_combining_mark;
 use uuid::Uuid;
 
 use crate::application::file_transfers::FileTransferStore;
@@ -139,11 +140,13 @@ pub(crate) fn excel_cell_ref(row: u32, col: u32) -> String {
     format!("{col_str}{}", row + 1)
 }
 
+/// Column name for a header: letters, digits and combining marks of any script stay,
+/// anything else becomes `_`. `sanitizeColumnName` in `clipboardParser.ts` does the same.
 fn sanitize_column_name(raw: &str, index: usize) -> String {
     let mut cleaned = String::with_capacity(raw.len());
     let mut prev_underscore = false;
     for ch in raw.trim().to_lowercase().chars() {
-        if ch.is_ascii_alphanumeric() || ch == '_' {
+        if ch.is_alphanumeric() || is_combining_mark(ch) || ch == '_' {
             cleaned.push(ch);
             prev_underscore = ch == '_';
         } else if !prev_underscore && !cleaned.is_empty() {

@@ -6739,6 +6739,7 @@ dependencies = [
  "toon-format",
  "tower-http",
  "ulid",
+ "unicode-normalization",
  "url",
  "urlencoding",
  "uuid",

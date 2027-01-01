@@ -159,6 +159,15 @@ describe('TSV parsing', () => {
         expect(result.headers[1]).toBe('date_of_birth');
     });
 
+    it('keeps column names in other scripts', () => {
+        const text =
+            'Прізвище\tЦіна, USD\tМісто 2\t都道府県\tनाम\tGröße\t***\nШевченко\t5\tКиїв\t東京\tराम\t1\tx';
+        const names = ['прізвище', 'ціна_usd', 'місто_2', '都道府県', 'नाम', 'größe', 'col_7'];
+        const result = parseClipboardText(text);
+        expect(result.headers).toEqual(names);
+        expect(reParseWithHeaderOption(text, true, result).headers).toEqual(names);
+    });
+
     it('deduplicates column names', () => {
         const result = parseClipboardText('id\tid\tid\n1\t2\t3');
         expect(result.headers).toEqual(['id', 'id_1', 'id_2']);

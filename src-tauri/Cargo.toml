@@ -140,6 +140,7 @@ tauri-plugin-single-instance = { version = "2", features = ["deep-link"], option
 rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
 notify = "6"
 ulid = "1.2.1"
+unicode-normalization = "0.1"
 argon2 = "0.5"
 # Wipes the derived master key from memory when a team-share session ends.
 zeroize = "1.8"
