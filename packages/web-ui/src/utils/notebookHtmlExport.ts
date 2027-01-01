@@ -99,8 +99,10 @@ function splitFencedCode(content: string): MarkdownBlock[] {
 }
 
 const HEADING_LINE = /^ {0,3}#{1,6}[ \t]/;
-// A blank line, or the start of a quote, list item or horizontal rule
-const BLOCK_START_LINE = /^[ \t]*(?:$|>|(?:[-*+]|\d+[.)])[ \t]|(?:-+|=+|\*{3,}|_{3,})[ \t]*$)/;
+// A blank line, or the start of a quote, bullet or horizontal rule
+const BLOCK_START_LINE = /^[ \t]*(?:$|>|[-*+][ \t]|(?:-+|=+|\*{3,}|_{3,})[ \t]*$)/;
+const BLANK_OR_RULE_LINE = /^[\s=*_-]*$/;
+const NUMBERED_ITEM_LINE = /^[ \t]*(\d+)[.)][ \t]/;
 
 /**
  * Finds inline code: a run of backticks up to the next run of the same length
@@ -114,14 +116,23 @@ function findInlineCode(prose: string): Array<{start: number; end: number; code:
     const pattern = new RegExp(`\`+|${SCALAR_REF_PATTERN.source}`, 'g');
     let lineStart = 0;
     let afterHeading = false;
+    let openBlock: 'none' | 'paragraph' | 'item' = 'none';
     for (const line of prose.split('\n')) {
         const isHeading = HEADING_LINE.test(line);
-        if (isHeading || afterHeading || BLOCK_START_LINE.test(line)) marks.push(null);
+        const number = NUMBERED_ITEM_LINE.exec(line)?.[1];
+        const startsBlock =
+            BLOCK_START_LINE.test(line) ||
+            // CommonMark: only a list that starts with 1 can interrupt a paragraph
+            (number !== undefined && (openBlock !== 'paragraph' || Number(number) === 1));
+        if (isHeading || afterHeading || startsBlock) marks.push(null);
         for (const match of line.matchAll(pattern)) {
             if (match[0][0] !== '`') continue;
             marks.push({index: lineStart + match.index, length: match[0].length});
         }
         afterHeading = isHeading;
+        if (isHeading || BLANK_OR_RULE_LINE.test(line)) openBlock = 'none';
+        else if (startsBlock) openBlock = 'item';
+        else if (openBlock === 'none') openBlock = 'paragraph';
         lineStart += line.length + 1;
     }
 

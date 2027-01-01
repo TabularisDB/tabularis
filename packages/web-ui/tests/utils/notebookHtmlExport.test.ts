@@ -322,6 +322,12 @@ describe('notebookHtmlExport', () => {
                 '- the ` key\n- run `ls`',
                 '<li>the ` key</li>\n<li>run <code>ls</code></li>',
             ],
+            ['numbered item', '4. the ` key\n5. run `ls`', '4. the ` key\n5. run <code>ls</code>'],
+            [
+                'numbered item after a bullet',
+                '- the ` key\n2. run `ls`',
+                '<li>the ` key</li>\n</ul>2. run <code>ls</code>',
+            ],
             ['heading', 'the ` key\n## Run `ls`', 'the ` key\n<h2>Run <code>ls</code></h2>'],
             [
                 'line after a heading',
@@ -335,6 +341,10 @@ describe('notebookHtmlExport', () => {
             ],
         ])('should end inline code before a %s', (_, content, expected) => {
             expect(render(content)).toContain(expected);
+        });
+
+        it('should keep inline code whose next line starts with a number', () => {
+            expect(render('Use `SELECT\n2. + 3`')).toBe('<p>Use <code>SELECT 2. + 3</code></p>');
         });
 
         it('should render a fenced code block inside a quote', () => {
