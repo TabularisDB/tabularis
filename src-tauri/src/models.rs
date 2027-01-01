@@ -847,7 +847,7 @@ pub struct ColumnSource {
     pub table_alias: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct QueryResult {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<serde_json::Value>>,
@@ -881,7 +881,7 @@ pub struct QueryResult {
 ///
 /// `execution_time_ms` is measured server-side because a batch is one
 /// Tauri round-trip but the history UI wants per-statement timings.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct BatchStatementResult {
     pub result: Option<QueryResult>,
     pub error: Option<String>,

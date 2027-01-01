@@ -42,17 +42,16 @@ vi.unmock('lucide-react');
 
 const editReply = (sql: string, markdown = '') => JSON.stringify({action: 'edit', sql, markdown});
 
-function setup(result?: QueryResult, docked = true) {
+function setup(result?: QueryResult, docked = true, sql = 'SELECT amount FROM orders') {
     const onShowChart = vi.fn();
     const onClose = vi.fn();
-    const sql = 'SELECT amount FROM orders';
     const model = {
         getValue: () => sql,
         getValueInRange: vi.fn(() => sql),
         getOffsetAt: ({column}: {column: number}) => column - 1,
         isDisposed: () => false,
     };
-    const range = {startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 26};
+    const range = {startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: sql.length + 1};
     const target = {set: vi.fn(), clear: vi.fn(), getRange: () => range};
     let changed = () => {};
     const code = {
@@ -193,6 +192,32 @@ describe('AiSqlEditPanel', () => {
         source.mockReturnValue(original);
         act(change);
         expect(screen.getByText('SELECT 2;')).toBeVisible();
+    });
+
+    it('applies the full option after expanding a folded region of the diff', async () => {
+        const columns = Array.from({length: 20}, (_, index) => `    column_${index},`);
+        const original = ['SELECT', ...columns, '    id', 'FROM orders'].join('\n');
+        const suggested = original.replace('FROM orders', 'FROM archived_orders');
+        call.mockResolvedValueOnce('schema').mockResolvedValueOnce(editReply(suggested));
+        const {input, send, code} = setup(undefined, true, original);
+        fireEvent.change(input, {target: {value: 'Use the archive'}});
+        await act(async () => send());
+        expect(screen.queryByText('column_10,')).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', {name: 'ai.showUnchangedLines'}));
+        expect(screen.getByText('column_10,')).toBeVisible();
+
+        const next = suggested.replace('archived_orders', 'past_orders');
+        call.mockResolvedValueOnce('schema').mockResolvedValueOnce(editReply(next));
+        fireEvent.change(input, {target: {value: 'Use past orders'}});
+        await act(async () => send());
+        const fold = screen.getByRole('button', {name: 'ai.showUnchangedLines'});
+        expect(fold).toHaveAttribute('aria-expanded', 'false');
+        fireEvent.click(fold);
+
+        fireEvent.click(screen.getByRole('button', {name: 'ai.replaceSelection'}));
+        expect(code.executeEdits).toHaveBeenCalledExactlyOnceWith(expect.anything(), [
+            expect.objectContaining({text: next}),
+        ]);
     });
 
     it('waits for explicit submission and lets the user retry a failed schema lookup', async () => {

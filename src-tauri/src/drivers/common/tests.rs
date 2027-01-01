@@ -1728,6 +1728,9 @@ fn test_parse_unsafe_bigint_string_ignores_non_integer_strings() {
     assert_eq!(parse_unsafe_bigint_string("hello"), None);
     assert_eq!(parse_unsafe_bigint_string("3.14"), None);
     assert_eq!(parse_unsafe_bigint_string("1e10"), None);
+    assert_eq!(parse_unsafe_bigint_string("012345678901234567"), None);
+    assert_eq!(parse_unsafe_bigint_string("-012345678901234567"), None);
+    assert_eq!(parse_unsafe_bigint_string("+12345678901234567"), None);
     // u64 values that overflow i64 stay strings — they exist in MySQL
     // (BIGINT UNSIGNED) but write-back to such columns is rare and the
     // driver-level cast still handles them via implicit conversion.

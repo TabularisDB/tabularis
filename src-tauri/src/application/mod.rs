@@ -14,6 +14,7 @@ pub mod database_transfers;
 pub mod delete_impact;
 pub mod dml_preview;
 pub mod file_transfers;
+mod frontend_json;
 pub mod generic_exports;
 pub mod host_settings;
 pub mod import_row_modes;
