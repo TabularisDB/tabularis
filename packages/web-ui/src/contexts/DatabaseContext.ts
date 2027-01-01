@@ -176,6 +176,8 @@ export interface ConnectionData {
     selectedSchemas: string[];
     needsSchemaSelection: boolean;
     selectedDatabases: string[];
+    /** Full server database catalog when known from `get_available_databases`. */
+    availableDatabases?: string[];
     databaseDataMap: Record<string, SchemaData>;
     /** Nested per-database schema state for schema-based multi-db drivers
      * (see `isSchemaBasedMultiDb` in `src/utils/database.ts`). Keyed by
@@ -217,6 +219,7 @@ export interface DatabaseContextType {
     selectedSchemas: string[];
     needsSchemaSelection: boolean;
     selectedDatabases: string[];
+    availableDatabases?: string[];
     databaseDataMap: Record<string, SchemaData>;
     nestedDatabaseDataMap: Record<string, NestedDatabaseData>;
     connections: SavedConnection[];

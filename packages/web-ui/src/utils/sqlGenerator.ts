@@ -10,6 +10,7 @@ import type {DatabaseDriver} from './connections';
 import {resolveTypeModifiers} from './columnType';
 import {quoteIdentifier, quoteIdentifierWith, quoteTableRef} from './identifiers';
 import {toUniqueBindParamNames} from './queryParameters';
+import {quoteSqlStringWithStyle} from './sqlLiteral';
 import type {TableQueryTab} from './tableQueryTemplates';
 import {hasUnknownSrid} from './wkt';
 
@@ -127,8 +128,11 @@ export function getIdentifierQuote(driver: DriverCapabilities | DatabaseDriver):
  * Accepts either a DriverCapabilities object or a legacy string driver ID.
  * The identifier quote character is derived internally from the driver.
  */
-function escapeSqlString(value: string): string {
-    return value.replaceAll("'", "''");
+
+// MySQL reads a backslash in a string as an escape. `COMMENT` takes only a plain
+// string literal, so the hex form used for copied values is not an option here.
+function commentLiteral(value: string, syntax: ResolvedSqlCapabilities['comment_syntax']): string {
+    return quoteSqlStringWithStyle(value, syntax === 'mysql' ? 'mysql' : 'standard');
 }
 
 function appendInlineComment(
@@ -137,7 +141,7 @@ function appendInlineComment(
     syntax: ResolvedSqlCapabilities['comment_syntax'],
 ): string {
     if (!comment || syntax !== 'mysql') return definition;
-    return `${definition} COMMENT '${escapeSqlString(comment)}'`;
+    return `${definition} COMMENT ${commentLiteral(comment, syntax)}`;
 }
 
 /**
@@ -488,7 +492,7 @@ export function generateCreateTableSQL(
     lines.push(columnDefs.join(',\n'));
     const tableCommentSuffix =
         caps.comment_syntax === 'mysql' && tableComment
-            ? ` COMMENT='${escapeSqlString(tableComment)}'`
+            ? ` COMMENT=${commentLiteral(tableComment, caps.comment_syntax)}`
             : '';
     lines.push(`)${tableCommentSuffix};`);
 
@@ -503,13 +507,13 @@ export function generateCreateTableSQL(
         const commentStatements: string[] = [];
         if (tableComment) {
             commentStatements.push(
-                `COMMENT ON TABLE ${quoteIdentifierWith(tableName, quote)} IS '${escapeSqlString(tableComment)}';`,
+                `COMMENT ON TABLE ${quoteIdentifierWith(tableName, quote)} IS ${commentLiteral(tableComment, caps.comment_syntax)};`,
             );
         }
         columns.forEach((column) => {
             if (column.comment) {
                 commentStatements.push(
-                    `COMMENT ON COLUMN ${quoteIdentifierWith(tableName, quote)}.${quoteIdentifierWith(column.name, quote)} IS '${escapeSqlString(column.comment)}';`,
+                    `COMMENT ON COLUMN ${quoteIdentifierWith(tableName, quote)}.${quoteIdentifierWith(column.name, quote)} IS ${commentLiteral(column.comment, caps.comment_syntax)};`,
                 );
             }
         });
