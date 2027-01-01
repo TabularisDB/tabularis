@@ -33,31 +33,45 @@ function renderScalarResolutionHtml(resolution: ScalarResolution): string {
 
 /** A run of prose, or a fenced code block without its fences. */
 interface MarkdownBlock {
-    kind: 'prose' | 'code';
+    kind: 'prose' | 'code' | 'quotedCode';
     text: string;
 }
+
+const QUOTE_MARKER = /^ {0,3}> ?/;
 
 /** Splits markdown into its fenced code blocks and the prose around them. */
 function splitFencedCode(content: string): MarkdownBlock[] {
     const blocks: MarkdownBlock[] = [];
     let lines: string[] = [];
-    let activeFence: {char: string; length: number; indent: number} | null = null;
+    let activeFence: {char: string; length: number; indent: number; quoted: boolean} | null = null;
 
     const flush = (kind: MarkdownBlock['kind']) => {
         blocks.push({kind, text: lines.join('\n')});
         lines = [];
     };
 
-    for (const line of content.split(/\r\n?|\n/)) {
+    for (const sourceLine of content.split(/\r\n?|\n/)) {
+        let line = sourceLine;
+        if (activeFence?.quoted) {
+            if (QUOTE_MARKER.test(line)) {
+                line = line.replace(QUOTE_MARKER, '');
+            } else {
+                // The code block cannot continue past the end of its quote
+                flush('quotedCode');
+                activeFence = null;
+            }
+        }
+
         if (activeFence === null) {
-            const openMatch = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
+            const openMatch = /^( {0,3}> ?)?( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
             // CommonMark: backtick fence info strings cannot contain backticks
-            if (openMatch && (openMatch[2][0] === '~' || !openMatch[3].includes('`'))) {
+            if (openMatch && (openMatch[3][0] === '~' || !openMatch[4].includes('`'))) {
                 flush('prose');
                 activeFence = {
-                    char: openMatch[2][0],
-                    length: openMatch[2].length,
-                    indent: openMatch[1].length,
+                    char: openMatch[3][0],
+                    length: openMatch[3].length,
+                    indent: openMatch[2].length,
+                    quoted: openMatch[1] !== undefined,
                 };
             } else {
                 lines.push(line);
@@ -71,7 +85,7 @@ function splitFencedCode(content: string): MarkdownBlock[] {
             closeMatch[1][0] === activeFence.char &&
             closeMatch[1].length >= activeFence.length
         ) {
-            flush('code');
+            flush(activeFence.quoted ? 'quotedCode' : 'code');
             activeFence = null;
         } else {
             // An indented fence takes its own indentation off the code.
@@ -80,42 +94,61 @@ function splitFencedCode(content: string): MarkdownBlock[] {
     }
 
     // CommonMark: an unclosed fence runs to the end of the document
-    flush(activeFence === null ? 'prose' : 'code');
+    flush(activeFence === null ? 'prose' : activeFence.quoted ? 'quotedCode' : 'code');
     return blocks;
 }
 
+const HEADING_LINE = /^ {0,3}#{1,6}[ \t]/;
+// A blank line, or the start of a quote, list item or horizontal rule
+const BLOCK_START_LINE = /^[ \t]*(?:$|>|(?:[-*+]|\d+[.)])[ \t]|(?:-+|=+|\*{3,}|_{3,})[ \t]*$)/;
+
 /**
  * Finds inline code: a run of backticks up to the next run of the same length
- * in the same paragraph. Pairs the runs in one pass from the end, so that many
- * unmatched backticks stay cheap.
+ * in the same block of text. Pairs the runs in one pass from the end, so that
+ * many unmatched backticks stay cheap.
  */
 function findInlineCode(prose: string): Array<{start: number; end: number; code: string}> {
-    // Backtick runs, and the blank lines that end a paragraph
-    const marks = [...prose.matchAll(/`+|\n[ \t]*(?=\n)/g)];
+    // Backtick runs, and null where a new block starts. A scalar reference is
+    // matched whole, because it can quote names with backticks.
+    const marks: Array<{index: number; length: number} | null> = [];
+    const pattern = new RegExp(`\`+|${SCALAR_REF_PATTERN.source}`, 'g');
+    let lineStart = 0;
+    let afterHeading = false;
+    for (const line of prose.split('\n')) {
+        const isHeading = HEADING_LINE.test(line);
+        if (isHeading || afterHeading || BLOCK_START_LINE.test(line)) marks.push(null);
+        for (const match of line.matchAll(pattern)) {
+            if (match[0][0] !== '`') continue;
+            marks.push({index: lineStart + match.index, length: match[0].length});
+        }
+        afterHeading = isHeading;
+        lineStart += line.length + 1;
+    }
+
     const closers: Array<number | undefined> = [];
     const nextOfLength = new Map<number, number>();
     for (let i = marks.length - 1; i >= 0; i--) {
-        if (marks[i][0][0] !== '`') {
+        const mark = marks[i];
+        if (mark === null) {
             nextOfLength.clear();
             continue;
         }
-        closers[i] = nextOfLength.get(marks[i][0].length);
-        nextOfLength.set(marks[i][0].length, i);
+        closers[i] = nextOfLength.get(mark.length);
+        nextOfLength.set(mark.length, i);
     }
 
     const spans: Array<{start: number; end: number; code: string}> = [];
     for (let i = 0; i < marks.length; i++) {
-        const closer = closers[i];
-        if (closer === undefined) continue;
-        const start = marks[i].index;
-        const length = marks[i][0].length;
-        const codeEnd = marks[closer].index;
+        const opener = marks[i];
+        const closerIndex = closers[i];
+        const closer = closerIndex === undefined ? null : marks[closerIndex];
+        if (opener === null || closerIndex === undefined || closer === null) continue;
         spans.push({
-            start,
-            end: codeEnd + length,
-            code: prose.slice(start + length, codeEnd),
+            start: opener.index,
+            end: closer.index + closer.length,
+            code: prose.slice(opener.index + opener.length, closer.index),
         });
-        i = closer;
+        i = closerIndex;
     }
     return spans;
 }
@@ -148,8 +181,9 @@ function tokenizeMarkdownForExport(
 
     const parts: string[] = [];
     for (const {kind, text} of splitFencedCode(content)) {
-        if (kind === 'code') {
-            parts.push(hold('BLOCK', `<pre><code>${escapeHtml(text)}</code></pre>`));
+        if (kind !== 'prose') {
+            const html = `<pre><code>${escapeHtml(text)}</code></pre>`;
+            parts.push(hold('BLOCK', kind === 'code' ? html : `<blockquote>${html}</blockquote>`));
             continue;
         }
         const prose = text.replace(/^\n+|\n+$/g, '');

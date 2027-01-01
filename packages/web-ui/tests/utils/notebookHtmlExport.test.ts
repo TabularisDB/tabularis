@@ -316,6 +316,62 @@ describe('notebookHtmlExport', () => {
             );
         });
 
+        it.each([
+            [
+                'list item',
+                '- the ` key\n- run `ls`',
+                '<li>the ` key</li>\n<li>run <code>ls</code></li>',
+            ],
+            ['heading', 'the ` key\n## Run `ls`', 'the ` key\n<h2>Run <code>ls</code></h2>'],
+            [
+                'line after a heading',
+                '# The ` key\nrun `ls`',
+                '<h1>The ` key</h1>\nrun <code>ls</code>',
+            ],
+            [
+                'quote',
+                'the ` key\n> run `ls`',
+                'the ` key\n<blockquote>run <code>ls</code></blockquote>',
+            ],
+        ])('should end inline code before a %s', (_, content, expected) => {
+            expect(render(content)).toContain(expected);
+        });
+
+        it('should render a fenced code block inside a quote', () => {
+            const html = render(
+                '> Note:\n> ```sql\n> SELECT a * b -- keep\n>   FROM t * 2\n> ```\n> Done',
+            );
+            expect(html).toContain(
+                '<blockquote><pre><code>SELECT a * b -- keep\n  FROM t * 2</code></pre></blockquote>',
+            );
+            expect(html).toContain('<blockquote>Done</blockquote>');
+        });
+
+        it('should end a fenced code block where its quote ends', () => {
+            const html = render('> ```\n> SELECT 1\nAfter *the* quote');
+            expect(html).toContain('<blockquote><pre><code>SELECT 1</code></pre></blockquote>');
+            expect(html).toContain('After <em>the</em> quote');
+        });
+
+        it('should resolve a scalar reference with a backtick-quoted column', () => {
+            const sqlCell: NotebookCell = {
+                id: '1',
+                type: 'sql',
+                content: 'SELECT 42 AS total',
+                result: {columns: ['total'], rows: [[42]], affected_rows: 0},
+            };
+            const reference = '{{value:cell_1.`total`}}';
+            const html = exportNotebookToHtml('Test', [
+                sqlCell,
+                {
+                    id: '2',
+                    type: 'markdown',
+                    content: `Total ${reference}, written \`\`${reference}\`\``,
+                },
+            ]);
+            expect(html).toContain(`Total 42, written <code>${reference}</code>`);
+        });
+
         it('should export many unmatched backticks quickly', () => {
             const content = Array.from({length: 1600}, (_, i) => '`'.repeat(i + 1)).join('x ');
             const start = performance.now();
