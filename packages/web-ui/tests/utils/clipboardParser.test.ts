@@ -430,8 +430,8 @@ describe('Markdown table parsing', () => {
     });
 
     it('reads back backslashes that Copy as Markdown escaped', () => {
-        const rows = [['a\\|b', '^\\d+\\.\\d+$', '\\\\server\\_share\\']];
-        const result = parseClipboardText(rowsToMarkdown(rows, ['a', 'b', 'c']));
+        const rows = [['a\\|b', '^\\d+\\.\\d+$', '\\\\server\\_share\\', '`C:\\new`']];
+        const result = parseClipboardText(rowsToMarkdown(rows, ['a', 'b', 'c', 'd']));
         expect(result.rows).toEqual(rows);
     });
 

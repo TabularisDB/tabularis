@@ -49,8 +49,8 @@ impl<W: Write> RowSink for CsvSink<W> {
 }
 
 /// Streaming Markdown-table sink. Emits the header row and `---` separator
-/// lazily on the first row, then one `| a | b |` line per row. Backslashes and
-/// pipes are escaped and newlines become `<br>` so cell content cannot break
+/// lazily on the first row, then one `| a | b |` line per row. Backslashes,
+/// pipes and backticks are escaped and newlines become `<br>` so cell content cannot break
 /// the table structure — mirroring the frontend copy-as-Markdown behavior.
 pub struct MarkdownSink<W: Write> {
     writer: W,
@@ -68,6 +68,7 @@ impl<W: Write> MarkdownSink<W> {
     fn escape_cell(raw: &str) -> String {
         raw.replace('\\', "\\\\")
             .replace('|', "\\|")
+            .replace('`', "\\`")
             .replace("\r\n", "<br>")
             .replace(['\r', '\n'], "<br>")
     }

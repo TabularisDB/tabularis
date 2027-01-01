@@ -781,6 +781,10 @@ describe('rowsToMarkdown', () => {
         );
     });
 
+    it('escapes backticks, so no code span shows the escaped backslashes', () => {
+        expect(rowsToMarkdown([['`C:\\new`']], ['x'], 'null', false)).toBe('| \\`C:\\\\new\\` |');
+    });
+
     it('omits header and separator when includeHeaders is false', () => {
         const result = rowsToMarkdown([[1, 'Alice']], ['id', 'name'], 'null', false);
         expect(result).toBe('| 1 | Alice |');
