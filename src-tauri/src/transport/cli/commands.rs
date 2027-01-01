@@ -26,9 +26,8 @@ fn connection_lookup_failure(error: &CliConnectionError) -> FailureKind {
 
 pub async fn run(command: &crate::cli::Command) -> i32 {
     // Interrupts (Ctrl+C, SIGTERM/SIGHUP) must stop SSM/SSH tunnels and plugin
-    // drivers too, not just a normally returning command. On Unix this reuses
-    // the shared termination handler; on Windows signals use the existing
-    // no-op path (windowless CLIs are controlled by the OS job object).
+    // drivers too, not just a normally returning command. Unix and Windows
+    // install their respective termination handlers here.
     crate::mcp::termination::stop_plugins_on_termination_signal();
     let code = match command {
         crate::cli::Command::Connections(args) => run_connections(args.format).await,
@@ -163,19 +162,16 @@ pub async fn run_capabilities(connection: &str) -> i32 {
 
     // Resolve saved credentials, IAM tokens, SSH/K8s tunnels and the installed
     // driver through the shared resolver. Headless resolution never prompts.
-    let (conn, db_params) = match crate::application::connection_resolution::resolve_connection(
-        conn.clone(),
-        &conn.id,
-        &latest_config,
-    )
-    .await
-    {
-        Ok(resolved) => resolved,
-        Err(error) => {
-            eprintln!("{error}");
-            return cli::exit_code(Err(FailureKind::ExecutionFailed));
-        }
-    };
+    let (conn, db_params) =
+        match crate::application::connection_resolution::resolve_connection(conn.clone(), &conn.id)
+            .await
+        {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                eprintln!("{error}");
+                return cli::exit_code(Err(FailureKind::ExecutionFailed));
+            }
+        };
     let driver = match crate::drivers::registry::get_connection_driver(&db_params).await {
         Ok(driver) => driver,
         Err(error) => {

@@ -1518,6 +1518,30 @@ async fn executes_representative_commands_over_versioned_rpc() {
     assert_eq!(config["language"], "en");
     assert_eq!(config["formatterTabWidth"], 4);
 
+    let cli_access = rpc_data(
+        &client,
+        &base_url,
+        &cookie,
+        &session.csrf_token,
+        "set_cli_connection_access",
+        serde_json::json!({"connectionId": "connection-1", "allowed": true}),
+    )
+    .await;
+    assert_eq!(cli_access, serde_json::json!(["connection-1"]));
+    let config = rpc_data(
+        &client,
+        &base_url,
+        &cookie,
+        &session.csrf_token,
+        "get_config",
+        serde_json::Value::Null,
+    )
+    .await;
+    assert_eq!(
+        config["cliAllowedConnections"],
+        serde_json::json!(["connection-1"])
+    );
+
     rpc_data(
         &client,
         &base_url,

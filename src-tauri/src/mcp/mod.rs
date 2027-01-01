@@ -110,7 +110,7 @@ async fn resolve_db_params(
     config: &AppConfig,
 ) -> Result<(crate::models::SavedConnection, ConnectionParams), JsonRpcError> {
     connection_access::ensure_connection_enabled(&conn, config, conn_id)?;
-    crate::application::connection_resolution::resolve_connection(conn, conn_id, config)
+    crate::application::connection_resolution::resolve_connection(conn, conn_id)
         .await
         .map_err(|error| JsonRpcError {
             code: -32000,

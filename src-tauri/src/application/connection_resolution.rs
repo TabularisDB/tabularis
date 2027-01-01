@@ -6,7 +6,6 @@ mod keychain;
 mod keychain_tests;
 
 use crate::commands;
-use crate::config::AppConfig;
 use crate::credential_cache;
 use crate::keychain_utils;
 use crate::models::{ConnectionParams, K8sConnection, SshConnection};
@@ -288,7 +287,6 @@ async fn get_or_generate_iam_token(
 pub(crate) async fn resolve_connection(
     mut conn: crate::models::SavedConnection,
     conn_id: &str,
-    config: &AppConfig,
 ) -> Result<(crate::models::SavedConnection, ConnectionParams), ConnectionResolutionError> {
     // A managed connection (the team share) has no credentials in the
     // keychain or the file: its source lives in the app, which this process is
@@ -377,7 +375,7 @@ pub(crate) async fn resolve_connection(
             conn.params.connection_uri = Some(value);
         } else if conn.params.connection_uri.is_none() {
             // A marker that promises a keychain URI is a required credential.
-            // credential. Do not continue to a report that makes the
+            // Do not continue to a report that makes the
             // connection look usable while its endpoint is missing.
             return Err(ConnectionResolutionError::new(format!(
                     "The connection URI for {owner} is marked as saved in the OS keychain, but no URI was found there. Re-enter the URI in the desktop app."
@@ -417,5 +415,18 @@ mod tests {
         };
         let expanded = expand_ssh_params(&params).await.unwrap();
         assert_eq!(expanded.ssh_allow_passphrase_prompt, Some(false));
+    }
+
+    #[tokio::test]
+    async fn k8s_over_ssh_attempts_to_expand_the_ssh_profile() {
+        let params = ConnectionParams {
+            k8s_enabled: Some(true),
+            k8s_ssh_mode: Some("remote".to_string()),
+            ssh_enabled: Some(false),
+            ssh_connection_id: Some("definitely-missing-profile".to_string()),
+            ..ConnectionParams::default()
+        };
+        let error = expand_ssh_params(&params).await.unwrap_err();
+        assert!(error.to_string().contains("definitely-missing-profile"));
     }
 }

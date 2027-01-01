@@ -135,6 +135,15 @@ async fn every_command_result_runs_cleanup_before_returning_the_code() {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr),
         );
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            combined.contains("1 passed"),
+            "isolated cleanup filter did not run exactly one test:\n{combined}"
+        );
         return;
     }
 

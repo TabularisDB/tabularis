@@ -685,3 +685,30 @@ fn set_cli_connection_access_updates_one_id_atomically() {
     let unchanged = set_cli_connection_access(&runtime, "stage-1", true).unwrap();
     assert_eq!(unchanged, vec!["stage-1".to_string()]);
 }
+
+#[test]
+fn config_file_lock_serializes_holders() {
+    use std::sync::{mpsc, Arc, Barrier};
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join(CONFIG_FILE);
+    let held = ConfigFileLock::acquire(&path).unwrap();
+
+    let (tx, rx) = mpsc::channel();
+    let barrier = Arc::new(Barrier::new(2));
+    let thread_barrier = Arc::clone(&barrier);
+    let thread_path = path.clone();
+    let waiter = std::thread::spawn(move || {
+        thread_barrier.wait();
+        let _guard = ConfigFileLock::acquire(&thread_path).unwrap();
+        tx.send(()).unwrap();
+    });
+    barrier.wait();
+
+    assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+    drop(held);
+    rx.recv_timeout(Duration::from_secs(5))
+        .expect("the second holder must acquire after the first releases");
+    waiter.join().unwrap();
+}

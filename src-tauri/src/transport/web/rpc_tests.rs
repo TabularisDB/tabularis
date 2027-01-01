@@ -2174,6 +2174,10 @@ async fn routes_settings_and_preferences_through_the_shared_application_api() {
             "save_config",
             serde_json::json!({"config": {"language": "en", "resultPageSize": 250}}),
         ),
+        (
+            "set_cli_connection_access",
+            serde_json::json!({"connectionId": "connection-1", "allowed": true}),
+        ),
         ("get_keybindings", serde_json::Value::Null),
         (
             "save_keybindings",
