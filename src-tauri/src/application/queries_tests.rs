@@ -3,6 +3,24 @@ use crate::commands::{register_abort_handle, QueryCancellationState};
 use std::time::Duration;
 
 #[test]
+fn server_time_uses_the_declared_sqlite_dialect_for_plugins() {
+    use crate::drivers::driver_trait::SqlDialect;
+
+    let mut capabilities = DriverCapabilities {
+        sql_dialect: Some(SqlDialect::Sqlite),
+        ..Default::default()
+    };
+    assert_eq!(
+        server_now_sql(&capabilities),
+        "SELECT datetime('now', 'localtime')"
+    );
+    for dialect in [Some(SqlDialect::Mysql), Some(SqlDialect::Postgres), None] {
+        capabilities.sql_dialect = dialect;
+        assert_eq!(server_now_sql(&capabilities), "SELECT NOW()");
+    }
+}
+
+#[test]
 fn oracle_editor_preserves_plsql_terminators() {
     use crate::drivers::driver_trait::SqlDialect;
     use crate::drivers::sql_syntax::SqlSyntaxDescriptor;
