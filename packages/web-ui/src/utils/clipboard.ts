@@ -105,9 +105,10 @@ export function columnNamesAsJson(columns: string[]): string {
     return JSON.stringify(columns);
 }
 
+// An unescaped backslash disappears before punctuation (`\.`) and ends the cell before a pipe.
 function markdownCell(cell: unknown, nullLabel: string = 'null'): string {
     return formatCellValue(cell, nullLabel)
-        .replace(/\|/g, '\\|')
+        .replace(/[\\|]/g, '\\$&')
         .replace(/\r\n|[\r\n]/g, '<br>');
 }
 

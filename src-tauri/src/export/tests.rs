@@ -261,6 +261,18 @@ fn markdown_escapes_pipes_and_newlines() {
 }
 
 #[test]
+fn markdown_escapes_backslashes() {
+    let md = collect_markdown(&[(
+        vec![r"C:\_tmp", "b"],
+        vec![json!(r"^\d+\.\d+$"), json!(r"x\|y")],
+    )]);
+    assert_eq!(
+        md,
+        "| C:\\\\_tmp | b |\n| --- | --- |\n| ^\\\\d+\\\\.\\\\d+$ | x\\\\\\|y |\n"
+    );
+}
+
+#[test]
 fn markdown_empty_stream_writes_nothing() {
     let md = collect_markdown(&[]);
     assert_eq!(md, "");

@@ -329,8 +329,8 @@ function parseMarkdown(text: string): string[][] {
 
 /**
  * Splits a Markdown table row into trimmed cells the way GFM does: a backslash
- * escapes the next character, so `\|` is a pipe inside the cell (Copy as Markdown
- * writes `a|b` as `a\|b`) and only an unescaped `|` separates cells.
+ * escapes the next character, so `\|` is a pipe and `\\` a backslash inside the cell
+ * (Copy as Markdown writes `a|b` as `a\|b`) and only an unescaped `|` separates cells.
  */
 function splitMarkdownRow(line: string): string[] {
     const pieces: string[] = [];
@@ -338,7 +338,7 @@ function splitMarkdownRow(line: string): string[] {
     for (let i = 0; i < line.length; i++) {
         const ch = line[i];
         if (ch === '\\' && i + 1 < line.length) {
-            cell += line[i + 1] === '|' ? '|' : ch + line[i + 1];
+            cell += /[\\|]/.test(line[i + 1]) ? line[i + 1] : ch + line[i + 1];
             i++;
         } else if (ch === '|') {
             pieces.push(cell);
