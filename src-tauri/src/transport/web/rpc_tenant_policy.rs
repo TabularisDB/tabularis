@@ -456,6 +456,7 @@ fn persistence_access(cmd: PersistenceRpcCommand) -> TenantAccess {
     match cmd {
         PersistenceRpcCommand::GetConfig
         | PersistenceRpcCommand::SaveConfig
+        | PersistenceRpcCommand::SetCliConnectionAccess
         | PersistenceRpcCommand::GetConfigJson
         | PersistenceRpcCommand::SaveConfigJson
         | PersistenceRpcCommand::GetKeybindings
