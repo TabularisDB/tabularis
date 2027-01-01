@@ -112,10 +112,45 @@ async fn every_command_result_runs_cleanup_before_returning_the_code() {
     // finish_command stops every external driver in the process-global
     // registry; serialise with plugin/registry tests that keep fixtures.
     let _registry = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+
+    // A tracked helper that must actually be stopped by finish_command, not
+    // merely counted as a cleanup invocation.
+    let mut command = if cfg!(windows) {
+        let mut command = std::process::Command::new("ping");
+        command.args(["-n", "30", "127.0.0.1"]);
+        command
+    } else {
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", "exec sleep 30"]);
+        command
+    };
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let (starting, child) =
+        crate::tunnel_processes::Starting::spawn(&mut command, crate::tunnel_processes::kill)
+            .expect("test helper should spawn before shutdown");
+    starting.started();
+    assert!(crate::tunnel_processes::tracked_count_for_test() > 0);
+
     let before = CLEANUP_CALLS.load(std::sync::atomic::Ordering::Relaxed);
     assert_eq!(finish_command(7).await, 7);
     assert_eq!(
         CLEANUP_CALLS.load(std::sync::atomic::Ordering::Relaxed),
         before + 1
     );
+    assert_eq!(crate::tunnel_processes::tracked_count_for_test(), 0);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if matches!(child.lock().unwrap().try_wait(), Ok(Some(_))) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "finish_command left the tracked helper running"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }

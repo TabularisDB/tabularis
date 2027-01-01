@@ -6,6 +6,7 @@ pub mod cli_access;
 mod cli_access_tests;
 pub mod connection_files;
 pub mod connection_lifecycle;
+pub mod connection_resolution;
 pub mod connections;
 pub mod data_files;
 pub mod database_objects;

@@ -10,8 +10,6 @@ use std::path::PathBuf;
 #[cfg(test)]
 mod tests;
 
-pub mod commands;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
 pub enum WebAuthMode {
     /// Authenticate remote users with a password.

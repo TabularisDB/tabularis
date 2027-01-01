@@ -112,6 +112,11 @@ pub fn stop_all() {
     registry().stop_all();
 }
 
+#[cfg(test)]
+pub(crate) fn tracked_count_for_test() -> usize {
+    registry().len()
+}
+
 /// A tunnel's child, tracked from spawn. Dropping it untracks the child (the
 /// tunnel failed and stopped it); [`Starting::started`] keeps it tracked
 /// until the tunnel's own `stop` calls [`untrack`].

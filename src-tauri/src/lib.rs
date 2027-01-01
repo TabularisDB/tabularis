@@ -18,8 +18,8 @@ pub mod ai_approval;
 #[cfg(test)]
 pub mod ai_approval_tests;
 pub mod ai_approval_watcher;
-pub mod editor_requests;
 pub mod ai_assistants;
+pub mod editor_requests;
 
 pub mod ai_notebook_export;
 #[cfg(test)]
@@ -302,7 +302,9 @@ pub fn run() {
         Some(cli::Command::Connections(_)) | Some(cli::Command::Capabilities(_))
     ) {
         let rt = tokio::runtime::Runtime::new().expect("Failed to create Tokio runtime");
-        let exit_code = rt.block_on(cli::commands::run(args.command.as_ref().unwrap()));
+        let exit_code = rt.block_on(transport::cli::commands::run(
+            args.command.as_ref().unwrap(),
+        ));
         std::process::exit(exit_code);
     }
 

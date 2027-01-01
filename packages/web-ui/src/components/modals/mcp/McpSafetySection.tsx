@@ -29,6 +29,7 @@ export function McpSafetySection() {
     const [connections, setConnections] = useState<ConnectionItem[]>([]);
     const [connectionsError, setConnectionsError] = useState<string | null>(null);
     const [savingAccess, setSavingAccess] = useState(false);
+    const [savingCliAccess, setSavingCliAccess] = useState(false);
 
     useEffect(() => {
         showAlertRef.current = showAlert;
@@ -96,9 +97,9 @@ export function McpSafetySection() {
     };
 
     const toggleCliConnectionAccess = async (id: string) => {
-        if (savingAccess) return;
+        if (savingCliAccess) return;
         const next = toggleConnectionOverride(cliAllowedList, id);
-        setSavingAccess(true);
+        setSavingCliAccess(true);
         try {
             // Persist first: updateSetting catches save failures, which would
             // leave the checkbox showing access the CLI does not actually have.
@@ -107,7 +108,7 @@ export function McpSafetySection() {
         } catch (error) {
             showAlert(String(error), {kind: 'error'});
         } finally {
-            setSavingAccess(false);
+            setSavingCliAccess(false);
         }
     };
 
@@ -247,7 +248,7 @@ export function McpSafetySection() {
                                         checked={cliAllowedList.includes(c.id)}
                                         onChange={() => toggleCliConnectionAccess(c.id)}
                                         aria-label={`${t('mcp.safety.cliAccessTitle')}: ${c.name}`}
-                                        disabled={savingAccess}
+                                        disabled={savingCliAccess}
                                         className="accent-accent-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                     />
                                     <span className="font-mono text-xs">{c.name}</span>

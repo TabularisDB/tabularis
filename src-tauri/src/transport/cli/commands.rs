@@ -1,9 +1,9 @@
 //! Headless `tabularis connections` and `tabularis capabilities` commands.
 //!
-//! These are the first CLI commands. They run without a Tauri runtime, reuse
-//! the normal application bootstrap (built-in and plugin drivers), and never
-//! open a database connection themselves: `capabilities` is answered from the
-//! saved connection and the driver manifest.
+//! These run without a Tauri runtime and reuse the normal application
+//! bootstrap (built-in and plugin drivers). `capabilities` resolves the saved
+//! credentials, IAM token, SSH/K8s tunnels and installed driver through the
+//! shared connection resolver, then reports the driver manifest and limits.
 
 use crate::application::cli_access::{
     cli_capabilities, ensure_cli_connection_allowed, filter_cli_connections,
@@ -27,8 +27,8 @@ fn connection_lookup_failure(error: &CliConnectionError) -> FailureKind {
 pub async fn run(command: &crate::cli::Command) -> i32 {
     // Interrupts (Ctrl+C, SIGTERM/SIGHUP) must stop SSM/SSH tunnels and plugin
     // drivers too, not just a normally returning command. On Unix this reuses
-    // the MCP termination handler; on Windows signals use the existing no-op
-    // path (windowless CLIs are controlled by the OS job object).
+    // the shared termination handler; on Windows signals use the existing
+    // no-op path (windowless CLIs are controlled by the OS job object).
     crate::mcp::termination::stop_plugins_on_termination_signal();
     let code = match command {
         crate::cli::Command::Connections(args) => run_connections(args.format).await,
@@ -52,16 +52,9 @@ static CLEANUP_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomic
 
 /// `std::process::exit` in lib.rs would skip destructors, so stop the global
 /// tunnel state and plugin drivers a command may have started before
-/// returning its exit code. These are the same global stops used by
-/// `runtime::lifecycle::shutdown_headless_runtime`, without needing a state
-/// that the CLI commands do not own.
+/// returning its exit code. Tunnel cleanup is shared with the MCP server.
 async fn stop_cli_resources() {
-    crate::ssh_tunnel::stop_all_tunnels();
-    crate::k8s_tunnel::stop_all_tunnels();
-    crate::ssm_tunnel::stop_all_tunnels();
-    crate::docker_relay::stop_all_relays();
-    crate::tunnel_processes::stop_all();
-    crate::proxy::stop_all_forwards();
+    crate::mcp::termination::stop_tunnels();
     crate::drivers::registry::shutdown_external_drivers().await;
 }
 
@@ -168,17 +161,21 @@ pub async fn run_capabilities(connection: &str) -> i32 {
     )
     .await;
 
-    // Resolve the saved credentials, tunnels and installed driver the same
-    // way the MCP server and desktop app do. This never prompts: MCP's
-    // expansion disables the UI passphrase prompt for headless use.
-    let (conn, db_params) =
-        match crate::mcp::resolve_db_params_for_cli(conn.clone(), &conn.id, &latest_config).await {
-            Ok(resolved) => resolved,
-            Err(error) => {
-                eprintln!("{}", error.message);
-                return cli::exit_code(Err(FailureKind::ExecutionFailed));
-            }
-        };
+    // Resolve saved credentials, IAM tokens, SSH/K8s tunnels and the installed
+    // driver through the shared resolver. Headless resolution never prompts.
+    let (conn, db_params) = match crate::application::connection_resolution::resolve_connection(
+        conn.clone(),
+        &conn.id,
+        &latest_config,
+    )
+    .await
+    {
+        Ok(resolved) => resolved,
+        Err(error) => {
+            eprintln!("{error}");
+            return cli::exit_code(Err(FailureKind::ExecutionFailed));
+        }
+    };
     let driver = match crate::drivers::registry::get_connection_driver(&db_params).await {
         Ok(driver) => driver,
         Err(error) => {
