@@ -1,4 +1,5 @@
 use crate::config::AppConfig;
+use crate::persistence::{restrict_to_current_user, write_private_file};
 use crate::query_history::{
     compute_query_history_insights, QueryHistoryExecutionRecord, QueryHistoryInsightsRequest,
     QueryHistoryInsightsResponse, MAX_INSIGHTS_EXECUTIONS,
@@ -1126,9 +1127,13 @@ pub(crate) fn backup_corrupt_file(path: &Path) -> Result<PathBuf, String> {
         ));
     }
     fs::rename(path, &backup).map_err(|error| error.to_string())?;
+    restrict_to_current_user(&backup);
     Ok(backup)
 }
 
+/// Replaces `path` through a temporary file and a rename. The file holds query
+/// text or notes, so only the current user can read it (see
+/// [`write_private_file`]).
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let directory = path
         .parent()
@@ -1139,9 +1144,9 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .and_then(|name| name.to_str())
         .unwrap_or("data.json");
     let temporary = directory.join(format!(".{file_name}.tmp.{}", Uuid::new_v4().simple()));
-    if let Err(error) = fs::write(&temporary, bytes) {
+    if let Err(error) = write_private_file(&temporary, bytes) {
         let _ = fs::remove_file(&temporary);
-        return Err(error.to_string());
+        return Err(error);
     }
     if let Err(error) = fs::rename(&temporary, path) {
         let _ = fs::remove_file(&temporary);

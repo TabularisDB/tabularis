@@ -1,4 +1,5 @@
 use crate::config::AppConfig;
+use crate::persistence::write_private_file;
 use crate::preferences::EditorPreferences;
 use crate::runtime::{state::ApplicationState, RuntimeContext};
 use once_cell::sync::Lazy;
@@ -724,7 +725,8 @@ pub fn save_editor_preferences_for_desktop(
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
     let content = serde_json::to_string_pretty(preferences).map_err(|error| error.to_string())?;
-    fs::write(path, content).map_err(|error| error.to_string())
+    // The open tabs are saved with their query text.
+    write_private_file(&path, content)
 }
 
 pub fn save_editor_preferences(

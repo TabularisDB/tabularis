@@ -252,4 +252,23 @@ mod tests {
         assert_eq!(group.contributing_executions.len(), 4);
         assert!(response.coverage.retention_cap_reached);
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_makes_the_file_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("history.json");
+        let mode =
+            |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        atomic_write(&path, b"[]").unwrap();
+        assert_eq!(mode(&path), 0o600);
+
+        // A file of an older version is replaced, a corrupt one only renamed.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        atomic_write(&path, b"[1]").unwrap();
+        assert_eq!(mode(&path), 0o600);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(mode(&backup_corrupt_file(&path).unwrap()), 0o600);
+    }
 }

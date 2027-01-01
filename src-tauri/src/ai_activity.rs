@@ -24,6 +24,7 @@ use std::borrow::Cow;
 use crate::drivers::driver_trait::{DriverCapabilities, SqlDialect};
 use crate::drivers::sql_syntax::SqlSyntax;
 use crate::paths::get_app_config_dir;
+use crate::persistence::{open_private_append, restrict_to_current_user, write_private_file};
 
 const ACTIVITY_FILENAME: &str = "ai_activity.jsonl";
 const LOCK_FILENAME: &str = "ai_activity.lock";
@@ -142,11 +143,7 @@ pub fn append_event_in(dir: &Path, event: &AiActivityEvent) -> Result<(), String
     let path = activity_path_in(dir);
     let mut line = serde_json::to_string(event).map_err(|e| e.to_string())?;
     line.push('\n');
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .map_err(|e| e.to_string())?;
+    let mut file = open_private_append(&path)?;
     // One write, so an entry of another process cannot land inside the line.
     file.write_all(line.as_bytes()).map_err(|e| e.to_string())
 }
@@ -184,11 +181,13 @@ pub fn rotate_if_needed_in(dir: &Path, max_entries: usize) -> Result<bool, Strin
         } else if src.exists() {
             let dst = rotated_path_in(dir, i + 1);
             fs::rename(&src, &dst).map_err(|e| e.to_string())?;
+            restrict_to_current_user(&dst);
         }
     }
     if active.exists() {
         let dst = rotated_path_in(dir, 1);
         fs::rename(&active, &dst).map_err(|e| e.to_string())?;
+        restrict_to_current_user(&dst);
     }
     // Without the whole log nobody knows which files are left over.
     if let Ok(events) = read_all_events_in(dir) {
@@ -1535,7 +1534,7 @@ pub fn save_session_state_in(dir: &Path, state: &SessionState) -> Result<(), Str
     ensure_dir(dir)?;
     let path = session_state_path_in(dir);
     let content = serde_json::to_string_pretty(state).map_err(|e| e.to_string())?;
-    fs::write(&path, content).map_err(|e| e.to_string())
+    write_private_file(&path, content)
 }
 
 /// Returns the active MCP session id, generating a new one if none exists or

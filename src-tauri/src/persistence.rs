@@ -259,6 +259,43 @@ pub fn write_private_file(path: &Path, contents: impl AsRef<[u8]>) -> Result<(),
     }
 }
 
+/// Opens `path` for appending, with the same mode as [`write_private_file`].
+/// Tightening an existing file is best effort: a log must keep working on a
+/// file system without modes.
+pub fn open_private_append(path: &Path) -> Result<fs::File, String> {
+    let mut options = fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if file
+            .metadata()
+            .is_ok_and(|metadata| metadata.permissions().mode() & 0o077 != 0)
+        {
+            let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+        }
+    }
+    Ok(file)
+}
+
+/// Tightens a file that is kept without being written again, such as a renamed
+/// one, to the mode of [`write_private_file`]. Best effort.
+pub fn restrict_to_current_user(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
 /// Keeps connection secrets out of the config file after a successful keychain
 /// write. When the keychain is unavailable, the secrets stay on `params` and
 /// `save_in_keychain` is cleared so the file is the source of truth and the

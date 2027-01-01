@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::paths::get_app_config_dir;
+use crate::persistence::write_private_file;
 
 const DIR_NAME: &str = "pending_approvals";
 
@@ -96,7 +97,7 @@ pub fn write_pending_in(base: &Path, req: &PendingApproval) -> Result<PathBuf, S
     let dir = ensure_dir(base)?;
     let path = dir.join(format!("{}.pending.json", req.id));
     let content = serde_json::to_string_pretty(req).map_err(|e| e.to_string())?;
-    fs::write(&path, content).map_err(|e| e.to_string())?;
+    write_private_file(&path, content)?;
     Ok(path)
 }
 
@@ -151,7 +152,7 @@ pub fn write_decision_in(base: &Path, decision: &ApprovalDecision) -> Result<(),
     ensure_dir(base)?;
     let path = decision_file(base, &decision.approval_id);
     let content = serde_json::to_string_pretty(decision).map_err(|e| e.to_string())?;
-    fs::write(&path, content).map_err(|e| e.to_string())
+    write_private_file(&path, content)
 }
 
 pub fn read_decision_in(base: &Path, id: &str) -> Result<Option<ApprovalDecision>, String> {
