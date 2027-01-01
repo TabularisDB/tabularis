@@ -23,6 +23,35 @@ const DEFAULT_TABRENAME_PROMPT: &str = "You are an assistant that generates conc
 
 static PERSISTENCE_WRITE_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 
+/// Serialises the whole read-modify-write across processes (desktop app and
+/// `tabularis web` share one config file). The process-local mutex above only
+/// covers sessions in this process.
+struct ConfigFileLock(std::fs::File);
+
+impl ConfigFileLock {
+    fn acquire(config_path: &Path) -> Result<Self, String> {
+        let parent = config_path
+            .parent()
+            .ok_or_else(|| "Invalid config path".to_string())?;
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(parent.join(".config.lock"))
+            .map_err(|error| error.to_string())?;
+        fs2::FileExt::lock_exclusive(&file).map_err(|error| error.to_string())?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for ConfigFileLock {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.0);
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PromptKind {
     System,
@@ -268,6 +297,7 @@ fn update_config(
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let path = runtime.paths.config_dir().join(CONFIG_FILE);
+    let _config_lock = ConfigFileLock::acquire(&path)?;
     let mut config = load_trusted_config_path(&path)?;
     update(&mut config);
     write_config(&path, &config)?;
@@ -543,6 +573,7 @@ pub fn save_config_json(
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let path = runtime.paths.config_dir().join(CONFIG_FILE);
+    let _config_lock = ConfigFileLock::acquire(&path)?;
     if session_id.is_some() {
         let existing = load_config_path(&path);
         config.last_active_connection_id = existing.last_active_connection_id;
@@ -785,6 +816,7 @@ pub fn set_last_active_connection_for_desktop(
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let path = runtime.paths.config_dir().join(CONFIG_FILE);
+    let _config_lock = ConfigFileLock::acquire(&path)?;
     let mut config = load_trusted_config_path(&path)?;
     config.last_active_connection_id = connection_id;
     write_config(&path, &config)
