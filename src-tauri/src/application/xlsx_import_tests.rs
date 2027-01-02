@@ -284,6 +284,45 @@ fn preview_multi_sheet_workbook_preserves_mixed_types_and_nulls() {
 }
 
 #[test]
+fn preview_keeps_column_names_in_other_scripts() {
+    let headers = [
+        "Прізвище",
+        "Ціна, USD",
+        "Місто 2",
+        "都道府県",
+        "नाम",
+        "Größe",
+        "***",
+    ];
+    let (mut header_cells, mut data_cells) = (String::new(), String::new());
+    for (col, header) in headers.into_iter().enumerate() {
+        header_cells += &format!(
+            r#"<c r="{}" t="inlineStr"><is><t>{header}</t></is></c>"#,
+            excel_cell_ref(0, col as u32)
+        );
+        data_cells += &format!(r#"<c r="{}"><v>1</v></c>"#, excel_cell_ref(1, col as u32));
+    }
+    let bytes = build_xlsx(&[SheetSpec {
+        name: "Аркуш",
+        rows_xml: &format!(r#"<row r="1">{header_cells}</row><row r="2">{data_cells}</row>"#),
+    }]);
+    let preview = preview_xlsx_bytes(bytes, None, None).unwrap();
+
+    assert_eq!(
+        preview.headers,
+        vec![
+            "прізвище",
+            "ціна_usd",
+            "місто_2",
+            "都道府県",
+            "नाम",
+            "größe",
+            "col_7"
+        ]
+    );
+}
+
+#[test]
 fn preview_selects_other_sheets_and_toggles_header_row() {
     let bytes = multi_sheet_workbook();
 

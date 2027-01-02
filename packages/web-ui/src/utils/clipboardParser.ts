@@ -355,10 +355,14 @@ function splitMarkdownRow(line: string): string[] {
     return pieces.slice(1, -1).map((c) => c.trim());
 }
 
+/**
+ * Column name for a header: letters, digits and combining marks of any script stay,
+ * anything else becomes `_`. `sanitize_column_name` in `xlsx_import.rs` does the same.
+ */
 function sanitizeColumnName(name: string, index: number): string {
     const sanitized = name
         .trim()
-        .replace(/[^a-zA-Z0-9_]/g, '_')
+        .replace(/[^\p{Alphabetic}\p{N}\p{M}_]/gu, '_')
         .replace(/^_+|_+$/g, '')
         .replace(/_+/g, '_')
         .toLowerCase();
