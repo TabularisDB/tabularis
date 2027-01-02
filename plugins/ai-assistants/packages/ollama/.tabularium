@@ -27,7 +27,8 @@
             "stream": false,
             "think": "{{settings.think}}",
             "options": {
-              "temperature": 0.0
+              "temperature": 0.0,
+              "num_ctx": "{{settings.num_ctx}}"
             }
           },
           "append_path": "/api/chat"
@@ -65,6 +66,12 @@
       "description": "Let reasoning models think before answering. Slower, and on small machines it can exceed the request timeout. Turn on only for models that support thinking.",
       "type": "boolean",
       "default": false
+    },
+    {
+      "key": "num_ctx",
+      "label": "Context window (tokens)",
+      "description": "Leave empty to use Ollama's default. Raise it when large schemas produce wrong SQL: prompts longer than the context are truncated.",
+      "type": "number"
     }
   ],
   "license": "Apache-2.0",

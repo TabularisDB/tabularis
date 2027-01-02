@@ -60,7 +60,11 @@ known list is used.
 
 Body references `{{model}}`, `{{prompt}}`, `{{system_prompt}}` and
 `{{settings.field}}` replace an exact JSON string while preserving JSON types.
-They never parse user text as JSON or execute expressions. URL templates accept
+They never parse user text as JSON or execute expressions. A setting declared
+without a `default` and not `required` is optional: while the user leaves it
+empty, an object member bound to it is left out of the body, so the API keeps
+its own default. Clearing a field with a `default` restores that default.
+URL templates accept
 settings references and `{{model}}` as a resource path after an absolute endpoint
 prefix ending in `/`. Model segments are URL encoded; empty segments and `.` or
 `..` are rejected. A model cannot replace the origin, insert a query, or expose

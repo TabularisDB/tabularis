@@ -55,12 +55,27 @@ pub fn render(value: &Value, variables: &Value) -> Result<Value, String> {
             variable(&text[2..text.len() - 2], variables).cloned()
         }
         Value::Array(items) => items.iter().map(|item| render(item, variables)).collect(),
-        Value::Object(object) => object
-            .iter()
-            .map(|(key, value)| Ok((key.clone(), render(value, variables)?)))
-            .collect(),
+        Value::Object(object) => {
+            let mut rendered = serde_json::Map::new();
+            for (key, value) in object {
+                if !is_unset_setting(value, variables) {
+                    rendered.insert(key.clone(), render(value, variables)?);
+                }
+            }
+            Ok(Value::Object(rendered))
+        }
         _ => Ok(value.clone()),
     }
+}
+
+/// An exact `{{settings.key}}` reference to an optional setting left empty: the member is
+/// omitted, so the API applies its own default instead of receiving `null`.
+fn is_unset_setting(value: &Value, variables: &Value) -> bool {
+    value
+        .as_str()
+        .and_then(|text| text.strip_prefix("{{settings."))
+        .and_then(|text| text.strip_suffix("}}"))
+        .is_some_and(|key| variables["settings"].get(key) == Some(&Value::Null))
 }
 
 fn variable<'a>(name: &str, variables: &'a Value) -> Result<&'a Value, String> {
