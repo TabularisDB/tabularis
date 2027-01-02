@@ -417,6 +417,41 @@ describe('analyzeSqlSmells', () => {
             }
         });
 
+        it('marks writes where the target sits in a CROSS JOIN, comma item, or outer-preserved side', () => {
+            const unfiltered = [
+                ['UPDATE a CROSS JOIN b LEFT JOIN c ON c.id = b.id SET a.x = 1', 'mysql'],
+                ['UPDATE a JOIN b LEFT JOIN c ON c.id = b.id SET a.x = 1', 'mysql'],
+                ['UPDATE a SET x = 1 FROM a CROSS JOIN b LEFT JOIN c ON c.id = b.id', 'postgres'],
+                ['DELETE FROM a USING a CROSS JOIN b LEFT JOIN c ON c.id = b.id', 'postgres'],
+                ['UPDATE a SET x = 1 FROM a CROSS JOIN b JOIN c ON c.id = b.id', 'postgres'],
+                ['UPDATE t SET a = u.a FROM t, u JOIN v ON u.id = v.id', 'postgres'],
+                ['DELETE FROM t USING t, u JOIN v ON u.id = v.id', 'postgres'],
+                ['DELETE t FROM t, u JOIN v ON u.id = v.id', 'mysql'],
+                ['DELETE a, b FROM a JOIN c ON a.id = c.id, b', 'mysql'],
+                ['UPDATE t, u JOIN v ON u.id = v.id SET t.a = 1', 'mysql'],
+                ['UPDATE t, u JOIN v ON u.id = v.id SET a = 1', 'mysql'],
+                [
+                    'UPDATE a SET x = 1 FROM u JOIN v ON u.id = v.id RIGHT JOIN a ON a.id = u.id',
+                    'postgres',
+                ],
+                ['UPDATE u JOIN v ON u.id = v.id RIGHT JOIN a ON a.id = u.id SET a.x = 1', 'mysql'],
+            ];
+            for (const [sql, dialect] of unfiltered) {
+                expect(marked(sql, 'deleteUpdateWithoutWhere', dialect)).toHaveLength(1);
+            }
+
+            const filtered = [
+                ['UPDATE t SET a = u.a FROM t JOIN u ON u.id = t.id, config', 'postgres'],
+                ['UPDATE t, u JOIN v ON u.id = v.id SET u.a = 1', 'mysql'],
+                ['UPDATE a JOIN c ON c.id = a.id LEFT JOIN b ON b.id = a.id SET a.x = 1', 'mysql'],
+                ['UPDATE orders o STRAIGHT_JOIN tmp t ON t.id = o.id SET o.x = t.x', 'mysql'],
+                ['DELETE t FROM t NATURAL JOIN archived_ids', 'mysql'],
+            ];
+            for (const [sql, dialect] of filtered) {
+                expect(marked(sql, 'deleteUpdateWithoutWhere', dialect)).toEqual([]);
+            }
+        });
+
         it('marks writes after a WITH list', () => {
             const del = 'WITH x AS (SELECT id FROM s WHERE ok) DELETE FROM t';
             expect(marked(del, 'deleteUpdateWithoutWhere', 'postgres')).toEqual(['DELETE']);

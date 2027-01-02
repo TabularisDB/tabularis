@@ -774,6 +774,24 @@ describe('rowsToMarkdown', () => {
         expect(result).toBe('| col1 | col2 |\n| --- | --- |\n| a\\|b | line1<br>line2 |');
     });
 
+    it('escapes backslashes, so a regex or a path renders unchanged', () => {
+        const result = rowsToMarkdown([['^\\d+\\.\\d+$', 'a\\|b']], ['C:\\_tmp', 'x']);
+        expect(result).toBe(
+            '| C:\\\\\\_tmp | x |\n| --- | --- |\n| ^\\\\d+\\\\.\\\\d+$ | a\\\\\\|b |',
+        );
+    });
+
+    it('escapes backticks, so no code span shows the escaped backslashes', () => {
+        expect(rowsToMarkdown([['`C:\\new`']], ['x'], 'null', false)).toBe('| \\`C:\\\\new\\` |');
+    });
+
+    it('escapes the character after a backslash if it would format the text', () => {
+        const rows = [['^\\*.+\\*$', '\\_init\\_', '\\[a\\](b)', '\\![a](b)', 'user_id']];
+        expect(rowsToMarkdown(rows, [], 'null', false)).toBe(
+            '| ^\\\\\\*.+\\\\\\*$ | \\\\\\_init\\\\\\_ | \\\\\\[a\\\\\\](b) | \\\\\\![a](b) | user_id |',
+        );
+    });
+
     it('omits header and separator when includeHeaders is false', () => {
         const result = rowsToMarkdown([[1, 'Alice']], ['id', 'name'], 'null', false);
         expect(result).toBe('| 1 | Alice |');
