@@ -2612,6 +2612,7 @@
     "exportScopeAll": "Semua baris",
     "exportScopeLoaded": "Hasil saat ini",
     "exportLoadedRowsWarning": "Hanya {{loaded}} baris yang dimuat yang diekspor dari total {{total}} baris. Telusuri hasil per halaman atau jalankan kueri yang lebih sempit sebelum mengekspor jika Anda memerlukan lebih banyak baris.",
+    "exportShortenedBlobsWarning": "File berisi nilai biner besar yang hanya bagian awalnya yang diekspor, sehingga tidak lengkap.",
     "exportLoadedRowsWarningUnknownTotal": "Hanya {{loaded}} baris yang dimuat yang diekspor. Hasil memiliki lebih banyak baris daripada yang dimuat. Telusuri hasil per halaman atau jalankan kueri yang lebih sempit sebelum mengekspor jika Anda memerlukan lebih banyak baris.",
     "queryParameters": "Parameter Kueri",
     "formatSql": "Format SQL",

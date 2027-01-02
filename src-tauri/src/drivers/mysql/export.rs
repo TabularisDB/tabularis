@@ -7,7 +7,7 @@ use sqlx::{Column, Row};
 use crate::models::ConnectionParams;
 use crate::pool_manager::get_mysql_pool;
 
-use super::extract::extract_value;
+use super::extract::{extract_value, extract_value_full};
 
 /// Streams the rows produced by `query` against a MySQL connection, calling
 /// `on_row` once per row with the column names (captured from the first row)
@@ -16,12 +16,16 @@ use super::extract::extract_value;
 /// With the `session_id` of a tab inside a transaction, the query runs on
 /// that tab's pinned connection, so the export sees its uncommitted changes.
 ///
+/// With `full_binary`, binary values are passed whole instead of as the grid's
+/// preview.
+///
 /// The caller is responsible for ranking, formatting, and finishing whatever
 /// sink consumes the rows — this function only handles the database stream.
 pub async fn stream_query<F>(
     params: &ConnectionParams,
     query: &str,
     session_id: Option<&str>,
+    full_binary: bool,
     mut on_row: F,
 ) -> Result<(), String>
 where
@@ -38,7 +42,7 @@ where
             } else {
                 sqlx::query(query).fetch(conn)
             };
-            let streamed = stream_rows(rows, &mut on_row).await;
+            let streamed = stream_rows(rows, full_binary, &mut on_row).await;
             read.finish(streamed.is_ok()).await;
             return streamed;
         }
@@ -50,11 +54,12 @@ where
     } else {
         sqlx::query(query).fetch(&pool)
     };
-    stream_rows(rows, &mut on_row).await
+    stream_rows(rows, full_binary, &mut on_row).await
 }
 
 async fn stream_rows<F>(
     mut rows: BoxStream<'_, Result<MySqlRow, sqlx::Error>>,
+    full_binary: bool,
     on_row: &mut F,
 ) -> Result<(), String>
 where
@@ -71,7 +76,10 @@ where
         let h = headers.as_ref().expect("headers initialized");
 
         let values: Vec<Value> = (0..row.columns().len())
-            .map(|i| extract_value(&row, i, None))
+            .map(|i| match full_binary {
+                true => extract_value_full(&row, i),
+                false => extract_value(&row, i, None),
+            })
             .collect();
 
         on_row(h, &values)?;

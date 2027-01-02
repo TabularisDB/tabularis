@@ -2655,6 +2655,7 @@
     "exportScopeAll": "All rows",
     "exportScopeLoaded": "Current results",
     "exportLoadedRowsWarning": "Only {{loaded}} loaded rows were exported out of {{total}} total rows. Page through the result or run a narrower query before exporting if you need more rows.",
+    "exportShortenedBlobsWarning": "The file contains large binary values of which only the beginning was exported, so they are incomplete.",
     "exportLoadedRowsWarningUnknownTotal": "Only {{loaded}} loaded rows were exported. The result has more rows than were loaded. Page through the result or run a narrower query before exporting if you need more rows.",
     "queryParameters": "Query Parameters",
     "formatSql": "Format SQL",
