@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.0](https://github.com/TabularisDB/tabularis/compare/create-plugin-v0.5.1...create-plugin-v0.6.0) (2027-01-02)
+
+
+### Features
+
+* **create-plugin:** accept `[` as an identifier quote ([#2206](https://github.com/TabularisDB/tabularis/issues/2206)) ([4ce6f61](https://github.com/TabularisDB/tabularis/commit/4ce6f61a05cd901bc16921fdb147608d24705dcf))
+
+
+### Bug Fixes
+
+* **notebooks:** preserve scalar syntax in fenced code blocks on HTML export ([#1558](https://github.com/TabularisDB/tabularis/issues/1558)) ([e2e8890](https://github.com/TabularisDB/tabularis/commit/e2e88908327355a1dee694486c6a997bdb55a481))
+* **themes:** point theme schema $id at its current location ([#1955](https://github.com/TabularisDB/tabularis/issues/1955)) ([c298b2e](https://github.com/TabularisDB/tabularis/commit/c298b2e71ba00648aa682864ec05dcb7c24609ff))
+
 ## [0.5.1](https://github.com/TabularisDB/tabularis/compare/create-plugin-v0.5.0...create-plugin-v0.5.1) (2026-12-18)
 
 
