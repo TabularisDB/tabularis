@@ -408,7 +408,10 @@ describe('Markdown table parsing', () => {
             ['-', '--'],
             ['---', '---'],
         ]);
-        expect(reParseWithHeaderOption(md, false, result).rows).toEqual([['item', 'status'], ...result.rows]);
+        expect(reParseWithHeaderOption(md, false, result).rows).toEqual([
+            ['item', 'status'],
+            ...result.rows,
+        ]);
     });
 
     it('parses header and data rows, skipping separator', () => {

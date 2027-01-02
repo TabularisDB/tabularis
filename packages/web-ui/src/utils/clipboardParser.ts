@@ -319,11 +319,11 @@ function parseJsonArray(text: string): {headers: string[]; rows: string[][]} | n
 }
 
 function parseMarkdown(text: string): string[][] {
+    // Only the row directly below the header can delimit it. Dashes in later rows are data.
     return text
         .trim()
         .split('\n')
         .filter((l) => l.trim().startsWith('|'))
-        // Only the row directly below the header can delimit it. Dashes in later rows are data.
         .filter((l, index) => index !== 1 || !/^\s*\|[\s\-:|]+\|\s*$/.test(l))
         .map(splitMarkdownRow);
 }
