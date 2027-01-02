@@ -426,7 +426,27 @@ describe('Markdown table parsing', () => {
 
     it('splits at a pipe that follows an escaped backslash', () => {
         const result = parseClipboardText('| a | b |\n|---|---|\n| x\\\\| y |');
-        expect(result.rows).toEqual([['x\\\\', 'y']]);
+        expect(result.rows).toEqual([['x\\', 'y']]);
+    });
+
+    it('reads back backslashes that Copy as Markdown escaped', () => {
+        const rows = [
+            [
+                'a\\|b',
+                '^\\d+\\.\\d+$',
+                '\\\\server\\_share\\',
+                '`C:\\new`',
+                '^\\*.+\\*$',
+                '\\\\*_a\\![b](c)',
+            ],
+        ];
+        const result = parseClipboardText(rowsToMarkdown(rows, ['a', 'b', 'c', 'd', 'e', 'f']));
+        expect(result.rows).toEqual(rows);
+    });
+
+    it('keeps a single backslash before other characters', () => {
+        const result = parseClipboardText('| a | b |\n|---|---|\n| C:\\new | C:\\_tmp |');
+        expect(result.rows).toEqual([['C:\\new', 'C:\\_tmp']]);
     });
 });
 
