@@ -176,6 +176,17 @@ vi.mock('@/hooks/useDrivers', () => ({
                     sql_dialect: 'mysql',
                 },
             },
+            ...['file-vault', 'folder-vault'].map((id) => ({
+                id,
+                name: id,
+                version: '1.0.0',
+                is_builtin: false,
+                capabilities: {
+                    file_based: id === 'file-vault',
+                    folder_based: id === 'folder-vault',
+                    connection_string: false,
+                },
+            })),
             {
                 id: 'sqlite',
                 name: 'SQLite',
@@ -3512,6 +3523,60 @@ describe('NewConnectionModal extra_fields slot plugin secrets', () => {
         connection.plugin_secret_keys = ['credential'];
         return connection;
     }
+
+    it.each([
+        ['file-vault', 'newConnection.filePathPlaceholder'],
+        ['folder-vault', 'newConnection.folderPathPlaceholder'],
+    ])('tests and saves a secret alongside the path for %s', async (driver, placeholder) => {
+        const connection = createInitialConnection({driver, database: '/tmp/vault'});
+        connection.plugin_secret_keys = ['credential'];
+        const registry = registryWith({
+            pluginId: driver,
+            slot: 'connection-modal.extra_fields',
+            component: PluginSecretField,
+        });
+        render(
+            <PluginSlotContext.Provider value={registry}>
+                <NewConnectionModal
+                    isOpen={true}
+                    onClose={vi.fn()}
+                    onSave={vi.fn()}
+                    initialConnection={connection}
+                />
+            </PluginSlotContext.Provider>,
+        );
+
+        expect(await screen.findByPlaceholderText(placeholder)).toHaveValue('/tmp/vault');
+        const input = screen.getByLabelText('plugin-credential');
+        expect(input).toHaveAttribute('placeholder', 'stored-secret');
+        expect(input).toHaveValue('');
+        fireEvent.change(input, {target: {value: 'replacement'}});
+        fireEvent.click(screen.getByText('newConnection.testConnection'));
+
+        await waitFor(() => {
+            expect(invokeArgs('test_connection')?.request).toMatchObject({
+                params: {driver, database: '/tmp/vault'},
+                plugin_secret_changes: {credential: 'replacement'},
+            });
+        });
+        fireEvent.click(screen.getByText('newConnection.save'));
+        await waitFor(() => {
+            expect(invokeArgs('update_connection')?.pluginSecretChanges).toEqual({
+                credential: 'replacement',
+            });
+        });
+        expect(JSON.stringify(updateConnectionPayload())).not.toContain('replacement');
+    });
+
+    it('keeps other plugins out of the selected file driver’s secret fields', async () => {
+        renderModalWithSecretField(
+            createInitialConnection({driver: 'file-vault', database: '/tmp/vault'}),
+        );
+        expect(
+            await screen.findByPlaceholderText('newConnection.filePathPlaceholder'),
+        ).toBeVisible();
+        expect(screen.queryByLabelText('plugin-credential')).toBeNull();
+    });
 
     it('exposes a stored secret only as metadata', async () => {
         renderModalWithSecretField(connectionWithStoredSecret());
