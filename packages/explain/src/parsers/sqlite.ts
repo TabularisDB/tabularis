@@ -99,22 +99,23 @@ export function parseSqliteEqpRows(entries: SqliteEqpRow[]): ExplainPlan {
  * ` USING INTEGER PRIMARY KEY (rowid=?)`, ` VIRTUAL TABLE INDEX 0:M1`.
  */
 const SQLITE_ACCESS_PATH =
-    / (?:USING (?:(INTEGER PRIMARY KEY|PRIMARY KEY)|(AUTOMATIC (?:PARTIAL )?COVERING INDEX)|(?:COVERING )?INDEX)(?= |$)|VIRTUAL TABLE INDEX )/;
+    /(?: EXISTS)? (?:USING (?:(INTEGER PRIMARY KEY|PRIMARY KEY)|(AUTOMATIC (?:PARTIAL )?COVERING INDEX)|(?:COVERING )?INDEX)(?= |$)|VIRTUAL TABLE INDEX )/;
 
 /**
  * Splits `order items USING INDEX idx (sku=?)` into the table and the index.
  * SQLite does not quote the table, so a name with spaces is everything before
- * the access path. The ` LEFT-JOIN` it can end with belongs to neither.
+ * the access path. The ` LEFT-JOIN` at the end of a detail belongs to neither, nor
+ * does the ` EXISTS` after a table that SQLite reads for a `WHERE EXISTS (...)`.
  */
 function parseSqliteAccess(text: string): [string, string | null] {
     const access = text.replace(/ LEFT-JOIN$/, '');
     const path = SQLITE_ACCESS_PATH.exec(access);
-    if (path === null) return [access, null];
+    if (path === null) return [access.replace(/ EXISTS$/, ''), null];
 
     const [matched, primaryKey, automaticIndex] = path;
     const relation = access.slice(0, path.index);
     if (primaryKey !== undefined) return [relation, 'PRIMARY KEY'];
-    if (matched.startsWith(' VIRTUAL')) return [relation, null];
+    if (matched.includes(' VIRTUAL TABLE ')) return [relation, null];
     const index = access.slice(path.index + matched.length).trim();
     // SQLite builds an automatic index for this query alone; it has no name.
     return [relation, automaticIndex === undefined ? index : `${automaticIndex} ${index}`];

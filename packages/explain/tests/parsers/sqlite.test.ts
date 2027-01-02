@@ -24,7 +24,7 @@ describe('sqlite parsers', () => {
             expect(indexCondition).toBe('idx_users_name');
         });
 
-        // The details below are what SQLite 3.50 prints.
+        // The details below are what SQLite prints, the ones with EXISTS since 3.51.
         it.each([
             ['SCAN order items', 'Scan', 'order items', null],
             ['SCAN order items LEFT-JOIN', 'Scan', 'order items', null],
@@ -41,6 +41,14 @@ describe('sqlite parsers', () => {
                 'PRIMARY KEY',
             ],
             ['SCAN search notes VIRTUAL TABLE INDEX 0:M1', 'Scan', 'search notes', null],
+            ['SCAN order items EXISTS', 'Scan', 'order items', null],
+            [
+                'SEARCH order items EXISTS USING INDEX idx (a=?)',
+                'Search',
+                'order items',
+                'idx (a=?)',
+            ],
+            ['SCAN notes EXISTS VIRTUAL TABLE INDEX 0:M1', 'Scan', 'notes', null],
         ])('keeps the whole table name in "%s"', (detail, nodeType, relation, index) => {
             expect(parseSqliteDetail(detail)).toEqual([nodeType, relation, index]);
         });
