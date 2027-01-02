@@ -65,6 +65,31 @@ describe('dateGroups', () => {
             expect(result[0][0]).toBe('dateGroupThisMonth');
         });
 
+        it.each([
+            ['2027-03-31', '2027-02-28', '2027-02-27'],
+            ['2028-03-31', '2028-02-29', '2028-02-28'],
+            ['2027-05-31', '2027-04-30', '2027-04-29'],
+            ['2027-01-31', '2026-12-31', '2026-12-30'],
+            ['2027-04-15', '2027-03-15', '2027-03-14'],
+        ])('uses an inclusive one-month cutoff on %s', (today, cutoff, before) => {
+            vi.setSystemTime(new Date(today));
+            const recent = makeItem(cutoff);
+            const older = makeItem(before);
+            expect(groupByDate([recent, older], getDate, TZ)).toEqual([
+                ['dateGroupThisMonth', [recent]],
+                ['dateGroupOlder', [older]],
+            ]);
+        });
+
+        it('uses the display timezone at month end', () => {
+            // Still March 31 in Los Angeles.
+            vi.setSystemTime(new Date('2027-04-01T01:00:00Z'));
+            const item = makeItem('2027-02-28T12:00:00Z');
+            expect(groupByDate([item], getDate, 'America/Los_Angeles')).toEqual([
+                ['dateGroupThisMonth', [item]],
+            ]);
+        });
+
         it('should group old items', () => {
             // 2 months ago
             const items = [makeItem('2026-02-10T12:00:00.000Z')];
