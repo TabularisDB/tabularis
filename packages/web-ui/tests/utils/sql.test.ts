@@ -439,6 +439,50 @@ describe('sql utils', () => {
             expect(isDataModifyingQuery('# note\nSELECT * FROM t')).toBe(false);
         });
 
+        it('detects writes behind leading nested block comments (PostgreSQL / MSSQL)', () => {
+            expect(isDataModifyingQuery('/* outer /* inner */ still outer */ DELETE FROM t')).toBe(
+                true,
+            );
+            expect(
+                isDataModifyingQuery('/* outer /* inner */ still outer */ UPDATE t SET a = 1'),
+            ).toBe(true);
+            expect(
+                isDataModifyingQuery(
+                    '/* outer /* inner */ still outer */ WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d',
+                ),
+            ).toBe(true);
+            expect(
+                isDataModifyingQuery('/* outer /* inner */ still outer */ SELECT * INTO t2 FROM t'),
+            ).toBe(true);
+            expect(
+                isDataModifyingQuery('# note\n/* outer /* inner */ still outer */ DELETE FROM t'),
+            ).toBe(true);
+            expect(
+                isDataModifyingQuery("# don't\n/* a /* b ' c */ d ' e */\nSELECT * INTO t2 FROM t"),
+            ).toBe(true);
+            expect(
+                isDataModifyingQuery(
+                    "# don't\nWITH c AS (SELECT 1) /* a /* b ' c */ d ' e */ DELETE FROM t",
+                ),
+            ).toBe(true);
+            expect(
+                isDataModifyingQuery(
+                    '/* a /* b */ \' */ WITH c AS (SELECT """a"b""") DELETE FROM t',
+                ),
+            ).toBe(true);
+            expect(
+                isDataModifyingQuery(
+                    "# don't\nSELECT /* a /* b ' c */ d ' e */ 'C:\\' INTO t2 FROM t",
+                ),
+            ).toBe(true);
+            expect(
+                isDataModifyingQuery('/* outer /* inner */ still outer */ SELECT * FROM t'),
+            ).toBe(false);
+            expect(
+                isDataModifyingQuery('/* outer /* DELETE FROM t */ still outer */ SELECT * FROM t'),
+            ).toBe(false);
+        });
+
         it('should detect INSERT', () => {
             expect(isDataModifyingQuery('INSERT INTO t VALUES (1)')).toBe(true);
         });

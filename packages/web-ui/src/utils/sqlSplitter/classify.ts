@@ -51,6 +51,32 @@ export interface LeadingCommentOptions {
      * `#` is an operator (PostgreSQL) or an identifier character (Oracle).
      */
     readonly hashComments?: boolean;
+    /**
+     * Allow block comments to nest, as PostgreSQL and T-SQL do. Off by
+     * default: dialects without nesting end a block comment at the first
+     * closing marker.
+     */
+    readonly nestedBlockComments?: boolean;
+}
+
+function skipLeadingBlockComment(s: string, nested: boolean): string {
+    let depth = 1;
+    let index = 2;
+    while (index + 1 < s.length) {
+        if (nested && s[index] === '/' && s[index + 1] === '*') {
+            depth += 1;
+            index += 2;
+            continue;
+        }
+        if (s[index] === '*' && s[index + 1] === '/') {
+            depth -= 1;
+            index += 2;
+            if (depth === 0) return s.slice(index);
+            continue;
+        }
+        index += 1;
+    }
+    return '';
 }
 
 export function stripLeadingComments(query: string, options: LeadingCommentOptions = {}): string {
@@ -61,8 +87,7 @@ export function stripLeadingComments(query: string, options: LeadingCommentOptio
             const nl = s.indexOf('\n');
             s = nl === -1 ? '' : s.slice(nl + 1);
         } else if (s.startsWith('/*')) {
-            const end = s.indexOf('*/');
-            s = end === -1 ? '' : s.slice(end + 2);
+            s = skipLeadingBlockComment(s, Boolean(options.nestedBlockComments));
         } else {
             break;
         }
@@ -87,14 +112,14 @@ export function leadingKeyword(query: string, options: LeadingCommentOptions = {
     return match ? match[1].toUpperCase() : '';
 }
 
-export function isSelect(query: string): boolean {
-    return leadingKeyword(query) === 'SELECT';
+export function isSelect(query: string, options: LeadingCommentOptions = {}): boolean {
+    return leadingKeyword(query, options) === 'SELECT';
 }
 
 export function returnsResultSet(query: string, options: LeadingCommentOptions = {}): boolean {
     return RESULT_SET_KEYWORDS.has(leadingKeyword(query, options));
 }
 
-export function isExplainable(query: string): boolean {
-    return EXPLAINABLE_KEYWORDS.has(leadingKeyword(query));
+export function isExplainable(query: string, options: LeadingCommentOptions = {}): boolean {
+    return EXPLAINABLE_KEYWORDS.has(leadingKeyword(query, options));
 }

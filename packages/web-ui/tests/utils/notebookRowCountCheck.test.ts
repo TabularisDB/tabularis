@@ -112,6 +112,9 @@ describe('evaluateRowCountCheck', () => {
             [noRows, '-- bump\nPRAGMA main.user_version=2;'],
             // MySQL: a `#` comment before a write.
             [noRows, '# archive\nUPDATE t SET x = 1 WHERE false'],
+            // PostgreSQL / MSSQL: a nested block comment before a write.
+            [noRows, '/* outer /* inner */ still outer */ UPDATE t SET x = 1 WHERE false'],
+            [noRows, "# don't\nWITH c AS (SELECT 1) /* a /* b ' c */ d ' e */ DELETE FROM t"],
         ];
         for (const [result, sql] of cases) {
             for (const check of [zero, atLeastOne, exactly(0)]) {
@@ -127,6 +130,7 @@ describe('evaluateRowCountCheck', () => {
         const empty: QueryResult = {columns: [], rows: [], affected_rows: 0};
         for (const sql of [
             '# orphans\nSELECT * FROM t WHERE false',
+            '/* outer /* inner */ still outer */ SELECT * FROM t WHERE false',
             'PRAGMA foreign_key_check',
             "PRAGMA index_list('t')",
         ]) {

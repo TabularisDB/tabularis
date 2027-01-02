@@ -4,9 +4,17 @@ import type {ExplainPlan} from '@tabularis/explain';
 import {resolveExplainOutput} from '@tabularis/explain';
 import type {ExplainViewMode} from '@tabularis/explain/react';
 import {isExplainableQuery} from '@/utils/sql';
+import type {LeadingCommentOptions} from '@/utils/sqlSplitter/classify';
 import {toErrorMessage} from '@/utils/errors';
 import {useLatestAsync} from './useLatestAsync';
 import {useTabularisClient} from './useTabularisClient';
+
+const EXPLAIN_COMMENT_PROFILES: readonly LeadingCommentOptions[] = [
+    {hashComments: false, nestedBlockComments: false},
+    {hashComments: true, nestedBlockComments: false},
+    {hashComments: false, nestedBlockComments: true},
+    {hashComments: true, nestedBlockComments: true},
+];
 
 interface RunExplainArgs {
     connectionId: string;
@@ -78,7 +86,9 @@ export function useExplainPlan(initialPlan: ExplainPlan | null = null) {
                 return;
             }
             await loadPlan(async () => {
-                if (!isExplainableQuery(query)) {
+                if (
+                    !EXPLAIN_COMMENT_PROFILES.some((options) => isExplainableQuery(query, options))
+                ) {
                     throw t('editor.visualExplain.notExplainable');
                 }
                 const result = await client.call('explain_query_plan', {

@@ -42,6 +42,19 @@ describe('dmlPreview', () => {
             previewableStatementKind("-- repair\nUPDATE orders SET status = 'paid' WHERE id = 1"),
         ).toBe('update');
         expect(
+            previewableStatementKind(
+                "/* outer /* inner */ still outer */ UPDATE orders SET status = 'paid' WHERE id = 1",
+            ),
+        ).toBe('update');
+        expect(
+            previewableStatementKind(
+                '/* outer /* inner */ still outer */ DELETE FROM orders WHERE id = 1',
+            ),
+        ).toBe('delete');
+        expect(
+            previewableStatementKind("/* outer /* inner */ UPDATE orders SET status = 'paid'"),
+        ).toBe(null);
+        expect(
             previewableStatementKind('WITH cte AS (SELECT 1) UPDATE orders SET status = 1'),
         ).toBe(null);
         expect(previewableStatementKind('SELECT * FROM orders')).toBe(null);

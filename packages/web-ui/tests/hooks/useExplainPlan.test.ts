@@ -47,6 +47,34 @@ describe('useExplainPlan', () => {
         expect(invoke).not.toHaveBeenCalled();
     });
 
+    it('accepts queries preceded by nested block comments or MySQL # comments', async () => {
+        const plan = makePlan('commented');
+        vi.mocked(invoke).mockResolvedValue({kind: 'plan', plan});
+        const {result} = renderHook(() => useExplainPlan());
+        for (const query of ['/* outer /* inner */ still outer */ SELECT 1', '# note\nSELECT 1']) {
+            await act(async () => {
+                await result.current.runExplain({connectionId: 'connection-1', query});
+            });
+            expect(invoke).toHaveBeenCalledWith('explain_query_plan', {
+                connectionId: 'connection-1',
+                query,
+                analyze: false,
+                schema: undefined,
+                database: undefined,
+            });
+            expect(result.current.error).toBeNull();
+        }
+        vi.mocked(invoke).mockClear();
+        await act(async () => {
+            await result.current.runExplain({
+                connectionId: 'connection-1',
+                query: '/* outer /* inner */ still outer */ CREATE TABLE t (id INT)',
+            });
+        });
+        expect(invoke).not.toHaveBeenCalled();
+        expect(result.current.error).toBe('editor.visualExplain.notExplainable');
+    });
+
     it('initializes a supplied plan and retains stable callbacks and compatibility setters', () => {
         const initialPlan = makePlan('initial');
         const {result, rerender} = renderHook(({plan}) => useExplainPlan(plan), {

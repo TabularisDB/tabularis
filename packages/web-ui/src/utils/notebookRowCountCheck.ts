@@ -18,15 +18,23 @@ export function sanitizeRowCountCheck(raw: unknown): RowCountCheck | null {
 // `PRAGMA user_version = 1` sets a value and returns nothing, unlike `PRAGMA table_info(t)`.
 const PRAGMA_ASSIGNMENT_RE = /^PRAGMA\s+[^;=(]*=/i;
 
+const LEADING_COMMENT_PROFILES = [
+    {hashComments: false, nestedBlockComments: false},
+    {hashComments: true, nestedBlockComments: false},
+    {hashComments: false, nestedBlockComments: true},
+    {hashComments: true, nestedBlockComments: true},
+] as const;
+
 /**
  * Whether `sql` is a query that returns rows. The dialect is unknown here, so
- * a leading `#` is read both as a MySQL comment and as code.
+ * leading `#` comments and nested block comments are checked under all
+ * combinations.
  */
 function readsRows(sql: string): boolean {
-    return [false, true].some(
-        (hashComments) =>
-            returnsResultSet(sql, {hashComments}) &&
-            !PRAGMA_ASSIGNMENT_RE.test(stripLeadingComments(sql, {hashComments})),
+    return LEADING_COMMENT_PROFILES.some(
+        (options) =>
+            returnsResultSet(sql, options) &&
+            !PRAGMA_ASSIGNMENT_RE.test(stripLeadingComments(sql, options)),
     );
 }
 
