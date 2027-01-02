@@ -9429,8 +9429,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 onClose={() => setIsQuerySelectionModalOpen(false)}
             />
             <ConfirmModal
-                key={dangerousQuery?.confirmationId}
                 isOpen={!!dangerousQuery}
+                confirmationId={dangerousQuery?.confirmationId}
                 onClose={() => resolveDangerousQuery(false)}
                 onConfirm={() => resolveDangerousQuery(true)}
                 title={t(
