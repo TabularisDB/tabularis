@@ -805,6 +805,19 @@ async fn export_table_data(
     schema: Option<&str>,
 ) -> Result<(), String> {
     if !drv.manifest().is_builtin {
+        // `execute_query` returns the grid's display values, which don't all
+        // restore. A PostgreSQL plugin that can copy tables reads exact ones.
+        let capabilities = &drv.manifest().capabilities;
+        if dialect.postgres && capabilities.table_copy {
+            super::read_only::validate_support(params, capabilities)?;
+            let columns = drv.get_columns(params, table, schema).await?;
+            if !columns.is_empty() {
+                return export_postgres_plugin_table_data(
+                    writer, drv, params, dialect, table, schema, &columns,
+                )
+                .await;
+            }
+        }
         let query = format!("SELECT * FROM {}", dialect.table_ref(schema, table));
         return export_plugin_table_data(writer, drv, params, dialect, table, schema, &query).await;
     }
@@ -839,6 +852,103 @@ async fn export_table_data(
         )
     })
     .await?;
+    flush_insert_batch(writer, dialect, schema, table, Some(&names), &mut batch)
+}
+
+const SNAPSHOT_PAGE_ROWS: u32 = 1000;
+
+/// A `read_rows` session, released when dropped so that a failed or cancelled
+/// dump doesn't leave its transaction open on the server.
+struct ReadSession {
+    drv: Arc<dyn DatabaseDriver>,
+    id: String,
+}
+
+impl Drop for ReadSession {
+    fn drop(&mut self) {
+        let drv = Arc::clone(&self.drv);
+        let id = std::mem::take(&mut self.id);
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move { drv.release_session(&id).await });
+        }
+    }
+}
+
+/// Dumps a table through the plugin's `read_rows`. Columns are read in the
+/// server's text form, which it accepts back unchanged, and every page comes
+/// from one snapshot, so rows written meanwhile are neither skipped nor repeated.
+async fn export_postgres_plugin_table_data(
+    writer: &mut BufWriter<File>,
+    drv: &Arc<dyn DatabaseDriver>,
+    params: &ConnectionParams,
+    dialect: &DumpDialect,
+    table: &str,
+    schema: Option<&str>,
+    columns: &[TableColumn],
+) -> Result<(), String> {
+    let names: Vec<String> = columns
+        .iter()
+        .map(|column| dialect.quote_identifier(&column.name))
+        .collect();
+    // The cast would drop the trailing spaces of a `bpchar` without a length;
+    // `read_rows` returns `character` columns unchanged as they are.
+    let reads: Vec<String> = columns
+        .iter()
+        .zip(&names)
+        .map(|(column, name)| match column.data_type.as_str() {
+            "character" => name.clone(),
+            _ => format!("{name}::text"),
+        })
+        .collect();
+    let query = format!(
+        "SELECT {} FROM {}",
+        reads.join(", "),
+        dialect.table_ref(schema, table)
+    );
+    let names = names.join(", ");
+    let session = ReadSession {
+        drv: Arc::clone(drv),
+        id: format!("tabularis_dump_{}", Uuid::new_v4().simple()),
+    };
+    let mut batch = Vec::new();
+    let mut page_number = 1;
+    loop {
+        let page = drv
+            .read_rows(
+                params,
+                &query,
+                SNAPSHOT_PAGE_ROWS,
+                page_number,
+                None,
+                &session.id,
+            )
+            .await?;
+        table_row_transfers::check_page_complete(
+            &page,
+            SNAPSHOT_PAGE_ROWS,
+            &drv.manifest().version,
+        )?;
+        let has_more = page.has_more && !page.rows.is_empty();
+        for row in page.rows {
+            let values = row
+                .into_iter()
+                .map(|value| dialect.escape_value(value))
+                .collect();
+            write_insert_batch(
+                writer,
+                dialect,
+                schema,
+                table,
+                Some(&names),
+                &mut batch,
+                values,
+            )?;
+        }
+        if !has_more {
+            break;
+        }
+        page_number += 1;
+    }
     flush_insert_batch(writer, dialect, schema, table, Some(&names), &mut batch)
 }
 
@@ -1044,7 +1154,7 @@ fn write_insert_batch(
     values: Vec<String>,
 ) -> Result<(), String> {
     let row = format!("({})", values.join(", "));
-    // Plugin rows (no column list) keep their batches of 100.
+    // Rows without a column list keep their batches of 100.
     if columns.is_some()
         && !batch.is_empty()
         && batch.iter().map(String::len).sum::<usize>() + row.len() > MAX_INSERT_BYTES
