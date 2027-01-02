@@ -1687,10 +1687,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         [joinEditNamespace],
     );
     const activeTabResultSql = activeTab
-        ? (lastRunQueryRef.current[activeTab.id] ?? activeTab.query)
+        ? (lastRunQueryRef.current[activeTab.id] ?? activeTab.lastRunQuery ?? activeTab.query)
         : null;
     const activeTabResultSchema = activeTab
-        ? (lastRunSchemaRef.current[activeTab.id] ?? activeTabQuerySchema)
+        ? (lastRunSchemaRef.current[activeTab.id] ??
+          activeTab.lastRunSchema ??
+          activeTabQuerySchema)
         : null;
     const joinEdit = useJoinEditModel({
         client,
@@ -2216,7 +2218,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 // callers like pagination/refresh that omit `sql` mean "re-run what's
                 // currently shown", not "run everything in the editor".
                 let textToRun =
-                    sql?.trim() || lastRunQueryRef.current[targetTabId] || targetTab?.query;
+                    sql?.trim() ||
+                    lastRunQueryRef.current[targetTabId] ||
+                    targetTab?.lastRunQuery ||
+                    targetTab?.query;
                 // For Table Tabs, reconstruct query if filter/sort are present
                 if (targetTab?.type === 'table' && targetTab.activeTable) {
                     const effectiveSchema =
@@ -2511,6 +2516,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 ? {}
                                 : {
                                       result: resultWithCount,
+                                      // Kept on the tab, as the refs are gone once the
+                                      // editor unmounts (a visit to the settings).
+                                      lastRunQuery: textToRun,
+                                      lastRunSchema: schema,
                                       executionTime: end - start,
                                       isLoading: false,
                                       activeTable: tableName || null,
@@ -3323,7 +3332,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                       )
                     : // The editor buffer can hold several statements; count the one
                       // whose result is shown.
-                      (lastRunQueryRef.current[tab.id] ?? tab.query);
+                      (lastRunQueryRef.current[tab.id] ?? tab.lastRunQuery ?? tab.query);
             // setIsCountLoading drives the spinner in the main window only; skip it for
             // a count triggered from a detached window (its own window owns its spinner).
             const isDetached = detachedTabIdsRef.current.has(tab.id);
@@ -3350,7 +3359,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     // Another statement may be shown by now; its total is not this one.
                     if (
                         tab.type !== 'table' &&
-                        (lastRunQueryRef.current[tab.id] ?? latest.query) !== countTarget
+                        (lastRunQueryRef.current[tab.id] ?? latest.lastRunQuery ?? latest.query) !==
+                            countTarget
                     ) {
                         return;
                     }
@@ -3560,7 +3570,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                       )
                     : // The editor buffer can hold several statements or unresolved
                       // parameters; the last run text is what produced this result.
-                      (lastRunQueryRef.current[tab.id] ?? tab.query);
+                      (lastRunQueryRef.current[tab.id] ?? tab.lastRunQuery ?? tab.query);
 
             const fetch = () =>
                 fetchAllRows(
@@ -7227,7 +7237,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
               ? reconstructTableQuery(tabForQuery, activeCapabilities ?? activeDriver ?? undefined)
               : // The editor buffer can hold several statements; export the one
                 // whose result is shown.
-                (lastRunQueryRef.current[activeTab.id] ?? activeTab.query);
+                (lastRunQueryRef.current[activeTab.id] ??
+                activeTab.lastRunQuery ??
+                activeTab.query);
 
         if (!query || !query.trim()) return;
 
