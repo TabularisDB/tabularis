@@ -400,6 +400,20 @@ describe('CSV parsing', () => {
 });
 
 describe('Markdown table parsing', () => {
+    it('keeps placeholder rows that look like the table separator', () => {
+        const md = '| item | status |\n|:---|---:|\n| a | ready |\n| - | -- |\n| --- | --- |';
+        const result = parseClipboardText(md);
+        expect(result.rows).toEqual([
+            ['a', 'ready'],
+            ['-', '--'],
+            ['---', '---'],
+        ]);
+        expect(reParseWithHeaderOption(md, false, result).rows).toEqual([
+            ['item', 'status'],
+            ...result.rows,
+        ]);
+    });
+
     it('parses header and data rows, skipping separator', () => {
         const md = '| id | name | city |\n|---|---|---|\n| 1 | Alice | Rome |\n| 2 | Bob | Milan |';
         const result = parseClipboardText(md);
@@ -426,7 +440,27 @@ describe('Markdown table parsing', () => {
 
     it('splits at a pipe that follows an escaped backslash', () => {
         const result = parseClipboardText('| a | b |\n|---|---|\n| x\\\\| y |');
-        expect(result.rows).toEqual([['x\\\\', 'y']]);
+        expect(result.rows).toEqual([['x\\', 'y']]);
+    });
+
+    it('reads back backslashes that Copy as Markdown escaped', () => {
+        const rows = [
+            [
+                'a\\|b',
+                '^\\d+\\.\\d+$',
+                '\\\\server\\_share\\',
+                '`C:\\new`',
+                '^\\*.+\\*$',
+                '\\\\*_a\\![b](c)',
+            ],
+        ];
+        const result = parseClipboardText(rowsToMarkdown(rows, ['a', 'b', 'c', 'd', 'e', 'f']));
+        expect(result.rows).toEqual(rows);
+    });
+
+    it('keeps a single backslash before other characters', () => {
+        const result = parseClipboardText('| a | b |\n|---|---|\n| C:\\new | C:\\_tmp |');
+        expect(result.rows).toEqual([['C:\\new', 'C:\\_tmp']]);
     });
 });
 

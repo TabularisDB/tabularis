@@ -1,7 +1,7 @@
 import {useTranslation} from 'react-i18next';
 import {Download} from 'lucide-react';
 import type {QueryResult} from '@/types/editor';
-import {formatResultForExport} from '@/utils/resultExport';
+import {exportShortensBlobs, formatResultForExport} from '@/utils/resultExport';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {downloadTextFile} from '@/utils/fileDownloads';
 import {useAlert} from '@/hooks/useAlert';
@@ -33,6 +33,10 @@ export function ResultToolbar({result, executionTime}: ResultToolbarProps) {
                 filters: [{name: format.toUpperCase(), extensions: [format]}],
             });
             if (!downloaded) return;
+            if (exportShortensBlobs(result.rows, format)) {
+                showAlert(t('editor.exportShortenedBlobsWarning'), {kind: 'warning'});
+                return;
+            }
             showAlert(t('editor.notebook.resultExportSuccess'), {kind: 'info'});
         } catch (e) {
             console.error(`${format.toUpperCase()} export failed:`, e);
