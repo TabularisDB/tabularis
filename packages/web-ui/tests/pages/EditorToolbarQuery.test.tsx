@@ -310,7 +310,14 @@ const initialTab = (id = 'table-1', connectionId = 'connection-1', database?: st
     autoRefreshIntervalMs: 0,
     database,
 });
-function Harness({initialTabs = [initialTab()]}: {initialTabs?: Tab[]}) {
+function Harness({
+    initialTabs = [initialTab()],
+    onSettings = false,
+}: {
+    initialTabs?: Tab[];
+    /** Another page is open: the editor is unmounted, its tabs stay. */
+    onSettings?: boolean;
+}) {
     const [tabs, setTabs] = useState(initialTabs);
     const [activeTabId, setActiveTabId] = useState(initialTabs[0].id);
     const schedules = useRef(new Map<string, AutoRefreshSchedule>());
@@ -352,15 +359,67 @@ function Harness({initialTabs = [initialTab()]}: {initialTabs?: Tab[]}) {
         canReopenClosedTab: false,
     } as EditorContextType;
     return (
-        <EditorContext.Provider value={value}>
-            <Editor />
-        </EditorContext.Provider>
+        <EditorContext.Provider value={value}>{!onSettings && <Editor />}</EditorContext.Provider>
     );
 }
 
 function executeQueryCalls() {
     return vi.mocked(invoke).mock.calls.filter(([command]) => command === 'execute_query');
 }
+
+describe('a console result after a visit to another page', () => {
+    const buffer = 'DELETE FROM jobs WHERE done; SELECT id FROM jobs';
+    const consoleTab = (): Tab => ({
+        ...initialTab(),
+        type: 'console',
+        activeTable: null,
+        filterClause: undefined,
+        sortClause: undefined,
+        limitClause: undefined,
+        queryParams: undefined,
+        query: buffer,
+        result: null,
+    });
+
+    it('goes on with the statement that ran, not the editor buffer', async () => {
+        vi.mocked(invoke)
+            .mockReset()
+            .mockImplementation(async (command) => {
+                if (command === 'execute_query')
+                    return {
+                        ...initialResult,
+                        pagination: {page: 1, page_size: 50, total_rows: null, has_more: true},
+                    };
+                return command === 'count_query' ? 120 : [];
+            });
+        const tabs = [consoleTab()];
+        const {rerender} = render(<Harness initialTabs={tabs} />);
+        await act(async () => {
+            capturedRunQuery?.('SELECT id FROM jobs');
+        });
+        expect(executeQueryCalls()).toHaveLength(1);
+
+        rerender(<Harness initialTabs={tabs} onSettings />);
+        rerender(<Harness initialTabs={tabs} />);
+        expect(screen.getByTestId('grid')).toBeInTheDocument();
+        await act(async () => {
+            screen.getByTitle('pagination.nextPage').click();
+        });
+        await act(async () => {
+            screen.getByTitle('editor.loadRowCount').click();
+        });
+
+        const ran = vi
+            .mocked(invoke)
+            .mock.calls.filter(([command]) => /^(execute|count)_query$/.test(command))
+            .map(([command, args]) => [command, (args as {query: string}).query]);
+        expect(ran).toEqual([
+            ['execute_query', 'SELECT id FROM jobs'],
+            ['execute_query', 'SELECT id FROM jobs'],
+            ['count_query', 'SELECT id FROM jobs'],
+        ]);
+    });
+});
 
 describe('visual query keyboard and connection isolation', () => {
     const split = makeSplitView(layoutFromIds(['Alpha', 'Bravo'], 'vertical'))!;

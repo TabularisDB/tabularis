@@ -143,6 +143,10 @@ export interface Tab {
     columnMetadata?: TableColumn[]; // Full column metadata (includes data_type for geometric types, etc.)
     foreignKeys?: ForeignKey[]; // FK definitions for the active table (used for click-to-navigate)
     isLoading?: boolean;
+    /** The statement that produced `result`, and the schema it ran in. `query`
+     * is the editor buffer, which can hold others or have changed since. */
+    lastRunQuery?: string;
+    lastRunSchema?: string | null;
     autoRefreshIntervalMs?: AutoRefreshInterval;
     isAutoRefreshing?: boolean;
     autoRefreshError?: string;
