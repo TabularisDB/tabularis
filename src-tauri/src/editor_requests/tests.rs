@@ -134,3 +134,16 @@ async fn keeps_waiting_for_a_request_the_app_already_took() {
     let (result, ()) = tokio::join!(wait, answer);
     assert_eq!(result, WaitOutcome::Opened);
 }
+
+#[cfg(unix)]
+#[test]
+fn request_files_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let base = tempdir().unwrap();
+    let sent = request("SELECT 1");
+    write_request_in(base.path(), &sent).unwrap();
+
+    let path = file_in(base.path(), &sent.id, REQUEST_SUFFIX);
+    let mode = fs::metadata(path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}

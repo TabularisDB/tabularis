@@ -685,3 +685,21 @@ fn set_cli_connection_access_updates_one_id_atomically() {
     let unchanged = set_cli_connection_access(&runtime, "stage-1", true).unwrap();
     assert_eq!(unchanged, vec!["stage-1".to_string()]);
 }
+
+#[cfg(unix)]
+#[test]
+fn editor_preferences_file_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path());
+    let path = editor_preferences_path(&runtime, "connection-1");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "{}").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+
+    save_editor_preferences_for_desktop(&runtime, "connection-1", &editor_preferences("Tab"))
+        .unwrap();
+
+    let mode = fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}

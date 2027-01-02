@@ -269,4 +269,21 @@ mod tests {
         assert!(!stale_path.exists());
         assert!(read_pending_in(tmp.path(), "recent").unwrap().is_some());
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn pending_and_decision_files_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TempDir::new().unwrap();
+        write_pending_in(tmp.path(), &make_pending("p1")).unwrap();
+        write_decision_in(tmp.path(), &make_decision("p1", "approve")).unwrap();
+
+        let mut files = 0;
+        for entry in std::fs::read_dir(tmp.path().join("pending_approvals")).unwrap() {
+            let mode = entry.unwrap().metadata().unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+            files += 1;
+        }
+        assert_eq!(files, 2);
+    }
 }

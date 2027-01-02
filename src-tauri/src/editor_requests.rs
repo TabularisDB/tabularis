@@ -12,6 +12,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use crate::persistence::write_private_file;
+
 #[cfg(test)]
 mod tests;
 
@@ -81,7 +83,7 @@ fn file_in(base: &Path, id: &str, suffix: &str) -> PathBuf {
 fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     let content = serde_json::to_vec(value).map_err(|error| error.to_string())?;
     let temporary = path.with_extension("tmp");
-    fs::write(&temporary, content).map_err(|error| error.to_string())?;
+    write_private_file(&temporary, content)?;
     fs::rename(&temporary, path).map_err(|error| error.to_string())
 }
 

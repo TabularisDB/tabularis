@@ -1475,4 +1475,39 @@ mod tests {
         finish_in(tmp.path(), &id).unwrap();
         assert_eq!(state(), (false, Some("undone".to_string())));
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn log_and_session_files_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TempDir::new().unwrap();
+        let file = |name: &str| tmp.path().join(name);
+        let mode = |name: &str| std::fs::metadata(file(name)).unwrap().permissions().mode() & 0o777;
+        let loosen = |name: &str| {
+            std::fs::set_permissions(file(name), std::fs::Permissions::from_mode(0o644)).unwrap()
+        };
+        let event = |id: &str| make_event(id, "s1", "run_query", "2026-04-24T10:00:00Z");
+
+        append_event_in(tmp.path(), &event("a")).unwrap();
+        assert_eq!(mode("ai_activity.jsonl"), 0o600);
+
+        // A log of an older version is tightened by the next entry, and its
+        // archives by the next rotation.
+        loosen("ai_activity.jsonl");
+        append_event_in(tmp.path(), &event("b")).unwrap();
+        assert_eq!(mode("ai_activity.jsonl"), 0o600);
+        loosen("ai_activity.jsonl");
+        assert!(rotate_if_needed_in(tmp.path(), 2).unwrap());
+        assert_eq!(mode("ai_activity.1.jsonl"), 0o600);
+        loosen("ai_activity.1.jsonl");
+        append_event_in(tmp.path(), &event("c")).unwrap();
+        assert!(rotate_if_needed_in(tmp.path(), 1).unwrap());
+        assert_eq!(mode("ai_activity.2.jsonl"), 0o600);
+
+        let events = read_events_in(tmp.path(), &EventFilter::default()).unwrap();
+        assert_eq!(events.len(), 3);
+
+        compute_or_rotate_session_id_in(tmp.path(), 10);
+        assert_eq!(mode(".mcp_session_state.json"), 0o600);
+    }
 }
