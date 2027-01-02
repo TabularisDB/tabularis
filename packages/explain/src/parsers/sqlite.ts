@@ -93,33 +93,42 @@ export function parseSqliteEqpRows(entries: SqliteEqpRow[]): ExplainPlan {
     };
 }
 
+/**
+ * The access path after the table in a `SCAN` or `SEARCH` detail:
+ * ` USING COVERING INDEX idx (a=?)`, ` USING AUTOMATIC COVERING INDEX (a=?)`,
+ * ` USING INTEGER PRIMARY KEY (rowid=?)`, ` VIRTUAL TABLE INDEX 0:M1`.
+ */
+const SQLITE_ACCESS_PATH =
+    /(?: EXISTS)? (?:USING (?:(INTEGER PRIMARY KEY|PRIMARY KEY)|(AUTOMATIC (?:PARTIAL )?COVERING INDEX)|(?:COVERING )?INDEX)(?= |$)|VIRTUAL TABLE INDEX )/;
+
+/**
+ * Splits `order items USING INDEX idx (sku=?)` into the table and the index.
+ * SQLite does not quote the table, so a name with spaces is everything before
+ * the access path. The ` LEFT-JOIN` at the end of a detail belongs to neither, nor
+ * does the ` EXISTS` after a table that SQLite reads for a `WHERE EXISTS (...)`.
+ */
+function parseSqliteAccess(text: string): [string, string | null] {
+    const access = text.replace(/ LEFT-JOIN$/, '');
+    const path = SQLITE_ACCESS_PATH.exec(access);
+    if (path === null) return [access.replace(/ EXISTS$/, ''), null];
+
+    const [matched, primaryKey, automaticIndex] = path;
+    const relation = access.slice(0, path.index);
+    if (primaryKey !== undefined) return [relation, 'PRIMARY KEY'];
+    if (matched.includes(' VIRTUAL TABLE ')) return [relation, null];
+    const index = access.slice(path.index + matched.length).trim();
+    // SQLite builds an automatic index for this query alone; it has no name.
+    return [relation, automaticIndex === undefined ? index : `${automaticIndex} ${index}`];
+}
+
 export function parseSqliteDetail(detail: string): [string, string | null, string | null] {
     const detailUpper = detail.toUpperCase();
 
-    if (detailUpper.startsWith('SCAN')) {
-        // "SCAN t1" or "SCAN t1 USING ..."
-        const parts = detail.split(' ');
-        const relation = parts[1] ?? null;
-        let index: string | null = null;
-        if (detailUpper.includes('USING INDEX')) {
-            index = detail.slice(detail.indexOf('USING INDEX') + 12).trim();
-        } else if (detailUpper.includes('USING COVERING INDEX')) {
-            index = detail.slice(detail.indexOf('USING COVERING INDEX') + 21).trim();
-        }
-        return ['Scan', relation, index];
+    if (detailUpper.startsWith('SCAN ')) {
+        return ['Scan', ...parseSqliteAccess(detail.slice('SCAN '.length))];
     }
-    if (detailUpper.startsWith('SEARCH')) {
-        const parts = detail.split(' ');
-        const relation = parts[1] ?? null;
-        let index: string | null = null;
-        if (detailUpper.includes('USING INDEX')) {
-            index = detail.slice(detail.indexOf('USING INDEX') + 12).trim();
-        } else if (detailUpper.includes('USING INTEGER PRIMARY KEY')) {
-            index = 'PRIMARY KEY';
-        } else if (detailUpper.includes('USING COVERING INDEX')) {
-            index = detail.slice(detail.indexOf('USING COVERING INDEX') + 21).trim();
-        }
-        return ['Search', relation, index];
+    if (detailUpper.startsWith('SEARCH ')) {
+        return ['Search', ...parseSqliteAccess(detail.slice('SEARCH '.length))];
     }
     if (detailUpper.includes('TEMP B-TREE')) {
         return ['Sort', null, null];
