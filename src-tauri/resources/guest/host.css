@@ -112,6 +112,7 @@
     --color-on-accent-warning: var(--text-on-accent-warning);
     --color-on-accent-error: var(--text-on-accent-error);
     --spacing-touch: 44px;
+    --spacing-title-bar: 2.25rem;
   }
 }
 @layer base {
@@ -337,6 +338,9 @@
   }
   .inset-x-4 {
     inset-inline: calc(var(--spacing) * 4);
+  }
+  .inset-x-28 {
+    inset-inline: calc(var(--spacing) * 28);
   }
   .inset-y-0 {
     inset-block: calc(var(--spacing) * 0);
@@ -924,6 +928,10 @@
     width: calc(var(--spacing) * 4);
     height: calc(var(--spacing) * 4);
   }
+  .size-5 {
+    width: calc(var(--spacing) * 5);
+    height: calc(var(--spacing) * 5);
+  }
   .size-6 {
     width: calc(var(--spacing) * 6);
     height: calc(var(--spacing) * 6);
@@ -1095,6 +1103,9 @@
   }
   .h-screen {
     height: 100vh;
+  }
+  .h-title-bar {
+    height: var(--spacing-title-bar);
   }
   .max-h-24 {
     max-height: calc(var(--spacing) * 24);
@@ -1449,6 +1460,9 @@
   }
   .w-\[50px\] {
     width: 50px;
+  }
+  .w-\[72px\] {
+    width: 72px;
   }
   .w-\[90vw\] {
     width: 90vw;
@@ -3776,6 +3790,9 @@
   .pt-\[15vh\] {
     padding-top: 15vh;
   }
+  .pt-title-bar {
+    padding-top: var(--spacing-title-bar);
+  }
   .pr-0\.5 {
     padding-right: calc(var(--spacing) * 0.5);
   }
@@ -3893,6 +3910,9 @@
   .pl-56 {
     padding-left: calc(var(--spacing) * 56);
   }
+  .pl-\[72px\] {
+    padding-left: 72px;
+  }
   .text-center {
     text-align: center;
   }
@@ -3962,6 +3982,10 @@
   }
   .text-\[13px\] {
     font-size: 13px;
+  }
+  .leading-\(--spacing-title-bar\) {
+    --tw-leading: var(--spacing-title-bar);
+    line-height: var(--spacing-title-bar);
   }
   .leading-4 {
     --tw-leading: calc(var(--spacing) * 4);
@@ -5041,6 +5065,11 @@
   .group-active\:opacity-100 {
     &:is(:where(.group):active *) {
       opacity: 100%;
+    }
+  }
+  .group-has-\[\[data-sidebar-path\]\]\/layout\:hidden {
+    &:is(:where(.group\/layout):has(*:is([data-sidebar-path])) *) {
+      display: none;
     }
   }
   .group-data-\[compact\=true\]\/grid\:min-h-6 {

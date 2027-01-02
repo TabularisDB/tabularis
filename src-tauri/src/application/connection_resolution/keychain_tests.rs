@@ -1,4 +1,4 @@
-//! Keychain reads while MCP resolves a connection: a missing entry stays
+//! Keychain reads in shared connection resolution: a missing entry stays
 //! silent, a failure of a secret the connection needs is reported (#1144).
 
 use super::keychain::{keychain_read_error, read_stored_secret, StoredSecret};
@@ -38,15 +38,14 @@ fn a_failed_read_of_a_required_secret_is_reported() {
     )
     .unwrap_err();
 
-    assert_eq!(err.code, -32000);
-    assert!(err.message.starts_with(
+    assert!(err.to_string().starts_with(
         "Could not read the password of connection \"prod\" from the OS keychain: \
 Platform secure storage failure: UNIX[No such file or directory]. "
     ));
-    assert!(err.message.contains(
+    assert!(err.to_string().contains(
         "Turning off \"Save passwords in Keychain\" for connection \"prod\" avoids the lookup."
     ));
-    assert!(!err.message.contains("invalid configuration"));
+    assert!(!err.to_string().contains("invalid configuration"));
 }
 
 #[test]
@@ -83,12 +82,12 @@ fn the_error_names_the_secret_and_its_owner() {
     for (secret, named) in cases {
         let err = keychain_read_error(secret, OWNER, KEYCHAIN_FAILURE);
         assert!(
-            err.message
+            err.to_string()
                 .starts_with(&format!("Could not read {named} from the OS keychain: ")),
             "{}",
-            err.message
+            err.to_string()
         );
-        assert!(err.message.contains(KEYCHAIN_FAILURE));
+        assert!(err.to_string().contains(KEYCHAIN_FAILURE));
     }
 }
 
@@ -96,7 +95,7 @@ fn the_error_names_the_secret_and_its_owner() {
 fn a_connection_uri_error_does_not_suggest_turning_off_the_keychain() {
     // Connection URIs can only be saved in the keychain.
     let err = keychain_read_error(StoredSecret::ConnectionUri, OWNER, KEYCHAIN_FAILURE);
-    assert!(!err.message.contains("Save passwords in Keychain"));
+    assert!(!err.to_string().contains("Save passwords in Keychain"));
 }
 
 #[test]
@@ -105,5 +104,5 @@ fn a_keychain_message_ending_in_a_period_is_not_doubled() {
     assert!(err
         .message
         .contains("from the OS keychain: Access denied. The desktop"));
-    assert!(!err.message.contains(".."));
+    assert!(!err.to_string().contains(".."));
 }

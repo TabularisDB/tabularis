@@ -1240,6 +1240,7 @@ fn registers_every_settings_and_preference_command_with_explicit_authorization()
     let local_admin_commands = [
         "get_config",
         "save_config",
+        "set_cli_connection_access",
         "get_config_json",
         "save_config_json",
         "get_keybindings",

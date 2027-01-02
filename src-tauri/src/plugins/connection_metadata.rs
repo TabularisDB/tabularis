@@ -27,6 +27,7 @@ pub struct ConnectionCapabilityOverrides {
     pub views: Option<bool>,
     pub materialized_views: Option<bool>,
     pub routines: Option<bool>,
+    pub routine_debug: Option<bool>,
     pub triggers: Option<bool>,
     pub user_management: Option<bool>,
     pub server_sessions: Option<bool>,
@@ -83,6 +84,9 @@ impl ConnectionCapabilityOverrides {
         );
         if let Some(dialect) = self.sql_dialect {
             result.sql_dialect = Some(dialect);
+        }
+        if self.routine_debug == Some(false) {
+            result.routine_debug = None;
         }
         // Discovery cannot lift a manifest-level read-only or cancel restriction.
         result.readonly = base.readonly || self.readonly.unwrap_or(false);

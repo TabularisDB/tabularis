@@ -23,6 +23,35 @@ const DEFAULT_TABRENAME_PROMPT: &str = "You are an assistant that generates conc
 
 static PERSISTENCE_WRITE_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 
+/// Serialises the whole read-modify-write across processes (desktop app and
+/// `tabularis web` share one config file). The process-local mutex above only
+/// covers sessions in this process.
+struct ConfigFileLock(std::fs::File);
+
+impl ConfigFileLock {
+    fn acquire(config_path: &Path) -> Result<Self, String> {
+        let parent = config_path
+            .parent()
+            .ok_or_else(|| "Invalid config path".to_string())?;
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(parent.join(".config.lock"))
+            .map_err(|error| error.to_string())?;
+        fs2::FileExt::lock_exclusive(&file).map_err(|error| error.to_string())?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for ConfigFileLock {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.0);
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PromptKind {
     System,
@@ -75,6 +104,10 @@ pub enum PersistenceCommand {
     SetLastActiveConnection(Option<String>),
     GetLastOpenConnections,
     SetLastOpenConnections(Vec<String>),
+    SetCliConnectionAccess {
+        connection_id: String,
+        allowed: bool,
+    },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -149,6 +182,10 @@ pub async fn execute(
             set_last_open_connections(runtime, state, session_id, connection_ids)?;
             Ok(Value::Null)
         }
+        PersistenceCommand::SetCliConnectionAccess {
+            connection_id,
+            allowed,
+        } => json(set_cli_connection_access(runtime, &connection_id, allowed)?),
     }
 }
 
@@ -211,6 +248,26 @@ pub fn set_selected_schemas(
     .map(|_| ())
 }
 
+/// Atomically grant or revoke one connection's CLI access. The read-modify-write
+/// happens under the persistence write lock against the current on-disk list,
+/// so a stale settings window cannot restore a revoked connection (or drop a
+/// concurrently added one).
+pub fn set_cli_connection_access(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+    allowed: bool,
+) -> Result<Vec<String>, String> {
+    let saved = update_config(runtime, |config| {
+        let mut list = config.cli_allowed_connections.take().unwrap_or_default();
+        list.retain(|id| id != connection_id);
+        if allowed {
+            list.push(connection_id.to_string());
+        }
+        config.cli_allowed_connections = Some(list);
+    })?;
+    Ok(saved.cli_allowed_connections.unwrap_or_default())
+}
+
 pub fn set_schema_preference(
     runtime: &RuntimeContext,
     connection_id: String,
@@ -240,6 +297,7 @@ fn update_config(
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let path = runtime.paths.config_dir().join(CONFIG_FILE);
+    let _config_lock = ConfigFileLock::acquire(&path)?;
     let mut config = load_trusted_config_path(&path)?;
     update(&mut config);
     write_config(&path, &config)?;
@@ -441,6 +499,8 @@ fn merge_config(existing: &mut AppConfig, update: AppConfig) {
         show_welcome,
         start_maximized,
         window_decorations,
+        overlay_title_bar,
+        title_bar_items,
         display_timezone,
         ai_audit_enabled,
         ai_audit_max_entries,
@@ -452,6 +512,7 @@ fn merge_config(existing: &mut AppConfig, update: AppConfig) {
         mcp_disabled_default,
         mcp_disabled_connections,
         mcp_allowed_connections,
+        cli_allowed_connections,
         mcp_approval_mode,
         mcp_approval_timeout_seconds,
         mcp_preflight_explain,
@@ -514,6 +575,7 @@ pub fn save_config_json(
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let path = runtime.paths.config_dir().join(CONFIG_FILE);
+    let _config_lock = ConfigFileLock::acquire(&path)?;
     if session_id.is_some() {
         let existing = load_config_path(&path);
         config.last_active_connection_id = existing.last_active_connection_id;
@@ -756,6 +818,7 @@ pub fn set_last_active_connection_for_desktop(
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let path = runtime.paths.config_dir().join(CONFIG_FILE);
+    let _config_lock = ConfigFileLock::acquire(&path)?;
     let mut config = load_trusted_config_path(&path)?;
     config.last_active_connection_id = connection_id;
     write_config(&path, &config)

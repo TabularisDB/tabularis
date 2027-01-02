@@ -79,8 +79,12 @@ export function groupByDate<T>(
     const todayNum = ymdToNum(today);
     const yesterdayNum = todayNum - DAY_MS;
     const weekAgoNum = todayNum - 7 * DAY_MS;
-    // One calendar month back in the display zone (Date.UTC normalises underflow).
-    const monthAgoNum = ymdToNum({y: today.y, m: today.m - 1, d: today.d});
+    // Day zero is the last day of the previous month. Clamp to it for shorter months.
+    const lastDayOfPreviousMonth = ymdToNum({y: today.y, m: today.m, d: 0});
+    const monthAgoNum = Math.min(
+        ymdToNum({y: today.y, m: today.m - 1, d: today.d}),
+        lastDayOfPreviousMonth,
+    );
 
     const groups = new Map<string, T[]>();
     const order = [
