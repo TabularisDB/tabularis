@@ -334,10 +334,7 @@ describe('compound statement bodies', () => {
                 'CREATE EVENT begin ON SCHEDULE EVERY 1 DAY DO UPDATE spans SET finish = begin WHERE begin IS NOT NULL',
                 'DELETE FROM scratch',
             ],
-            [
-                'CREATE DEFINER = procedure@localhost VIEW v AS SELECT begin FROM shifts',
-                'SELECT 1',
-            ],
+            ['CREATE DEFINER = procedure@localhost VIEW v AS SELECT begin FROM shifts', 'SELECT 1'],
             [
                 'CREATE DEFINER = root@server PROCEDURE p() SELECT begin FROM shifts',
                 'DELETE FROM scratch',
@@ -350,9 +347,12 @@ describe('compound statement bodies', () => {
                 'CREATE FUNCTION f_type_of_single(begin INT) RETURNS TYPE OF t1.c1 RETURN begin',
                 'DELETE FROM scratch',
             ],
-        ])('tracks MySQL/MariaDB single-body header options and begin identifiers: %s', (first, second) => {
-            expect(splitQueries(`${first};\n${second};`, 'mysql')).toEqual([first, second]);
-        });
+        ])(
+            'tracks MySQL/MariaDB single-body header options and begin identifiers: %s',
+            (first, second) => {
+                expect(splitQueries(`${first};\n${second};`, 'mysql')).toEqual([first, second]);
+            },
+        );
 
         it('reads long routine headers', () => {
             const procedure =
