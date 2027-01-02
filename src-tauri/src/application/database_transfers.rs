@@ -33,6 +33,9 @@ pub const DATABASE_IMPORT_PURPOSE: &str = "database-import";
 const SQL_MIME_TYPE: &str = "application/sql";
 /// First line of a database dump. The restore looks for it.
 const DUMP_HEADER: &str = "-- Tabularis Dump";
+/// How its second and third lines start.
+const DUMP_DATABASE: &str = "-- Database: ";
+const DUMP_DATE: &str = "-- Date: ";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -697,8 +700,8 @@ async fn write_dump(
     } else {
         params.database.primary()
     };
-    writeln!(writer, "-- Database: {database_label}").map_err(|error| error.to_string())?;
-    writeln!(writer, "-- Date: {}\n", chrono::Local::now().to_rfc3339())
+    writeln!(writer, "{DUMP_DATABASE}{database_label}").map_err(|error| error.to_string())?;
+    writeln!(writer, "{DUMP_DATE}{}\n", chrono::Local::now().to_rfc3339())
         .map_err(|error| error.to_string())?;
 
     let drv = crate::drivers::registry::get_connection_driver(params).await?;
@@ -824,10 +827,29 @@ async fn export_table_data(
         .map(|column| dialect.quote_identifier(&column.name))
         .collect::<Vec<_>>()
         .join(", ");
+    let auto_increment = match driver {
+        "mysql" => columns
+            .iter()
+            .filter(|column| !column.is_generated)
+            .position(|column| column.is_auto_increment),
+        _ => None,
+    };
+    let mut keeps_zero = false;
     let mut batch = Vec::new();
     stream_sql_rows(drv, params, driver, &query, table, schema, |_, cells| {
         check_hex_reads(table, &cells, &reads)?;
         let values = render_row(cells, &reads, dialect);
+        if !keeps_zero
+            && auto_increment
+                .and_then(|index| values.get(index))
+                .is_some_and(|value| is_zero_literal(value))
+        {
+            flush_insert_batch(writer, dialect, schema, table, Some(&names), &mut batch)?;
+            writer
+                .write_all(KEEP_ZERO_IDS.as_bytes())
+                .map_err(|error| error.to_string())?;
+            keeps_zero = true;
+        }
         write_insert_batch(
             writer,
             dialect,
@@ -839,7 +861,28 @@ async fn export_table_data(
         )
     })
     .await?;
-    flush_insert_batch(writer, dialect, schema, table, Some(&names), &mut batch)
+    flush_insert_batch(writer, dialect, schema, table, Some(&names), &mut batch)?;
+    if keeps_zero {
+        writer
+            .write_all(RESTORE_ZERO_IDS.as_bytes())
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+/// MySQL numbers a row that is inserted with 0 in its `AUTO_INCREMENT` column,
+/// unless the session has this mode. Written only before such a row, so other
+/// dumps load on servers that refuse to change the mode.
+const KEEP_ZERO_IDS: &str = "SET @tabularis_zero_sql_mode = @@SESSION.sql_mode;\n\
+     SET SESSION sql_mode = CONCAT(@@SESSION.sql_mode, ',NO_AUTO_VALUE_ON_ZERO');\n";
+const RESTORE_ZERO_IDS: &str = "SET SESSION sql_mode = @tabularis_zero_sql_mode;\n";
+
+/// Whether a rendered value is the number 0, quoted or not.
+fn is_zero_literal(value: &str) -> bool {
+    value
+        .trim_matches('\'')
+        .parse::<f64>()
+        .is_ok_and(|number| number == 0.0)
 }
 
 async fn export_plugin_table_data(
@@ -1256,6 +1299,11 @@ async fn execute_import(
             if let Err(error) = mysql::use_script_sql_mode(&mut tx).await {
                 log::warn!("Running the SQL file with the connection's sql_mode: {error}");
             }
+            if stream.is_dump()? {
+                if let Err(error) = mysql::use_dump_sql_mode(&mut tx).await {
+                    log::warn!("Restoring the dump with the connection's sql_mode: {error}");
+                }
+            }
             let mut executed = 0;
             while let Some(statement) = stream.next_statement()? {
                 // Sent as text: MySQL refuses to prepare several statements
@@ -1471,6 +1519,20 @@ impl<R: BufRead> SqlStatementStream<R> {
     fn starts_with(&mut self, prefix: &str) -> Result<bool, String> {
         let unread = self.reader.fill_buf().map_err(|error| error.to_string())?;
         Ok(unread.starts_with(prefix.as_bytes()))
+    }
+
+    /// Whether the unread script starts with the three lines `write_dump` starts
+    /// a dump with. All three, because a script of the user's own may well
+    /// mention a dump in its first comment. Consumes nothing.
+    fn is_dump(&mut self) -> Result<bool, String> {
+        let unread = self.reader.fill_buf().map_err(|error| error.to_string())?;
+        let mut lines = unread
+            .split(|byte| *byte == b'\n')
+            .map(|line| line.strip_suffix(b"\r").unwrap_or(line));
+        let mut next_line = || lines.next().unwrap_or_default();
+        Ok(next_line() == DUMP_HEADER.as_bytes()
+            && next_line().starts_with(DUMP_DATABASE.as_bytes())
+            && next_line().starts_with(DUMP_DATE.as_bytes()))
     }
 
     fn next_statement(&mut self) -> Result<Option<String>, String> {

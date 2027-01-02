@@ -813,4 +813,59 @@ mod new_tables {
         assert!(result.table_created);
         assert_eq!(tables(&params).await, ["prices"]);
     }
+
+    async fn prices(params: &ConnectionParams) -> Vec<String> {
+        let query = "SELECT sku FROM prices ORDER BY sku";
+        let result = crate::drivers::sqlite::execute_query(params, query, None, 1)
+            .await
+            .unwrap();
+        result
+            .rows
+            .iter()
+            .map(|r| r[0].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// A database whose `prices` holds KB-101, and an import of `rows` that replaces it.
+    async fn replace(
+        rows: Vec<[Option<&str>; 2]>,
+    ) -> (
+        Result<ClipboardImportResult, String>,
+        ConnectionParams,
+        tempfile::NamedTempFile,
+    ) {
+        let old = prices_import(vec![[Some("KB-101"), Some("89.90")]]);
+        let (params, file) = database_with_new_table(&old).await;
+        fill(&params, &old).await.unwrap();
+        let mut req = prices_import(rows);
+        req.if_exists = IfExistsStrategy::Replace;
+        let result = import_on_saved_connection(&params, req).await;
+        (result, params, file)
+    }
+
+    #[tokio::test]
+    async fn a_failed_replace_keeps_the_existing_table_and_its_rows() {
+        // The bad row is in the second batch, so a whole batch went in before it.
+        let mut rows = vec![[Some("KB-200"), Some("1")]; 500];
+        rows.push([Some("KB-102"), None]);
+        let (result, params, _file) = replace(rows).await;
+        let error = result.unwrap_err();
+        assert!(error.contains("NOT NULL"), "{error}");
+        assert!(error.ends_with("the existing table was kept"), "{error}");
+        assert_eq!(tables(&params).await, ["prices"]);
+        assert_eq!(prices(&params).await, ["KB-101"]);
+    }
+
+    #[tokio::test]
+    async fn a_replace_leaves_only_the_imported_rows() {
+        let (result, params, _file) = replace(vec![
+            [Some("KB-201"), Some("1")],
+            [Some("KB-202"), Some("2")],
+        ])
+        .await;
+        let result = result.unwrap();
+        assert_eq!((result.rows_inserted, result.table_created), (2, true));
+        assert_eq!(tables(&params).await, ["prices"]);
+        assert_eq!(prices(&params).await, ["KB-201", "KB-202"]);
+    }
 }
