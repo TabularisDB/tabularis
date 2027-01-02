@@ -4,9 +4,9 @@ use super::{
     build_count_query, build_paginated_query, build_paginated_query_for, calculate_query_timing,
     calculate_query_timing_from_start, check_explainable_statement,
     check_explainable_statement_for_dialect, decode_blob_wire_format, encode_blob,
-    encode_blob_full, full_type_if_distinct, has_unread_row_limit, i64_to_json,
-    is_explainable_query, is_explainable_query_for, is_select_query, is_select_query_for,
-    parse_unsafe_bigint_string, returns_result_set, returns_result_set_for,
+    encode_blob_full, ends_in_unclosed_block_comment, full_type_if_distinct, has_unread_row_limit,
+    i64_to_json, is_explainable_query, is_explainable_query_for, is_select_query,
+    is_select_query_for, parse_unsafe_bigint_string, returns_result_set, returns_result_set_for,
     strip_leading_sql_comments, strip_leading_sql_comments_for, strip_limit_offset,
     transaction_effect, u64_to_json, ScanRules, TransactionEffect, DEFAULT_MAX_BLOB_SIZE,
     JS_MAX_SAFE_INTEGER, JS_MAX_SAFE_UINT, MAX_BLOB_PREVIEW_SIZE,
@@ -18,6 +18,7 @@ const MYSQL: ScanRules = ScanRules {
     backslash_escapes: true,
     dollar_quoting: false,
     negative_limit_unbounded: false,
+    sqlite_syntax: false,
 };
 
 const POSTGRES_SQLITE: ScanRules = ScanRules {
@@ -26,6 +27,7 @@ const POSTGRES_SQLITE: ScanRules = ScanRules {
     backslash_escapes: false,
     dollar_quoting: false,
     negative_limit_unbounded: false,
+    sqlite_syntax: false,
 };
 
 const POSTGRES: ScanRules = ScanRules {
@@ -33,9 +35,11 @@ const POSTGRES: ScanRules = ScanRules {
     ..POSTGRES_SQLITE
 };
 
-/// SQLite's rules: as [`POSTGRES_SQLITE`], and a negative LIMIT is no limit.
+/// SQLite's rules: as [`POSTGRES_SQLITE`], a negative LIMIT is no limit, and
+/// `[...]` names and `?` parameters are read.
 const SQLITE: ScanRules = ScanRules {
     negative_limit_unbounded: true,
+    sqlite_syntax: true,
     ..POSTGRES_SQLITE
 };
 
@@ -829,6 +833,240 @@ fn test_has_unread_row_limit_reads_the_limit_after_a_union() {
     let union = "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1";
     assert!(has_unread_row_limit(&format!("{union} LIMIT 3+12"), SQLITE));
     assert!(!has_unread_row_limit(&format!("{union} LIMIT 15"), SQLITE));
+}
+
+#[test]
+fn test_has_unread_row_limit_is_false_for_the_word_in_a_bracket_quoted_name() {
+    // `[...]` quotes a name in SQLite, as "..." does, so the word inside it
+    // is not the keyword and the page clause is pushed down.
+    for q in [
+        "SELECT n AS [my limit x] FROM t ORDER BY n",
+        "SELECT n AS [top limit 3] FROM t ORDER BY n",
+        "SELECT n AS [my limit.x] FROM t ORDER BY n",
+    ] {
+        assert!(!has_unread_row_limit(q, SQLITE), "{q}");
+    }
+}
+
+#[test]
+fn test_build_paginated_query_reads_a_limit_after_a_bracket_quoted_name() {
+    // A quote, a comment marker or a parenthesis inside the brackets is part
+    // of the name; the LIMIT after it is the query's own and is replaced.
+    for name in ["it's", "5\" pipe", "a`b", "a(b", "a--b", "a/*b"] {
+        let q = format!("SELECT n AS [{name}] FROM t ORDER BY n LIMIT 15");
+        assert_eq!(
+            build_paginated_query_for(&q, 10, 1, SQLITE),
+            format!("SELECT n AS [{name}] FROM t ORDER BY n LIMIT 11 OFFSET 0"),
+            "{q}"
+        );
+        assert!(!has_unread_row_limit(&q, SQLITE), "{q}");
+    }
+    // The same inside a subquery, and with the keyword against the bracket.
+    assert_eq!(
+        build_paginated_query_for(
+            "SELECT * FROM (SELECT n AS [it's] FROM t) ORDER BY 1 LIMIT 15",
+            10,
+            2,
+            SQLITE
+        ),
+        "SELECT * FROM (SELECT n AS [it's] FROM t) ORDER BY 1 LIMIT 5 OFFSET 10"
+    );
+    assert_eq!(
+        build_paginated_query_for("SELECT n FROM [t]LIMIT 15", 10, 2, SQLITE),
+        "SELECT n FROM [t] LIMIT 5 OFFSET 10"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_keeps_the_page_clause_out_of_a_comment_after_a_bracket_quoted_name() {
+    // The apostrophe in the name must not hide the trailing comment: the
+    // page clause goes on its own line, not inside the comment.
+    assert_eq!(
+        build_paginated_query_for(
+            "SELECT n AS [it's] FROM t ORDER BY n -- first rows",
+            10,
+            2,
+            SQLITE
+        ),
+        "SELECT n AS [it's] FROM t ORDER BY n -- first rows\nLIMIT 11 OFFSET 10"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_reads_a_limit_written_after_a_sqlite_parameter() {
+    // `?` and `?NNN` are parameters in SQLite. The word before one ends
+    // there, and a keyword can follow it with no space.
+    assert_eq!(
+        build_paginated_query_for("SELECT * FROM t WHERE a=?LIMIT 5", 10, 1, SQLITE),
+        "SELECT * FROM t WHERE a=? LIMIT 5 OFFSET 0"
+    );
+    assert_eq!(
+        build_paginated_query_for("SELECT * FROM t WHERE a = ?1LIMIT 15", 10, 2, SQLITE),
+        "SELECT * FROM t WHERE a = ?1 LIMIT 5 OFFSET 10"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_pages_a_bracket_quoted_name_with_nothing_to_misread() {
+    // These page with or without the bracket rule.
+    assert_eq!(
+        build_paginated_query_for("SELECT [n] FROM [t] ORDER BY [n] LIMIT 15", 10, 2, SQLITE),
+        "SELECT [n] FROM [t] ORDER BY [n] LIMIT 5 OFFSET 10"
+    );
+    assert_eq!(
+        build_paginated_query_for(
+            "SELECT n AS [Price (USD)] FROM t ORDER BY n -- first rows",
+            10,
+            2,
+            SQLITE
+        ),
+        "SELECT n AS [Price (USD)] FROM t ORDER BY n -- first rows\nLIMIT 11 OFFSET 10"
+    );
+    assert_eq!(
+        build_paginated_query_for("SELECT n AS [my limit x] FROM t ORDER BY n", 10, 2, SQLITE),
+        "SELECT n AS [my limit x] FROM t ORDER BY n LIMIT 11 OFFSET 10"
+    );
+    // The names of the tests above, in double quotes.
+    assert!(!has_unread_row_limit(
+        "SELECT n AS \"my limit x\" FROM t ORDER BY n",
+        SQLITE
+    ));
+    assert_eq!(
+        build_paginated_query_for(
+            "SELECT n AS \"it's\" FROM t ORDER BY n LIMIT 15",
+            10,
+            1,
+            SQLITE
+        ),
+        "SELECT n AS \"it's\" FROM t ORDER BY n LIMIT 11 OFFSET 0"
+    );
+    assert_eq!(
+        build_paginated_query_for(
+            "SELECT n AS \"it's\" FROM t ORDER BY n -- first rows",
+            10,
+            2,
+            SQLITE
+        ),
+        "SELECT n AS \"it's\" FROM t ORDER BY n -- first rows\nLIMIT 11 OFFSET 10"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_reads_a_bracket_or_question_mark_inside_other_quoting_as_text() {
+    // A `[` or `?` inside a string, a quoted name or a comment opens nothing.
+    for body in [
+        "SELECT n, '[x' AS s FROM t ORDER BY n",
+        "SELECT n, '?' AS s FROM t ORDER BY n",
+        "SELECT n AS \"a[b\" FROM t ORDER BY n",
+        "SELECT n AS `a[b` FROM t ORDER BY n",
+        "SELECT n -- [x\nFROM t ORDER BY n",
+        "SELECT n /* [x ? */ FROM t ORDER BY n",
+        "SELECT * FROM (SELECT n, '[x' AS s FROM t) ORDER BY 1",
+    ] {
+        assert_eq!(
+            build_paginated_query_for(&format!("{body} LIMIT 15"), 10, 2, SQLITE),
+            format!("{body} LIMIT 5 OFFSET 10"),
+            "{body}"
+        );
+        assert!(!has_unread_row_limit(body, SQLITE), "{body}");
+    }
+}
+
+#[test]
+fn test_ends_in_unclosed_block_comment() {
+    // SQLite reads a `/*` with no `*/` as a comment up to the end of the
+    // statement.
+    for q in [
+        "SELECT n FROM t ORDER BY n /* note",
+        "SELECT n FROM t ORDER BY n /* a */ /* b",
+        "SELECT n FROM t ORDER BY n LIMIT 5 /* note",
+        "SELECT n AS [a] FROM t /* [note",
+        "SELECT n FROM t /*",
+    ] {
+        assert!(ends_in_unclosed_block_comment(q, SQLITE), "{q}");
+    }
+    // Closed, or not a comment at all.
+    for q in [
+        "SELECT n FROM t ORDER BY n",
+        "SELECT n FROM t ORDER BY n /* note */",
+        "SELECT n FROM t /* a */ ORDER BY n",
+        "SELECT n FROM t ORDER BY n -- /* note",
+        "SELECT n, '/* note' AS s FROM t",
+        "SELECT n AS \"/* note\" FROM t",
+        "SELECT n AS [a/*b] FROM t ORDER BY n",
+    ] {
+        assert!(!ends_in_unclosed_block_comment(q, SQLITE), "{q}");
+    }
+}
+
+#[test]
+fn test_build_paginated_query_reads_a_sqlite_parameter_suffix_as_one_token() {
+    // SQLite reads `$name(text)` as one parameter. The Tcl-style suffix runs
+    // to its `)` and its text is not SQL, so a `[`, a quote or a parenthesis
+    // in it opens nothing.
+    for parameter in [
+        "$x([)", "$1([)", ":x([)", "@x([)", "$a::b([)", "$x(')", "$x(\")", "$x(()",
+    ] {
+        let q = format!("SELECT n, {parameter} AS v FROM t ORDER BY n LIMIT 15");
+        assert_eq!(
+            build_paginated_query_for(&q, 10, 2, SQLITE),
+            format!("SELECT n, {parameter} AS v FROM t ORDER BY n LIMIT 5 OFFSET 10"),
+            "{q}"
+        );
+        assert!(!has_unread_row_limit(&q, SQLITE), "{q}");
+    }
+    // Inside a parenthesized group, and before a trailing comment.
+    assert_eq!(
+        build_paginated_query_for(
+            "SELECT n FROM t WHERE n > coalesce($x([), 0) ORDER BY n LIMIT 15",
+            10,
+            1,
+            SQLITE
+        ),
+        "SELECT n FROM t WHERE n > coalesce($x([), 0) ORDER BY n LIMIT 11 OFFSET 0"
+    );
+    assert_eq!(
+        build_paginated_query_for("SELECT n, $x([) AS v FROM t ORDER BY n -- c", 10, 2, SQLITE),
+        "SELECT n, $x([) AS v FROM t ORDER BY n -- c\nLIMIT 11 OFFSET 10"
+    );
+}
+
+#[test]
+fn test_returns_result_set_reads_a_sqlite_parameter_suffix_as_one_token() {
+    // The RETURNING clause after a parameter with a suffix is the
+    // statement's own.
+    assert!(returns_result_set(
+        "INSERT INTO t VALUES ($a([)) RETURNING id"
+    ));
+    assert!(returns_result_set("UPDATE t SET x = $a(') RETURNING x"));
+}
+
+#[test]
+fn test_build_paginated_query_pages_a_parameter_with_nothing_to_misread() {
+    // `a$b` is a name, so `a$b(1)` is a function call. A parameter with no
+    // suffix, or with plain text in it, already pages.
+    for expression in ["a$b(1)", "$x", "$x(a)", ":x", "@x", "$a::b", "$a::b(c)"] {
+        let q = format!("SELECT n, {expression} AS v FROM t ORDER BY n LIMIT 15");
+        assert_eq!(
+            build_paginated_query_for(&q, 10, 2, SQLITE),
+            format!("SELECT n, {expression} AS v FROM t ORDER BY n LIMIT 5 OFFSET 10"),
+            "{q}"
+        );
+    }
+    // The word inside a suffix is not the clause.
+    assert!(!returns_result_set("UPDATE t SET x = $a(RETURNING)"));
+}
+
+#[test]
+fn test_build_paginated_query_reads_a_long_sqlite_parameter_name() {
+    // A name with many `::` parts is read once, however long it is.
+    let parameter = format!("$a{}", "::b".repeat(2_000));
+    let q = format!("SELECT n, {parameter} AS v FROM t ORDER BY n LIMIT 15");
+    assert_eq!(
+        build_paginated_query_for(&q, 10, 2, SQLITE),
+        format!("SELECT n, {parameter} AS v FROM t ORDER BY n LIMIT 5 OFFSET 10")
+    );
+    assert!(!has_unread_row_limit(&q, SQLITE));
 }
 
 #[test]

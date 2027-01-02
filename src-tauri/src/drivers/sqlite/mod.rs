@@ -827,13 +827,18 @@ async fn exec_on_sqlite_conn(
             dollar_quoting: false,
             // `LIMIT -1 OFFSET <n>` skips rows without a cap.
             negative_limit_unbounded: true,
+            // `[my name]` is a quoted name and `?1` a parameter.
+            sqlite_syntax: true,
         };
 
-        if crate::drivers::common::has_unread_row_limit(query, rules) {
+        if crate::drivers::common::has_unread_row_limit(query, rules)
+            || crate::drivers::common::ends_in_unclosed_block_comment(query, rules)
+        {
             // `LIMIT 2+3`, `LIMIT 5 OFFSET 1+1`: SQLite takes any scalar
             // expression there, and a page clause after it would be a second
-            // LIMIT. The query runs as written, so its count, offset and
-            // errors stay SQLite's own.
+            // LIMIT. After a `/*` that is never closed the clause would be
+            // part of the comment. The query runs as written, so its count,
+            // offset and errors stay SQLite's own.
             final_query = query.to_string();
             rows_to_skip = crate::drivers::common::calculate_offset(page, l) as usize;
             // +1 for has_more detection, as in the page clause.

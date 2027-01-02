@@ -102,6 +102,7 @@ fn classify_result_set(query: &str, hash_comments: bool, sqlite_syntax: bool) ->
         backslash_escapes: hash_comments,
         dollar_quoting: false,
         negative_limit_unbounded: false,
+        sqlite_syntax,
     };
     if !sqlite_syntax && body.starts_with('(') {
         return parenthesized_query_returns_rows(body, rules);
@@ -113,9 +114,7 @@ fn classify_result_set(query: &str, hash_comments: bool, sqlite_syntax: bool) ->
         }
         // `INSERT … RETURNING id` (PostgreSQL, SQLite, MariaDB) sends rows back
         // like a SELECT; executing it for a row count would drop them.
-        "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "REPLACE" => {
-            has_returning_clause(body, rules, sqlite_syntax)
-        }
+        "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "REPLACE" => has_returning_clause(body, rules),
         _ => false,
     }
 }
@@ -186,8 +185,8 @@ fn leading_word_end(token: &str) -> usize {
 /// token, not one inside a comment, a string, a quoted name or a
 /// parenthesized subquery. The keyword may touch punctuation
 /// (`RETURNING*`), so only the leading word of a token is compared.
-fn has_returning_clause(statement: &str, rules: ScanRules, sqlite_syntax: bool) -> bool {
-    let tokens = tokenize_sql_with_syntax(statement, rules, sqlite_syntax);
+fn has_returning_clause(statement: &str, rules: ScanRules) -> bool {
+    let tokens = tokenize_sql_with_pos(statement, rules);
     tokens.iter().enumerate().any(|(index, (token, _))| {
         let word_end = leading_word_end(token);
         if !token[..word_end].eq_ignore_ascii_case("RETURNING") {
@@ -407,7 +406,8 @@ fn string_escapes(
     rules.backslash_escapes || is_e_string(chars, i) || escape_string_end.is_some_and(continues)
 }
 
-/// A driver's comment and string rules for [`build_paginated_query_for`].
+/// A driver's comment, string and quoted-name rules for
+/// [`build_paginated_query_for`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScanRules {
     /// `# …` is a line comment (MySQL/MariaDB; in PostgreSQL `#`, `#>`,
@@ -426,6 +426,12 @@ pub struct ScanRules {
     /// A negative `LIMIT` count means no limit (SQLite only; MySQL and
     /// PostgreSQL reject it, and that error must reach the user).
     pub negative_limit_unbounded: bool,
+    /// `[...]` quotes a name, up to the first `]`; `?` or `?NNN` is a
+    /// parameter that ends the word before it; and a parameter's Tcl-style
+    /// suffix, as in `$name(text)`, is part of the parameter (SQLite only; in
+    /// PostgreSQL `[` is an array subscript and `?` an operator, and MySQL
+    /// has no bracket quoting).
+    pub sqlite_syntax: bool,
 }
 
 /// The rules [`build_paginated_query`] and the public helpers use when no
@@ -436,6 +442,7 @@ const DEFAULT_SCAN_RULES: ScanRules = ScanRules {
     backslash_escapes: true,
     dollar_quoting: false,
     negative_limit_unbounded: false,
+    sqlite_syntax: false,
 };
 
 /// If a comment starts at `chars[i]`, returns the index just past it: past
@@ -509,12 +516,68 @@ fn dollar_quote_end(chars: &[(usize, char)], i: usize) -> Option<usize> {
     Some(chars.len())
 }
 
+/// The index just past the SQLite `[...]` name that opens at `chars[start]`:
+/// past its first `]`, or the end of the input when it is not closed.
+fn sqlite_bracket_end(chars: &[(usize, char)], start: usize) -> usize {
+    chars[start + 1..]
+        .iter()
+        .position(|&(_, ch)| ch == ']')
+        .map_or(chars.len(), |offset| start + offset + 2)
+}
+
+/// If a SQLite named parameter starts at `chars[i]`, the index just past its
+/// name and, when it has a Tcl-style suffix as in `$name(text)`, the index
+/// just past the suffix's `)`. The name follows `$`, `:`, `@` or `#` and may
+/// hold `::`. The suffix runs to the first `)` and holds no whitespace; its
+/// text is the parameter's own, not SQL. A `$` inside a word opens nothing
+/// (`a$b` is a name).
+fn sqlite_parameter_end(chars: &[(usize, char)], i: usize) -> Option<(usize, Option<usize>)> {
+    let is_name_char =
+        |ch: char| ch.is_ascii_alphanumeric() || ch == '_' || ch == '$' || !ch.is_ascii();
+    let first = chars.get(i)?.1;
+    if !matches!(first, '$' | ':' | '@' | '#') {
+        return None;
+    }
+    if first == '$' && i > 0 && is_name_char(chars[i - 1].1) {
+        return None;
+    }
+    let mut j = i + 1;
+    let mut name_chars = 0;
+    while let Some(&(_, ch)) = chars.get(j) {
+        if is_name_char(ch) {
+            name_chars += 1;
+            j += 1;
+        } else if ch == ':' && chars.get(j + 1).is_some_and(|&(_, next)| next == ':') {
+            j += 2;
+        } else {
+            break;
+        }
+    }
+    if name_chars == 0 {
+        return None;
+    }
+    if chars.get(j).map(|&(_, ch)| ch) != Some('(') {
+        return Some((j, None));
+    }
+    let mut end = j + 1;
+    while let Some(&(_, ch)) = chars.get(end) {
+        match ch {
+            ')' => return Some((j, Some(end + 1))),
+            ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r' => break,
+            _ => end += 1,
+        }
+    }
+    Some((j, None))
+}
+
 /// Simple SQL tokenizer that respects:
 /// - Single-quoted strings ('...')
 /// - Double-quoted identifiers ("...")
 /// - Backtick-quoted identifiers (`...`)
 /// - PostgreSQL dollar-quoted strings (`$$...$$`) for drivers without `#`
 ///   comments
+/// - SQLite's bracket-quoted identifiers (`[...]`), `?` / `?NNN` parameters
+///   and parameter suffixes (`$name(...)`), with `rules.sqlite_syntax`
 /// - Parenthesized groups (treated as single tokens)
 /// - Whitespace as delimiter
 ///
@@ -524,21 +587,6 @@ fn dollar_quote_end(chars: &[(usize, char)], i: usize) -> Option<usize> {
 /// its starting byte offset so callers can slice the original input
 /// instead of rebuilding it from tokens.
 fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
-    tokenize_sql_with_syntax(sql, rules, false)
-}
-
-fn sqlite_bracket_end(chars: &[(usize, char)], start: usize) -> usize {
-    chars[start + 1..]
-        .iter()
-        .position(|&(_, ch)| ch == ']')
-        .map_or(chars.len(), |offset| start + offset + 2)
-}
-
-fn tokenize_sql_with_syntax(
-    sql: &str,
-    rules: ScanRules,
-    sqlite_syntax: bool,
-) -> Vec<(String, usize)> {
     let mut tokens: Vec<(String, usize)> = Vec::new();
     let chars: Vec<(usize, char)> = sql.char_indices().collect();
     let len = chars.len();
@@ -559,7 +607,20 @@ fn tokenize_sql_with_syntax(
             continue;
         }
 
-        if sqlite_syntax && matches!(c, '[' | '?') {
+        // A bracket, quote or parenthesis inside `$name(...)` is the
+        // parameter's own text.
+        if rules.sqlite_syntax {
+            if let Some((_, Some(end))) = sqlite_parameter_end(&chars, i) {
+                tokens.push((
+                    chars[i..end].iter().map(|&(_, ch)| ch).collect(),
+                    start_byte,
+                ));
+                i = end;
+                continue;
+            }
+        }
+
+        if rules.sqlite_syntax && matches!(c, '[' | '?') {
             let end = if c == '[' {
                 sqlite_bracket_end(&chars, i)
             } else {
@@ -618,11 +679,17 @@ fn tokenize_sql_with_syntax(
                     }
                 }
                 let ch = chars[i].1;
-                if sqlite_syntax && ch == '[' {
-                    let end = sqlite_bracket_end(&chars, i);
-                    token.extend(chars[i..end].iter().map(|&(_, ch)| ch));
-                    i = end;
-                    continue;
+                if rules.sqlite_syntax {
+                    let end = match ch {
+                        '[' => Some(sqlite_bracket_end(&chars, i)),
+                        _ => sqlite_parameter_end(&chars, i)
+                            .map(|(name_end, suffix_end)| suffix_end.unwrap_or(name_end)),
+                    };
+                    if let Some(end) = end {
+                        token.extend(chars[i..end].iter().map(|&(_, ch)| ch));
+                        i = end;
+                        continue;
+                    }
                 }
                 token.push(ch);
                 if ch == '(' {
@@ -673,10 +740,24 @@ fn tokenize_sql_with_syntax(
                 || ch == '\''
                 || ch == '"'
                 || ch == '`'
-                || (sqlite_syntax && matches!(ch, '[' | '?'))
+                || (rules.sqlite_syntax && matches!(ch, '[' | '?'))
                 || comment_end(&chars, i, rules).is_some()
             {
                 break;
+            }
+            if rules.sqlite_syntax {
+                match sqlite_parameter_end(&chars, i) {
+                    // With a suffix it is a token of its own.
+                    Some((_, Some(_))) => break,
+                    // Without one its name stays in the word, taken in one
+                    // step so that it is read once.
+                    Some((name_end, None)) => {
+                        token.extend(chars[i..name_end].iter().map(|&(_, ch)| ch));
+                        i = name_end;
+                        continue;
+                    }
+                    None => {}
+                }
             }
             token.push(ch);
             i += 1;
@@ -1091,6 +1172,24 @@ fn trim_trailing_statement_terminator(query: &str, rules: ScanRules) -> &str {
 }
 
 fn trailing_comment_start(sql: &str, rules: ScanRules) -> Option<usize> {
+    scan_trailing_comment(sql, rules).0
+}
+
+/// Whether the query ends inside a `/*` comment that is never closed. SQLite
+/// reads such a comment up to the end of the statement, so a page clause
+/// appended by [`build_paginated_query_for`] would be part of the comment
+/// and never read: every page would be the first one. A driver that can take
+/// the page while reading rows runs the query as written instead.
+///
+/// For SQLite only. MySQL and PostgreSQL reject the statement, and that
+/// error must reach the user.
+pub fn ends_in_unclosed_block_comment(query: &str, rules: ScanRules) -> bool {
+    scan_trailing_comment(query, rules).1
+}
+
+/// Where the comments that end `sql` start, and whether `sql` ends inside a
+/// block comment that is never closed.
+fn scan_trailing_comment(sql: &str, rules: ScanRules) -> (Option<usize>, bool) {
     #[derive(Clone, Copy)]
     enum State {
         Normal,
@@ -1146,6 +1245,19 @@ fn trailing_comment_start(sql: &str, rules: ScanRules) -> Option<usize> {
                 }
 
                 candidate = None;
+                // A quote or a comment marker inside `[...]` is part of the
+                // name, and inside `$name(...)` part of the parameter.
+                if rules.sqlite_syntax {
+                    let end = match ch {
+                        '[' => Some(sqlite_bracket_end(&chars, i)),
+                        _ => sqlite_parameter_end(&chars, i)
+                            .map(|(name_end, suffix_end)| suffix_end.unwrap_or(name_end)),
+                    };
+                    if let Some(end) = end {
+                        i = end;
+                        continue;
+                    }
+                }
                 escapes = string_escapes(&chars, i, rules, escape_string_end);
                 state = match ch {
                     '\'' => State::SingleQuote,
@@ -1197,9 +1309,9 @@ fn trailing_comment_start(sql: &str, rules: ScanRules) -> Option<usize> {
     }
 
     match state {
-        State::Normal | State::LineComment | State::HashComment => candidate,
-        State::BlockComment => None,
-        State::SingleQuote | State::DoubleQuote | State::Backtick => None,
+        State::Normal | State::LineComment | State::HashComment => (candidate, false),
+        State::BlockComment => (None, true),
+        State::SingleQuote | State::DoubleQuote | State::Backtick => (None, false),
     }
 }
 

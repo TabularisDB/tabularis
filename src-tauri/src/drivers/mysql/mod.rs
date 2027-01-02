@@ -1921,6 +1921,7 @@ async fn exec_on_mysql_conn(
             backslash_escapes: true,
             dollar_quoting: false,
             negative_limit_unbounded: false,
+            sqlite_syntax: false,
         };
         let mut paginated = build_paginated_query_for(query, l, page, rules);
         if query.contains('\\') {
