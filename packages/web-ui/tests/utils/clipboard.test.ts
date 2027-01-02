@@ -777,12 +777,19 @@ describe('rowsToMarkdown', () => {
     it('escapes backslashes, so a regex or a path renders unchanged', () => {
         const result = rowsToMarkdown([['^\\d+\\.\\d+$', 'a\\|b']], ['C:\\_tmp', 'x']);
         expect(result).toBe(
-            '| C:\\\\_tmp | x |\n| --- | --- |\n| ^\\\\d+\\\\.\\\\d+$ | a\\\\\\|b |',
+            '| C:\\\\\\_tmp | x |\n| --- | --- |\n| ^\\\\d+\\\\.\\\\d+$ | a\\\\\\|b |',
         );
     });
 
     it('escapes backticks, so no code span shows the escaped backslashes', () => {
         expect(rowsToMarkdown([['`C:\\new`']], ['x'], 'null', false)).toBe('| \\`C:\\\\new\\` |');
+    });
+
+    it('escapes the character after a backslash if it would format the text', () => {
+        const rows = [['^\\*.+\\*$', '\\_init\\_', '\\[a\\](b)', '\\<b>', 'user_id']];
+        expect(rowsToMarkdown(rows, [], 'null', false)).toBe(
+            '| ^\\\\\\*.+\\\\\\*$ | \\\\\\_init\\\\\\_ | \\\\\\[a\\\\\\](b) | \\\\\\<b> | user_id |',
+        );
     });
 
     it('omits header and separator when includeHeaders is false', () => {

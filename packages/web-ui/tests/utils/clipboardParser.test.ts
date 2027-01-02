@@ -430,14 +430,23 @@ describe('Markdown table parsing', () => {
     });
 
     it('reads back backslashes that Copy as Markdown escaped', () => {
-        const rows = [['a\\|b', '^\\d+\\.\\d+$', '\\\\server\\_share\\', '`C:\\new`']];
-        const result = parseClipboardText(rowsToMarkdown(rows, ['a', 'b', 'c', 'd']));
+        const rows = [
+            [
+                'a\\|b',
+                '^\\d+\\.\\d+$',
+                '\\\\server\\_share\\',
+                '`C:\\new`',
+                '^\\*.+\\*$',
+                '\\\\*_a',
+            ],
+        ];
+        const result = parseClipboardText(rowsToMarkdown(rows, ['a', 'b', 'c', 'd', 'e', 'f']));
         expect(result.rows).toEqual(rows);
     });
 
     it('keeps a single backslash before other characters', () => {
-        const result = parseClipboardText('| a |\n|---|\n| C:\\new |');
-        expect(result.rows).toEqual([['C:\\new']]);
+        const result = parseClipboardText('| a | b |\n|---|---|\n| C:\\new | C:\\_tmp |');
+        expect(result.rows).toEqual([['C:\\new', 'C:\\_tmp']]);
     });
 });
 
