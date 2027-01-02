@@ -49,9 +49,10 @@ impl<W: Write> RowSink for CsvSink<W> {
 }
 
 /// Streaming Markdown-table sink. Emits the header row and `---` separator
-/// lazily on the first row, then one `| a | b |` line per row. Pipes are
-/// escaped as `\|` and newlines become `<br>` so cell content cannot break
-/// the table structure — mirroring the frontend copy-as-Markdown behavior.
+/// lazily on the first row, then one `| a | b |` line per row. Backslashes,
+/// pipes and backticks are escaped and newlines become `<br>` so cell content cannot break
+/// the table structure. The character after a backslash is escaped too if it would format
+/// the text (`\*`) — mirroring the frontend copy-as-Markdown behavior.
 pub struct MarkdownSink<W: Write> {
     writer: W,
     headers_written: bool,
@@ -66,7 +67,19 @@ impl<W: Write> MarkdownSink<W> {
     }
 
     fn escape_cell(raw: &str) -> String {
-        raw.replace('|', "\\|")
+        let mut escaped = String::with_capacity(raw.len());
+        let mut after_backslash = false;
+        for ch in raw.chars() {
+            if matches!(ch, '\\' | '|' | '`')
+                || (after_backslash
+                    && matches!(ch, '*' | '_' | '~' | '[' | ']' | ')' | '<' | '&' | '!'))
+            {
+                escaped.push('\\');
+            }
+            escaped.push(ch);
+            after_backslash = ch == '\\';
+        }
+        escaped
             .replace("\r\n", "<br>")
             .replace(['\r', '\n'], "<br>")
     }

@@ -14,6 +14,7 @@ import {
     extractSqlFromCells,
     isCellIncludedInReport,
     isCellOutputOutdated,
+    ranOnOtherConnection,
 } from '@/utils/notebook';
 import type {NotebookCell} from '@/types/notebook';
 import type {QueryResult} from '@/types/editor';
@@ -563,6 +564,64 @@ describe('notebook utils', () => {
                         error: 'err',
                         history: [historyEntry],
                     }),
+                ),
+            ).toBe(false);
+        });
+
+        it('returns true when the last run used another connection than the cell has now', () => {
+            const ranOnHome = {...historyEntry, connectionId: 'home'};
+            const cell = makeCell({id: 'a', content: 'SELECT 1', result, history: [ranOnHome]});
+            expect(isCellOutputOutdated(cell, false, 'home')).toBe(false);
+            expect(isCellOutputOutdated(cell, false, 'warehouse')).toBe(true);
+            // Without a connection to compare, only the SQL and parameters count.
+            expect(isCellOutputOutdated(cell)).toBe(false);
+            // No output: nothing to mark, whatever the connection.
+            expect(
+                isCellOutputOutdated(
+                    makeCell({id: 'b', content: 'SELECT 1', history: [ranOnHome]}),
+                    false,
+                    'warehouse',
+                ),
+            ).toBe(false);
+        });
+    });
+
+    describe('ranOnOtherConnection', () => {
+        const entry = {query: 'SELECT 1', result: null, executionTime: 1, timestamp: 1};
+
+        it('compares the connection of the last run with the current one', () => {
+            const cell = makeCell({
+                id: 'a',
+                history: [
+                    {...entry, connectionId: 'warehouse'},
+                    {...entry, connectionId: 'home'},
+                ],
+            });
+            expect(ranOnOtherConnection(cell, 'warehouse')).toBe(false);
+            expect(ranOnOtherConnection(cell, 'home')).toBe(true);
+        });
+
+        it('reads the entry of a restored output, not the latest run', () => {
+            const rows = (id: number) => ({columns: ['id'], rows: [[id]], affected_rows: 0});
+            const old = {...entry, result: rows(1), connectionId: 'home'};
+            const latest = {...entry, result: rows(2), connectionId: 'warehouse'};
+            const failed = {...entry, error: 'boom', connectionId: 'home'};
+            const history = [latest, old, failed];
+            const restored = makeCell({id: 'a', content: 'SELECT 1', result: old.result, history});
+            expect(ranOnOtherConnection(restored, 'warehouse')).toBe(true);
+            expect(isCellOutputOutdated(restored, false, 'warehouse')).toBe(true);
+            expect(isCellOutputOutdated(restored, false, 'home')).toBe(false);
+            const error = makeCell({id: 'b', result: null, error: 'boom', history});
+            expect(ranOnOtherConnection(error, 'warehouse')).toBe(true);
+        });
+
+        it('ignores a cell that never ran and an entry from before per-cell connections', () => {
+            expect(ranOnOtherConnection(makeCell({id: 'a'}), 'home')).toBe(false);
+            expect(ranOnOtherConnection(makeCell({id: 'b', history: [entry]}), 'home')).toBe(false);
+            expect(
+                ranOnOtherConnection(
+                    makeCell({id: 'c', history: [{...entry, connectionId: 'home'}]}),
+                    undefined,
                 ),
             ).toBe(false);
         });

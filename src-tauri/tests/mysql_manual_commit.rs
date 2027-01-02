@@ -323,6 +323,7 @@ async fn an_export_in_the_tab_sees_its_uncommitted_rows() {
             &fixture.params,
             "SELECT id FROM items",
             Some(tab),
+            false,
             |_, row| {
                 exported.push(row[0].clone());
                 Ok(())
@@ -337,6 +338,33 @@ async fn an_export_in_the_tab_sees_its_uncommitted_rows() {
             "the export keeps the transaction"
         );
         tab_session::rollback(tab).await.unwrap();
+        fixture
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn an_export_holds_binary_values_over_the_preview_size_in_full() {
+    with_fixture(|fixture| async move {
+        let mut lengths = Vec::new();
+        for full_binary in [false, true] {
+            mysql::export::stream_query(
+                &fixture.params,
+                "SELECT CAST(REPEAT(X'00FF', 15000) AS BINARY)",
+                None,
+                full_binary,
+                |_, row| {
+                    let base64 = row[0].as_str().unwrap().rsplit(':').next().unwrap();
+                    lengths.push(base64.len());
+                    Ok(())
+                },
+            )
+            .await
+            .unwrap();
+        }
+        // Base64 of the 10,240 byte preview, then of all 30,000 bytes.
+        assert_eq!(lengths, vec![13_656, 40_000]);
         fixture
     })
     .await;
@@ -500,6 +528,7 @@ async fn an_interrupted_export_keeps_the_tab_s_transaction() {
             &fixture.params,
             "SELECT id FROM items",
             Some(tab),
+            false,
             |_, _| Err("disk full".to_string()),
         )
         .await;
@@ -512,6 +541,7 @@ async fn an_interrupted_export_keeps_the_tab_s_transaction() {
                 &params,
                 "SELECT id, SLEEP(10) FROM items",
                 Some(tab),
+                false,
                 |_, _| Ok(()),
             )
             .await

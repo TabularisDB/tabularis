@@ -1,15 +1,23 @@
 import type {QueryResult} from '@/types/editor';
 import type {CellExecutionEntry, NotebookCell, NotebookParam} from '@/types/notebook';
+import type {NotebookConnectionTarget} from './notebookCellConnection';
 import type {PlannedCell} from './notebookExecutionPlan';
 import {resolveParams} from './notebookParams';
 import {extractCellReferences} from './notebookVariables';
 import type {SqlSyntax} from './sqlSyntax';
 
-/** Execution settings that change what a query returns, apart from its SQL. */
+/** Where and how one cell runs: what changes its result, apart from its SQL. */
 export interface NotebookRunContext {
     connectionId: string;
+    /** `connectionSettings` of that connection. It keeps its id when these change. */
+    settings: string;
+    syntax?: SqlSyntax;
     dialectFingerprint: string;
+    /** The schema or database of a cell that has none of its own. */
+    fallbackSchema?: string | null;
     limit: number;
+    /** The connection is deleted or not open, so its dialect and schema are unknown. */
+    unavailable?: boolean;
 }
 
 /** The part of a planned cell that decides whether its output is current. */
@@ -41,35 +49,23 @@ function displayedRunInputs(cell: NotebookCell): RunInputs | undefined {
 }
 
 export function notebookRunContext({
-    connectionId,
+    target,
+    settings,
     resultPageSize,
-    syntax,
-    variableOptions,
 }: {
-    connectionId: string;
+    target: NotebookConnectionTarget;
+    settings: string;
     resultPageSize: number;
-    syntax: SqlSyntax;
-    variableOptions: {
-        identifierQuote?: unknown;
-        escapeBackslashes?: unknown;
-        backslashLiterals?: unknown;
-        booleanLiterals?: unknown;
-    };
 }): NotebookRunContext {
     const requestedLimit = Math.floor(resultPageSize);
-    const {identifierQuote, escapeBackslashes, backslashLiterals, booleanLiterals} =
-        variableOptions;
     return {
-        connectionId,
+        connectionId: target.connectionId,
+        settings,
+        syntax: target.syntax,
+        dialectFingerprint: target.dialectFingerprint,
+        fallbackSchema: target.fallbackSchema,
         limit: Number.isFinite(requestedLimit) && requestedLimit > 0 ? requestedLimit : 100,
-        dialectFingerprint: JSON.stringify([
-            syntax.dialect,
-            syntax.options,
-            identifierQuote,
-            escapeBackslashes,
-            backslashLiterals,
-            booleanLiterals,
-        ]),
+        unavailable: !!target.problem,
     };
 }
 
@@ -95,8 +91,8 @@ export function recordNotebookRunInputs(
 
 /**
  * Whether the cell's result came from the same inputs as a run now would use:
- * source, resolved SQL, connection, database, dialect, row limit and the exact
- * prerequisite results.
+ * source, resolved SQL, connection and its settings, database, dialect, row limit
+ * and the exact prerequisite results. `context` is the context of this cell.
  */
 export function matchesNotebookRunInputs(
     node: NotebookRunNode,
@@ -104,11 +100,12 @@ export function matchesNotebookRunInputs(
     context: NotebookRunContext,
 ): boolean {
     const prior = displayedRunInputs(node.cell);
-    if (!prior) return false;
+    if (!prior || context.unavailable) return false;
     return (
         node.cell.id === prior.cellId &&
         node.cell.content === prior.sourceSql &&
         context.connectionId === prior.connectionId &&
+        context.settings === prior.settings &&
         node.schema === prior.schema &&
         node.sql === prior.sql &&
         context.dialectFingerprint === prior.dialectFingerprint &&
@@ -123,27 +120,40 @@ export function matchesNotebookRunInputs(
 }
 
 /**
+ * The context to compare a displayed output with. Closing a connection does not
+ * change its data, so the output is then read with the dialect and schema of its run.
+ */
+function comparedContext(cell: NotebookCell, context: NotebookRunContext): NotebookRunContext {
+    const prior = context.unavailable && displayedRunInputs(cell);
+    if (!prior) return context;
+    const {syntax, dialectFingerprint, fallbackSchema} = prior;
+    return {...context, syntax, dialectFingerprint, fallbackSchema, unavailable: false};
+}
+
+/**
  * Ids of SQL cells whose displayed result or error no longer matches the current inputs,
  * directly or through an explicit cell reference. Never sends a query.
  */
 export function findOutdatedNotebookResults({
     cells,
     params,
-    syntax,
-    fallbackSchema,
-    context,
+    contextFor,
 }: {
     cells: NotebookCell[];
     params: NotebookParam[];
-    syntax?: SqlSyntax;
-    fallbackSchema: string | null | undefined;
-    context: NotebookRunContext;
+    /** Each cell can run on its own connection. */
+    contextFor: (cell: NotebookCell) => NotebookRunContext;
 }): Set<string> {
-    const nodes = new Map<number, NotebookRunNode & {paramErrors: number}>();
+    const nodes = new Map<
+        number,
+        NotebookRunNode & {paramErrors: number; context: NotebookRunContext}
+    >();
     const nodeAt = (index: number) => {
         const known = nodes.get(index);
         if (known) return known;
         const cell = cells[index];
+        const context = comparedContext(cell, contextFor(cell));
+        const {syntax, fallbackSchema} = context;
         const source = cell.content.trim();
         const {sql, errors} = params.length
             ? resolveParams(source, params, syntax)
@@ -160,6 +170,7 @@ export function findOutdatedNotebookResults({
                       ),
                   ],
             paramErrors: errors.length,
+            context,
         };
         nodes.set(index, node);
         return node;
@@ -171,7 +182,7 @@ export function findOutdatedNotebookResults({
         // Without recorded inputs there is nothing to compare: skip preparing the SQL.
         if (!displayedRunInputs(cells[index])) return null;
         const node = nodeAt(index);
-        return node.paramErrors === 0 && matchesNotebookRunInputs(node, cells, context)
+        return node.paramErrors === 0 && matchesNotebookRunInputs(node, cells, node.context)
             ? node.prerequisites
             : null;
     };

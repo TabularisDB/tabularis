@@ -7,6 +7,10 @@ mod xlsx;
 mod tests;
 
 #[cfg(test)]
+#[path = "export/binary_tests.rs"]
+mod binary_tests;
+
+#[cfg(test)]
 #[path = "export/read_only_tests.rs"]
 mod read_only_tests;
 
@@ -113,36 +117,96 @@ where
     F: FnMut(u64) + Send,
 {
     let mut progress = ProgressEmitter::new(DEFAULT_PROGRESS_INTERVAL, on_progress);
+    // The other formats are made to be read, and an Excel cell holds at most
+    // 32,767 characters, so they keep the grid's 10 KB preview.
+    let full_binary = matches!(
+        format,
+        ExportFormat::Csv | ExportFormat::Json | ExportFormat::Ndjson
+    );
 
     match format {
         ExportFormat::Csv => {
             let mut sink = CsvSink::new(writer, delimiter);
-            stream_to_sink(driver, params, query, session_id, &mut sink, &mut progress).await?;
+            stream_to_sink(
+                driver,
+                params,
+                query,
+                session_id,
+                full_binary,
+                &mut sink,
+                &mut progress,
+            )
+            .await?;
             sink.finish()?;
         }
         ExportFormat::Json => {
             let mut sink = JsonSink::new(writer);
-            stream_to_sink(driver, params, query, session_id, &mut sink, &mut progress).await?;
+            stream_to_sink(
+                driver,
+                params,
+                query,
+                session_id,
+                full_binary,
+                &mut sink,
+                &mut progress,
+            )
+            .await?;
             sink.finish()?;
         }
         ExportFormat::Markdown => {
             let mut sink = MarkdownSink::new(writer);
-            stream_to_sink(driver, params, query, session_id, &mut sink, &mut progress).await?;
+            stream_to_sink(
+                driver,
+                params,
+                query,
+                session_id,
+                full_binary,
+                &mut sink,
+                &mut progress,
+            )
+            .await?;
             sink.finish()?;
         }
         ExportFormat::Ndjson => {
             let mut sink = NdjsonSink::new(writer);
-            stream_to_sink(driver, params, query, session_id, &mut sink, &mut progress).await?;
+            stream_to_sink(
+                driver,
+                params,
+                query,
+                session_id,
+                full_binary,
+                &mut sink,
+                &mut progress,
+            )
+            .await?;
             sink.finish()?;
         }
         ExportFormat::Html => {
             let mut sink = HtmlSink::new(writer);
-            stream_to_sink(driver, params, query, session_id, &mut sink, &mut progress).await?;
+            stream_to_sink(
+                driver,
+                params,
+                query,
+                session_id,
+                full_binary,
+                &mut sink,
+                &mut progress,
+            )
+            .await?;
             sink.finish()?;
         }
         ExportFormat::Xlsx => {
             let mut sink = XlsxSink::new(writer).with_byte_limit(byte_limit);
-            stream_to_sink(driver, params, query, session_id, &mut sink, &mut progress).await?;
+            stream_to_sink(
+                driver,
+                params,
+                query,
+                session_id,
+                full_binary,
+                &mut sink,
+                &mut progress,
+            )
+            .await?;
             sink.finish()?;
         }
     }
@@ -156,6 +220,7 @@ async fn stream_to_sink<S, F>(
     params: &ConnectionParams,
     query: &str,
     session_id: Option<&str>,
+    full_binary: bool,
     sink: &mut S,
     progress: &mut ProgressEmitter<F>,
 ) -> Result<(), String>
@@ -178,8 +243,10 @@ where
 
     // SQLite does not pin, so it receives no session.
     match driver {
-        "mysql" => mysql::export::stream_query(params, query, session_id, &mut on_row).await,
-        "sqlite" => sqlite::export::stream_query(params, query, &mut on_row).await,
+        "mysql" => {
+            mysql::export::stream_query(params, query, session_id, full_binary, &mut on_row).await
+        }
+        "sqlite" => sqlite::export::stream_query(params, query, full_binary, &mut on_row).await,
         other => stream_query_via_plugin(other, params, query, session_id, &mut on_row).await,
     }
 }

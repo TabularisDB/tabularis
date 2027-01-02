@@ -578,6 +578,35 @@ describe('visualQuery utils', () => {
             );
         });
 
+        it.each([
+            {joinType: 'LEFT', written: 'RIGHT'},
+            {joinType: 'RIGHT', written: 'LEFT'},
+            {joinType: 'INNER', written: 'INNER'},
+            {joinType: 'FULL OUTER', written: 'FULL OUTER'},
+        ] as const)(
+            'should keep the direction of a $joinType join drawn from the table added later',
+            ({joinType, written}) => {
+                const nodes: QueryNode[] = ['users', 'posts'].map((label, index) => ({
+                    id: `n${index + 1}`,
+                    data: {label, columns: [], selectedColumns: {}},
+                }));
+                const edges: QueryEdge[] = [
+                    {
+                        id: 'e1',
+                        source: 'n2',
+                        target: 'n1',
+                        sourceHandle: 'user_id',
+                        targetHandle: 'id',
+                        data: {joinType},
+                    },
+                ];
+
+                expect(generateFromClause(nodes, edges, {n1: 't1', n2: 't2'})).toBe(
+                    `\nFROM\n  users t1\n${written} JOIN posts t2 ON t2.user_id = t1.id`,
+                );
+            },
+        );
+
         it('should not write a condition for a CROSS join', () => {
             const nodes: QueryNode[] = ['settings', 'users', 'posts'].map((label, index) => ({
                 id: `n${index + 1}`,
