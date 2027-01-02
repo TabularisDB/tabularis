@@ -7,6 +7,10 @@ import {readPsqlTerminator} from './psqlBlocks';
 export interface TokenizerState {
     delimiter: string;
     lineLeading: boolean;
+    dollarIdentSource?: string;
+    dollarIdentStart?: number;
+    dollarIdentEnd?: number;
+    dollarIdentIsIdent?: boolean;
 }
 
 const IDENT_CHAR_RE = /[A-Za-z0-9_]/;
@@ -46,7 +50,7 @@ export function scanToken(
     }
 
     if (options.dollarQuoting && ch === '$') {
-        const dollarToken = scanDollarQuoted(source, position);
+        const dollarToken = scanDollarQuoted(source, position, state);
         if (dollarToken) return dollarToken;
     }
 
@@ -216,11 +220,52 @@ function scanEString(source: string, position: number): Token {
 // `$función$` is a tag too.
 const DOLLAR_TAG_RE = /\$((?:[\p{L}_][\p{L}\p{N}_]*)?)\$/uy;
 
-function scanDollarQuoted(source: string, position: number): Token | null {
+const PG_IDENT_START_RE = /[\p{L}_]/u;
+const PG_IDENT_CONT_RE = /[\p{L}\p{N}_$]/u;
+
+function isDollarQuoteIdentBoundary(
+    source: string,
+    position: number,
+    state: TokenizerState,
+): boolean {
+    const prevIndex = position - 1;
+    if (prevIndex < 0) return false;
+    const prev = source[prevIndex];
+    if (!PG_IDENT_CONT_RE.test(prev)) return false;
+    if (prev !== '$') return true;
+    if (
+        state.dollarIdentSource === source &&
+        state.dollarIdentStart !== undefined &&
+        state.dollarIdentEnd !== undefined &&
+        position >= state.dollarIdentStart &&
+        position < state.dollarIdentEnd
+    ) {
+        return state.dollarIdentIsIdent === true;
+    }
+    // PostgreSQL allows `$` after the first character of an unquoted identifier
+    // (e.g. `foo$$$`). Cache the enclosing identifier-character run so repeated
+    // `$` characters do not re-walk the same prefix quadratically.
+    let start = prevIndex;
+    while (start > 0 && PG_IDENT_CONT_RE.test(source[start - 1])) {
+        start--;
+    }
+    let end = position + 1;
+    while (end < source.length && PG_IDENT_CONT_RE.test(source[end])) {
+        end++;
+    }
+    const isIdent = PG_IDENT_START_RE.test(source[start]);
+    state.dollarIdentSource = source;
+    state.dollarIdentStart = start;
+    state.dollarIdentEnd = end;
+    state.dollarIdentIsIdent = isIdent;
+    return isIdent;
+}
+
+function scanDollarQuoted(source: string, position: number, state: TokenizerState): Token | null {
     // PostgreSQL requires a dollar quote that follows an identifier or
     // keyword to be separated from it by whitespace; `foo$tag$` is a
     // single identifier, not an opener.
-    if (isIdentBoundary(source, position - 1)) return null;
+    if (isDollarQuoteIdentBoundary(source, position, state)) return null;
     DOLLAR_TAG_RE.lastIndex = position;
     const match = DOLLAR_TAG_RE.exec(source);
     if (!match) return null;

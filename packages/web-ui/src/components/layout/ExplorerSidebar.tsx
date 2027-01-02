@@ -329,6 +329,7 @@ export const ExplorerSidebar = ({
         restoreQueryVersion,
     } = useSavedQueries();
     const {
+        connectionId: historyConnectionId,
         entries: historyEntries,
         isLoading: isHistoryLoading,
         isPaused: isHistoryPaused,
@@ -338,6 +339,25 @@ export const ExplorerSidebar = ({
         recoveryNotice: historyRecoveryNotice,
         dismissRecoveryNotice: dismissHistoryRecoveryNotice,
     } = useQueryHistory();
+    const historyConnId =
+        historyConnectionId === undefined ? activeConnectionId : historyConnectionId;
+    const historyConnData = historyConnId ? connectionDataMap?.[historyConnId] : undefined;
+    const historyMatchesExplorer = historyConnId === activeConnectionId;
+    const historyCapabilities =
+        historyConnData?.capabilities ?? (historyMatchesExplorer ? activeCapabilities : null);
+    const historyDriver =
+        historyConnData?.driver ??
+        (historyConnId
+            ? (connections?.find((c) => c.id === historyConnId)?.params.driver ?? null)
+            : null) ??
+        (historyMatchesExplorer ? activeDriver : null);
+    const historyDialect = historyCapabilities?.sql_dialect ?? historyDriver ?? null;
+    const historySyntaxSource =
+        historyCapabilities?.sql_syntax || historyCapabilities?.sql_dialect
+            ? historyCapabilities
+            : allDrivers?.find((driver) => driver.id === historyDriver);
+    const historySqlSyntax = historySyntaxSource ? resolveSqlSyntax(historySyntaxSource) : null;
+
     const {showAlert} = useAlert();
     const {showToast} = useToast();
     const {pinsFor, isPinned: isObjectPinned, togglePin} = useExplorerPins(activeConnectionId);
@@ -2136,8 +2156,9 @@ export const ExplorerSidebar = ({
                     {sidebarTab === 'history' && (
                         <div className="animate-fade-in">
                             <QueryHistorySection
-                                connectionId={activeConnectionId}
-                                dialect={activeCapabilities?.sql_dialect ?? activeDriver ?? null}
+                                connectionId={historyConnId}
+                                dialect={historyDialect}
+                                sqlSyntax={historySqlSyntax}
                                 entries={historyEntries}
                                 isLoading={isHistoryLoading}
                                 isPaused={isHistoryPaused}

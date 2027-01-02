@@ -128,4 +128,70 @@ describe('QueryHistoryProvider', () => {
         });
         expect(rendered.result.current.entries[0]?.id).toBe('history-b');
     });
+
+    it('exposes the owning connectionId and updates it when the active connection changes', async () => {
+        mockClient.call.mockResolvedValue({entries: [], recoveredBackupPath: null});
+
+        const rendered = renderHook(() => useQueryHistory(), {wrapper});
+        await waitFor(() => expect(rendered.result.current.isLoading).toBe(false));
+        expect(rendered.result.current.connectionId).toBe('connection-a');
+
+        vi.mocked(useDatabase).mockReturnValue({
+            activeConnectionId: 'connection-b',
+        } as ReturnType<typeof useDatabase>);
+        rendered.rerender();
+
+        await waitFor(() => expect(rendered.result.current.connectionId).toBe('connection-b'));
+    });
+
+    it('clears previous connection entries when refreshing the new connection fails', async () => {
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            mockClient.call.mockImplementation(
+                async (_command: string, request: {connectionId: string}) => {
+                    if (request.connectionId === 'connection-a') {
+                        return {entries: [historyEntry], recoveredBackupPath: null};
+                    }
+                    throw new Error('history read failed');
+                },
+            );
+
+            const rendered = renderHook(() => useQueryHistory(), {wrapper});
+            await waitFor(() => expect(rendered.result.current.entries).toEqual([historyEntry]));
+            expect(rendered.result.current.connectionId).toBe('connection-a');
+
+            vi.mocked(useDatabase).mockReturnValue({
+                activeConnectionId: 'connection-b',
+            } as ReturnType<typeof useDatabase>);
+            rendered.rerender();
+
+            await waitFor(() => {
+                expect(rendered.result.current.connectionId).toBe('connection-b');
+                expect(rendered.result.current.isLoading).toBe(false);
+            });
+            expect(rendered.result.current.entries).toEqual([]);
+        } finally {
+            errorSpy.mockRestore();
+        }
+    });
+
+    it('keeps existing entries when refreshing the same connection fails', async () => {
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            mockClient.call
+                .mockResolvedValueOnce({entries: [historyEntry], recoveredBackupPath: null})
+                .mockRejectedValueOnce(new Error('transient read error'));
+
+            const rendered = renderHook(() => useQueryHistory(), {wrapper});
+            await waitFor(() => expect(rendered.result.current.entries).toEqual([historyEntry]));
+
+            await act(() => rendered.result.current.refreshHistory());
+
+            expect(rendered.result.current.connectionId).toBe('connection-a');
+            expect(rendered.result.current.entries).toEqual([historyEntry]);
+            expect(rendered.result.current.isLoading).toBe(false);
+        } finally {
+            errorSpy.mockRestore();
+        }
+    });
 });
