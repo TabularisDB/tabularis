@@ -1,4 +1,7 @@
 pub mod access_control;
+// The web transport never writes skills, so only the desktop build needs this.
+#[cfg(any(feature = "desktop", test))]
+pub mod agent_skill;
 pub mod ai;
 pub mod api;
 pub mod cli_access;

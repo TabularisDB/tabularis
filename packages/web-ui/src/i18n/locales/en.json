@@ -627,6 +627,41 @@
       "approvalAlwaysOnTopDesc": "When a non-read MCP action needs approval, bring Tabularis to the front and keep it temporarily above other windows.",
       "approvalNotifySound": "Send notification and play sound",
       "approvalNotifySoundDesc": "Show a native system notification and play a short alert sound when a new MCP approval request arrives."
+    },
+    "skill": {
+      "label": "Database skill",
+      "install": "Install skill",
+      "title": "Install database skill",
+      "client": "Client",
+      "source": "Source",
+      "bundled": "bundled with this version of Tabularis",
+      "scope": "Scope",
+      "scopes": {
+        "user": "All my projects",
+        "project": "One project"
+      },
+      "projectFolder": "Project folder",
+      "browse": "Browse…",
+      "chooseProject": "Choose a project folder",
+      "destination": "Destination",
+      "linked": "This is a link. The file will be written to {{path}}, which other tools may also use.",
+      "conflict": "A file is already there and differs from the version bundled with Tabularis. You may have edited it, or it may come from another version.",
+      "replaceConfirm": "Replace the existing file",
+      "replace": "Replace file",
+      "done": "Skill installed. Restart {{client}} if it does not appear.",
+      "alreadyInstalled": "This skill is already installed. Nothing to do.",
+      "manualUser": "To install it yourself, run this command in a terminal on your own computer:",
+      "manualProject": "To install it yourself, run this command in your project folder on your own computer:",
+      "copy": "Copy command",
+      "guide": "Installation guide",
+      "sandboxed": "The Snap and Flatpak packages cannot install skills for all your projects. Choose “{{scope}}”, or use the command below.",
+      "accessNote": "Installing the skill does not change MCP access, read-only mode or approval rules.",
+      "status": {
+        "current": "Installed",
+        "missing": "Not installed",
+        "different": "Modified or other version",
+        "unknown": "Status unavailable"
+      }
     }
   },
   "connections": {

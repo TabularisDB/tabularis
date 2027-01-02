@@ -627,6 +627,41 @@
       "approvalAlwaysOnTopDesc": "當非唯讀的 MCP 操作需要核准時，將 Tabularis 拉到前臺，並臨時保持在其他視窗之上。",
       "approvalNotifySound": "傳送通知並播放提示音",
       "approvalNotifySoundDesc": "當新的 MCP 核准請求到達時，顯示原生系統通知並播放短促提示音。"
+    },
+    "skill": {
+      "label": "資料庫技能",
+      "install": "安裝技能",
+      "title": "安裝資料庫技能",
+      "client": "用戶端",
+      "source": "來源",
+      "bundled": "隨此版本的 Tabularis 提供",
+      "scope": "範圍",
+      "scopes": {
+        "user": "我的所有專案",
+        "project": "單一專案"
+      },
+      "projectFolder": "專案資料夾",
+      "browse": "瀏覽…",
+      "chooseProject": "請選擇專案資料夾",
+      "destination": "目的地",
+      "linked": "這是一個連結。檔案將寫入 {{path}}，其他工具也可能使用該位置。",
+      "conflict": "該位置已有一個與 Tabularis 內建版本不同的檔案。可能是您修改過，或來自其他版本。",
+      "replaceConfirm": "取代現有檔案",
+      "replace": "取代檔案",
+      "done": "技能已安裝。如果沒有出現，請重新啟動 {{client}}。",
+      "alreadyInstalled": "此技能已安裝，無需任何動作。",
+      "manualUser": "若要自行安裝，請在您自己電腦的終端機執行以下指令：",
+      "manualProject": "若要自行安裝，請在您自己電腦的專案資料夾中執行以下指令：",
+      "copy": "複製指令",
+      "guide": "安裝指南",
+      "sandboxed": "Snap 和 Flatpak 套件無法為所有專案安裝技能。請選擇「{{scope}}」，或使用下方指令。",
+      "accessNote": "安裝技能不會變更 MCP 存取權限、唯讀模式或核准規則。",
+      "status": {
+        "current": "已安裝",
+        "missing": "未安裝",
+        "different": "已修改或其他版本",
+        "unknown": "無法取得狀態"
+      }
     }
   },
   "connections": {

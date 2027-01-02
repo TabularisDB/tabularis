@@ -578,6 +578,41 @@
       "approvalAlwaysOnTopDesc": "읽기가 아닌 MCP 작업에 승인이 필요할 때 Tabularis를 맨 앞으로 가져와 잠시 다른 창 위에 유지합니다.",
       "approvalNotifySound": "알림 및 소리 재생",
       "approvalNotifySoundDesc": "새 MCP 승인 요청이 도착하면 시스템 알림을 표시하고 짧은 알림음을 재생합니다."
+    },
+    "skill": {
+      "label": "데이터베이스 스킬",
+      "install": "스킬 설치",
+      "title": "데이터베이스 스킬 설치",
+      "client": "클라이언트",
+      "source": "원본",
+      "bundled": "이 버전의 Tabularis에 포함됨",
+      "scope": "범위",
+      "scopes": {
+        "user": "모든 프로젝트",
+        "project": "프로젝트 하나"
+      },
+      "projectFolder": "프로젝트 폴더",
+      "browse": "찾아보기…",
+      "chooseProject": "프로젝트 폴더를 선택하세요",
+      "destination": "설치 위치",
+      "linked": "링크입니다. 파일은 {{path}}에 기록되며 다른 도구도 이 위치를 사용할 수 있습니다.",
+      "conflict": "Tabularis에 포함된 버전과 다른 파일이 이미 있습니다. 직접 수정했거나 다른 버전일 수 있습니다.",
+      "replaceConfirm": "기존 파일 바꾸기",
+      "replace": "파일 바꾸기",
+      "done": "스킬을 설치했습니다. 보이지 않으면 {{client}}을(를) 다시 시작하세요.",
+      "alreadyInstalled": "이미 설치된 스킬입니다. 할 일이 없습니다.",
+      "manualUser": "직접 설치하려면 사용 중인 컴퓨터의 터미널에서 다음 명령을 실행하세요:",
+      "manualProject": "직접 설치하려면 사용 중인 컴퓨터의 프로젝트 폴더에서 다음 명령을 실행하세요:",
+      "copy": "명령 복사",
+      "guide": "설치 안내",
+      "sandboxed": "Snap 및 Flatpak 패키지는 모든 프로젝트용 스킬을 설치할 수 없습니다. “{{scope}}”를 선택하거나 아래 명령어를 사용하세요.",
+      "accessNote": "스킬을 설치해도 MCP 접근, 읽기 전용 모드, 승인 규칙은 바뀌지 않습니다.",
+      "status": {
+        "current": "설치됨",
+        "missing": "설치 안 됨",
+        "different": "수정됨 또는 다른 버전",
+        "unknown": "상태를 확인할 수 없음"
+      }
     }
   },
   "connections": {

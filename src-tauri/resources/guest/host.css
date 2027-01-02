@@ -2014,6 +2014,9 @@
   .grid-cols-\[auto_1fr\] {
     grid-template-columns: auto 1fr;
   }
+  .grid-cols-\[auto_minmax\(0\,1fr\)\] {
+    grid-template-columns: auto minmax(0,1fr);
+  }
   .grid-cols-\[max-content_1fr\] {
     grid-template-columns: max-content 1fr;
   }

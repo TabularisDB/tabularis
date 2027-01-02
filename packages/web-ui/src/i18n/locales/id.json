@@ -626,6 +626,41 @@
       "approvalAlwaysOnTopDesc": "Saat tindakan MCP selain baca memerlukan persetujuan, bawa Tabularis ke depan dan pertahankan sementara di atas jendela lain.",
       "approvalNotifySound": "Kirim notifikasi dan putar suara",
       "approvalNotifySoundDesc": "Tampilkan notifikasi sistem bawaan dan putar suara peringatan singkat saat ada permintaan persetujuan MCP baru."
+    },
+    "skill": {
+      "label": "Skill basis data",
+      "install": "Pasang skill",
+      "title": "Pasang skill basis data",
+      "client": "Klien",
+      "source": "Sumber",
+      "bundled": "disertakan dalam versi Tabularis ini",
+      "scope": "Cakupan",
+      "scopes": {
+        "user": "Semua proyek saya",
+        "project": "Satu proyek"
+      },
+      "projectFolder": "Folder proyek",
+      "browse": "Telusuri…",
+      "chooseProject": "Pilih folder proyek",
+      "destination": "Tujuan",
+      "linked": "Ini adalah tautan. Berkas akan ditulis ke {{path}}, yang mungkin juga dipakai alat lain.",
+      "conflict": "Sudah ada berkas yang berbeda dari versi bawaan Tabularis. Mungkin Anda pernah mengubahnya, atau berasal dari versi lain.",
+      "replaceConfirm": "Ganti berkas yang ada",
+      "replace": "Ganti berkas",
+      "done": "Skill terpasang. Mulai ulang {{client}} jika belum muncul.",
+      "alreadyInstalled": "Skill ini sudah terpasang. Tidak ada yang perlu dilakukan.",
+      "manualUser": "Untuk memasangnya sendiri, jalankan perintah ini di terminal pada komputer Anda:",
+      "manualProject": "Untuk memasangnya sendiri, jalankan perintah ini di folder proyek pada komputer Anda:",
+      "copy": "Salin perintah",
+      "guide": "Panduan pemasangan",
+      "sandboxed": "Paket Snap dan Flatpak tidak dapat menginstal skill untuk semua proyek Anda. Pilih “{{scope}}”, atau gunakan perintah di bawah.",
+      "accessNote": "Memasang skill tidak mengubah akses MCP, mode hanya-baca, atau aturan persetujuan.",
+      "status": {
+        "current": "Terpasang",
+        "missing": "Belum terpasang",
+        "different": "Diubah atau versi lain",
+        "unknown": "Status tidak tersedia"
+      }
     }
   },
   "connections": {

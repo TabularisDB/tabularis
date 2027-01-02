@@ -672,6 +672,8 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             // MCP
             mcp::install::get_mcp_status,
             mcp::install::install_mcp_config,
+            mcp::skill::inspect_agent_skill,
+            mcp::skill::install_agent_skill,
             // AI Activity / Approvals
             ai_commands::get_ai_activity,
             ai_commands::get_ai_sessions,

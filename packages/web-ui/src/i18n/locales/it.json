@@ -648,6 +648,41 @@
       "approvalAlwaysOnTopDesc": "Quando un’azione MCP diversa dalla sola lettura richiede approvazione, porta Tabularis in primo piano e tienilo temporaneamente sopra le altre finestre.",
       "approvalNotifySound": "Invia notifica e riproduci un suono",
       "approvalNotifySoundDesc": "Mostra una notifica nativa del sistema e riproduce un breve suono di avviso quando arriva una nuova richiesta di approvazione MCP."
+    },
+    "skill": {
+      "label": "Skill database",
+      "install": "Installa skill",
+      "title": "Installa la skill database",
+      "client": "Client",
+      "source": "Origine",
+      "bundled": "inclusa in questa versione di Tabularis",
+      "scope": "Ambito",
+      "scopes": {
+        "user": "Tutti i miei progetti",
+        "project": "Un solo progetto"
+      },
+      "projectFolder": "Cartella del progetto",
+      "browse": "Sfoglia…",
+      "chooseProject": "Scegli una cartella di progetto",
+      "destination": "Destinazione",
+      "linked": "Questo è un collegamento. Il file verrà scritto in {{path}}, che potrebbe essere usato anche da altri strumenti.",
+      "conflict": "È già presente un file diverso dalla versione inclusa in Tabularis. Potresti averlo modificato oppure potrebbe provenire da un'altra versione.",
+      "replaceConfirm": "Sostituisci il file esistente",
+      "replace": "Sostituisci file",
+      "done": "Skill installata. Riavvia {{client}} se non compare.",
+      "alreadyInstalled": "Questa skill è già installata. Non c'è nulla da fare.",
+      "manualUser": "Per installarla manualmente, esegui questo comando in un terminale sul tuo computer:",
+      "manualProject": "Per installarla manualmente, esegui questo comando nella cartella del progetto sul tuo computer:",
+      "copy": "Copia comando",
+      "guide": "Guida all'installazione",
+      "sandboxed": "I pacchetti Snap e Flatpak non possono installare skill per tutti i tuoi progetti. Scegli “{{scope}}” oppure usa il comando qui sotto.",
+      "accessNote": "L'installazione della skill non modifica l'accesso MCP, la modalità di sola lettura né le regole di approvazione.",
+      "status": {
+        "current": "Installata",
+        "missing": "Non installata",
+        "different": "Modificata o altra versione",
+        "unknown": "Stato non disponibile"
+      }
     }
   },
   "connections": {
