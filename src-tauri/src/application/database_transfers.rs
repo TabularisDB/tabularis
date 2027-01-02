@@ -824,10 +824,29 @@ async fn export_table_data(
         .map(|column| dialect.quote_identifier(&column.name))
         .collect::<Vec<_>>()
         .join(", ");
+    let auto_increment = match driver {
+        "mysql" => columns
+            .iter()
+            .filter(|column| !column.is_generated)
+            .position(|column| column.is_auto_increment),
+        _ => None,
+    };
+    let mut keeps_zero = false;
     let mut batch = Vec::new();
     stream_sql_rows(drv, params, driver, &query, table, schema, |_, cells| {
         check_hex_reads(table, &cells, &reads)?;
         let values = render_row(cells, &reads, dialect);
+        if !keeps_zero
+            && auto_increment
+                .and_then(|index| values.get(index))
+                .is_some_and(|value| is_zero_literal(value))
+        {
+            flush_insert_batch(writer, dialect, schema, table, Some(&names), &mut batch)?;
+            writer
+                .write_all(KEEP_ZERO_IDS.as_bytes())
+                .map_err(|error| error.to_string())?;
+            keeps_zero = true;
+        }
         write_insert_batch(
             writer,
             dialect,
@@ -839,7 +858,28 @@ async fn export_table_data(
         )
     })
     .await?;
-    flush_insert_batch(writer, dialect, schema, table, Some(&names), &mut batch)
+    flush_insert_batch(writer, dialect, schema, table, Some(&names), &mut batch)?;
+    if keeps_zero {
+        writer
+            .write_all(RESTORE_ZERO_IDS.as_bytes())
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+/// MySQL numbers a row that is inserted with 0 in its `AUTO_INCREMENT` column,
+/// unless the session has this mode. Written only before such a row, so other
+/// dumps load on servers that refuse to change the mode.
+const KEEP_ZERO_IDS: &str = "SET @tabularis_zero_sql_mode = @@SESSION.sql_mode;\n\
+     SET SESSION sql_mode = CONCAT(@@SESSION.sql_mode, ',NO_AUTO_VALUE_ON_ZERO');\n";
+const RESTORE_ZERO_IDS: &str = "SET SESSION sql_mode = @tabularis_zero_sql_mode;\n";
+
+/// Whether a rendered value is the number 0, quoted or not.
+fn is_zero_literal(value: &str) -> bool {
+    value
+        .trim_matches('\'')
+        .parse::<f64>()
+        .is_ok_and(|number| number == 0.0)
 }
 
 async fn export_plugin_table_data(

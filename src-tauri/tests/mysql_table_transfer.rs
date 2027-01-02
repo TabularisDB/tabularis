@@ -786,6 +786,116 @@ async fn database_dump_restores_binary_values_exactly() {
     }
 }
 
+/// A row with 0 in its AUTO_INCREMENT column keeps it, also between rows that
+/// are already in the file, and later tables run in the mode from before.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn database_dump_keeps_an_auto_increment_id_of_zero() {
+    assert_eq!(required_env(""), "1", "set TABULARIS_TEST_MYSQL=1");
+    let host = required_env("_HOST");
+    let port: u16 = required_env("_PORT").parse().expect("valid MySQL port");
+    let username = required_env("_USER");
+    let password = required_env("_PASSWORD");
+    let options = MySqlConnectOptions::new()
+        .host(&host)
+        .port(port)
+        .username(&username)
+        .password(&password)
+        .ssl_mode(MySqlSslMode::Required);
+    let mut connection = MySqlConnection::connect_with(&options)
+        .await
+        .expect("cannot connect to the explicitly configured TLS test server");
+
+    tabularis_lib::drivers::registry::register_driver(mysql::MysqlDriver::new()).await;
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let source = format!("tabularis_zero_src_{suffix}");
+    let target = format!("tabularis_zero_dst_{suffix}");
+    let params = ConnectionParams {
+        driver: "mysql".into(),
+        host: Some(host),
+        port: Some(port),
+        username: Some(username),
+        password: Some(password),
+        database: DatabaseSelection::Single(source.clone()),
+        ssl_mode: Some("required".into()),
+        ..Default::default()
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path(), &params);
+
+    let outcome = AssertUnwindSafe(async {
+        for database in [&source, &target] {
+            execute(
+                &mut connection,
+                &format!("CREATE DATABASE {} CHARACTER SET utf8mb4", quoted(database)),
+            )
+            .await;
+        }
+        let src = quoted(&source);
+        execute(
+            &mut connection,
+            "SET SESSION sql_mode = CONCAT(@@SESSION.sql_mode, ',NO_AUTO_VALUE_ON_ZERO')",
+        )
+        .await;
+        for sql in [
+            format!("CREATE TABLE {src}.users (id int AUTO_INCREMENT PRIMARY KEY, name text)"),
+            format!("INSERT INTO {src}.users VALUES (-1, 'system'), (0, 'guest'), (1, 'ann')"),
+            format!("CREATE TABLE {src}.wide (n int, id bigint unsigned AUTO_INCREMENT UNIQUE)"),
+            format!("INSERT INTO {src}.wide VALUES (5, 0), (0, 7)"),
+            format!("CREATE TABLE {src}.zlast (id int AUTO_INCREMENT PRIMARY KEY, n int)"),
+            format!("INSERT INTO {src}.zlast VALUES (3, 0)"),
+        ] {
+            execute(&mut connection, &sql).await;
+        }
+
+        let path = temp.path().join("dump.sql");
+        dump(&runtime, &path, &["users", "wide", "zlast"]).await;
+        let file = std::fs::read_to_string(&path).unwrap();
+        let (_, last) = file
+            .split_once("-- Data for table `zlast`")
+            .expect("the last table is in the dump");
+        assert!(!last.contains("sql_mode"), "only written when needed");
+        restore(&runtime, &path, &target).await.expect("restore");
+
+        for read in [
+            "SELECT CAST(id AS CHAR), name FROM {db}.users ORDER BY id",
+            "SELECT CAST(id AS CHAR), CAST(n AS CHAR) FROM {db}.wide ORDER BY id",
+            "SELECT CAST(id AS CHAR), CAST(n AS CHAR) FROM {db}.zlast ORDER BY id",
+        ] {
+            let original =
+                text_rows(&mut connection, &read.replace("{db}", &quoted(&source))).await;
+            let restored =
+                text_rows(&mut connection, &read.replace("{db}", &quoted(&target))).await;
+            assert_eq!(restored, original);
+        }
+        // The mode from before is back after the rows.
+        assert_eq!(
+            file.matches("NO_AUTO_VALUE_ON_ZERO").count(),
+            file.matches("SET SESSION sql_mode = @tabularis_zero_sql_mode;")
+                .count()
+        );
+    })
+    .catch_unwind()
+    .await;
+
+    for database in [&source, &target] {
+        close_pool(&ConnectionParams {
+            database: DatabaseSelection::Single(database.clone()),
+            connection_id: Some("mysql".into()),
+            ..params.clone()
+        })
+        .await;
+        execute(
+            &mut connection,
+            &format!("DROP DATABASE IF EXISTS {}", quoted(database)),
+        )
+        .await;
+    }
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 /// What mysqldump writes for a table, its trigger and a procedure, cut to the
 /// statements that matter here. MySQL can't prepare LOCK TABLES, UNLOCK TABLES,
 /// CREATE TRIGGER or the routine statements.
