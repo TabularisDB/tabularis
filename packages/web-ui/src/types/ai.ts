@@ -99,6 +99,7 @@ export type AiToolName =
     | 'list_tables'
     | 'describe_table'
     | 'run_query'
+    | 'explain_query'
     | 'start_query'
     | 'query_status'
     | 'cancel_query'
@@ -175,6 +176,8 @@ export interface PendingApproval {
     connectionName: string;
     /** Database picked by the MCP caller, when not the connection's default. */
     database?: string | null;
+    /** Schema picked by the MCP caller for a query plan. */
+    schema?: string | null;
     query: string;
     queryKind: AiQueryKind;
     clientHint: string | null;

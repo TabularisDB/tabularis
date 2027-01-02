@@ -249,6 +249,7 @@ function FiltersBar({
         'list_tables',
         'describe_table',
         'run_query',
+        'explain_query',
         'start_query',
         'query_status',
         'cancel_query',

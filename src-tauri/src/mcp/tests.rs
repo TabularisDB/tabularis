@@ -12,7 +12,7 @@ fn every_tool_advertises_optional_json_or_toon_output() {
     let tools = result["tools"].as_array().expect("tools must be an array");
 
     let desktop = cfg!(feature = "desktop");
-    assert_eq!(tools.len(), if desktop { 13 } else { 12 });
+    assert_eq!(tools.len(), if desktop { 14 } else { 13 });
     assert_eq!(
         tools
             .iter()

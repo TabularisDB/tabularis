@@ -556,6 +556,7 @@ Once connected, your AI agent can:
 | `list_tables`      | List tables in a connection (with optional schema filter) |
 | `describe_table`   | Get full schema: columns, indexes, foreign keys           |
 | `run_query`        | Run SQL under the connection’s permissions and MCP safety settings |
+| `explain_query`    | Get the estimated plan of a read query without running it |
 | `start_query`      | Start a read query in the background and get a job ID     |
 | `query_status`     | Get the state of a background query, and its result       |
 | `cancel_query`     | Stop a background query                                   |
