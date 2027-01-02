@@ -72,6 +72,15 @@ describe('notebookHistory', () => {
             const entry = createHistoryEntry('BAD SQL', null, 'syntax error', 10);
             expect(entry.error).toBe('syntax error');
         });
+
+        it('records the connection that ran the entry, when given', () => {
+            expect(createHistoryEntry('SELECT 1', null, undefined, 1, 'warehouse')).toMatchObject({
+                connectionId: 'warehouse',
+            });
+            expect(createHistoryEntry('SELECT 1', null, undefined, 1)).not.toHaveProperty(
+                'connectionId',
+            );
+        });
     });
 
     describe('restoreFromHistory', () => {

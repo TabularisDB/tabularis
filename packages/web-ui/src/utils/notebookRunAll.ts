@@ -6,7 +6,11 @@ import {
     type PlannedCell,
 } from './notebookExecutionPlan';
 import {extractCellReferences} from './notebookVariables';
-import {findCellsWithPartialInputs, type PrepareSql} from './notebookDependencies';
+import {
+    findCellsWithPartialInputs,
+    type CellDialect,
+    type PrepareSql,
+} from './notebookDependencies';
 import {evaluateRowCountCheck, isPartialResult} from './notebookRowCountCheck';
 import type {DialectInput} from './sqlSplitter';
 
@@ -157,15 +161,18 @@ export async function executeNotebookPlan(
         dialect,
         prepare,
         paramsUnchanged = () => true,
+        isResultCurrent = () => true,
     }: {
         stopOnError: boolean;
         readCells: () => NotebookCell[];
-        /** The connection's SQL syntax, to read references as the cells do. */
-        dialect?: DialectInput;
+        /** The SQL syntax of the cells, to read references as they do. */
+        dialect?: CellDialect;
         /** Fills in the notebook parameters, as the plan did, to read a cell's references. */
         prepare?: PrepareSql;
         /** Whether the notebook parameters still match the ones this run started with. */
         paramsUnchanged?: () => boolean;
+        /** Whether the connections a result came from still read the same data. */
+        isResultCurrent?: (result: QueryResult) => boolean;
         execute: (
             node: PlannedCell,
             inputs: NotebookCell[],
@@ -220,11 +227,13 @@ export async function executeNotebookPlan(
                 inputs[node.index] = {...node.cell, result: outcome.result, error: undefined};
                 // The expectation as it is now, so the summary agrees with the cell's badge,
                 // which gives no verdict once the cell was disabled during its run, or
-                // shows it outdated once a parameter changed.
+                // shows it outdated once a parameter or a connection's settings changed.
                 // A failed check is not an SQL error: dependents still run.
                 const live = readCells().find((cell) => cell.id === node.cell.id);
                 const check =
-                    live && !live.isDisabled && paramsUnchanged() ? live.rowCountCheck : undefined;
+                    live && !live.isDisabled && paramsUnchanged() && isResultCurrent(outcome.result)
+                        ? live.rowCountCheck
+                        : undefined;
                 if (check) {
                     summary.checks.push({
                         ...location(node.index),
