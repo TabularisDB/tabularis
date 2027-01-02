@@ -1811,6 +1811,7 @@ function NotebookContent({
                                             ? prepareCheckedSql(cell.content.trim(), cell)
                                             : undefined
                                     }
+                                    dialect={targets[index].syntax}
                                     onUpdate={(partial) => updateCell(cell.id, partial)}
                                     onDelete={() => {
                                         if (canDelete && !actionPending)

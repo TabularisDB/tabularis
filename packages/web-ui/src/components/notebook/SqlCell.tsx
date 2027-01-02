@@ -4,6 +4,7 @@ import type {CellChartConfig, CellKpiConfig, RowCountCheck} from '@/types/notebo
 import {isCellOutputOutdated} from '@/utils/notebook';
 import type {ResolvedQuery} from '@/utils/notebookVariables';
 import type {ReferenceSuggestion} from '@/utils/notebookAlias';
+import type {DialectInput} from '@/utils/sqlSplitter';
 import {SqlCellEditor} from './SqlCellEditor';
 import {SqlCellResult} from './SqlCellResult';
 import {SqlCellExplain} from './SqlCellExplain';
@@ -27,6 +28,8 @@ interface SqlCellProps {
     isInputPartial?: boolean;
     /** The SQL that ran, with the notebook parameters filled in. */
     checkedSql?: string;
+    /** The cell's resolved SQL dialect, for dialect-aware row count checks. */
+    dialect?: DialectInput;
     connectionId: string;
     explainQuery?: ResolvedQuery;
     explainError?: string;
@@ -50,6 +53,7 @@ export function SqlCell({
     isInputOutdated,
     isInputPartial,
     checkedSql,
+    dialect,
     connectionId,
     explainQuery,
     explainError,
@@ -101,6 +105,7 @@ export function SqlCell({
                 onToggleKpiVisible={onToggleKpiVisible}
                 rowCountCheck={cell.rowCountCheck}
                 sql={checkedSql ?? cell.content}
+                dialect={dialect}
                 onRowCountCheckChange={onRowCountCheckChange}
                 isDisabled={cell.isDisabled}
                 isOutdated={isCellOutputOutdated(cell, isInputOutdated, connectionId)}
