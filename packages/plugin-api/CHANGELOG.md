@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.0](https://github.com/TabularisDB/tabularis/compare/plugin-api-v0.5.0...plugin-api-v0.6.0) (2027-01-02)
+
+
+### Features
+
+* **plugins:** add column and grid-header decoration slots ([#2117](https://github.com/TabularisDB/tabularis/issues/2117)) ([c0bf805](https://github.com/TabularisDB/tabularis/commit/c0bf805da6927155dd96ddbc9717339033a080af))
+* **plugins:** add Explorer context menu slots for views and tables ([#1832](https://github.com/TabularisDB/tabularis/issues/1832)) ([4d9e679](https://github.com/TabularisDB/tabularis/commit/4d9e6793a2fd30e4fe401235bd1cf892f7ca23c4))
+* **plugins:** add explorer.table.decoration extension point ([#1849](https://github.com/TabularisDB/tabularis/issues/1849)) ([b8ef951](https://github.com/TabularisDB/tabularis/commit/b8ef95144732b9cb785d2b2f3bde01e9346d0048))
+* **plugins:** let a sandboxed plugin save a file through the host ([#1682](https://github.com/TabularisDB/tabularis/issues/1682)) ([e56a826](https://github.com/TabularisDB/tabularis/commit/e56a826b41cf3dbd634a1fef0284115fafd0bb97))
+* **plugins:** support driver actions in the connection wizard ([#1799](https://github.com/TabularisDB/tabularis/issues/1799)) ([d484508](https://github.com/TabularisDB/tabularis/commit/d4845089f694c70e78b0e141f13b8f2bd367bba1))
+
 ## [0.5.0](https://github.com/TabularisDB/tabularis/compare/plugin-api-v0.4.0...plugin-api-v0.5.0) (2026-12-18)
 
 
