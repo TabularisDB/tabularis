@@ -193,7 +193,7 @@ import {
 import {formatColumnNamesAsSqlList} from '@/utils/objectNameCopy';
 import {isPostgresDialect, quoteIdentifier} from '@/utils/identifiers';
 import {buildExportFileName} from '@/utils/exportFileName';
-import {formatRowsForExport} from '@/utils/resultExport';
+import {exportShortensBlobs, formatRowsForExport} from '@/utils/resultExport';
 import {downloadTextFile} from '@/utils/fileDownloads';
 import {flattenExtendedRows, storedValue} from '@/utils/extendedJson';
 import {useExtendedJsonRows} from '@/hooks/useExtendedJsonRows';
@@ -3711,6 +3711,10 @@ export const DataGrid = React.memo(function DataGrid({
                 });
                 if (!downloaded) return;
 
+                if (exportShortensBlobs(visible.rows, format)) {
+                    showAlert(t('editor.exportShortenedBlobsWarning'), {kind: 'warning'});
+                    return;
+                }
                 showToast(t('dataGrid.exportedRows', {count: rows.length}), {
                     kind: 'success',
                 });

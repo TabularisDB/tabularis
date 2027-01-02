@@ -5,13 +5,14 @@ use sqlx::{Column, Row};
 use crate::models::ConnectionParams;
 use crate::pool_manager::get_sqlite_pool;
 
-use super::extract::extract_value;
+use super::extract::{extract_value, extract_value_full};
 
 /// Streams the rows produced by `query` against a SQLite connection. See the
 /// MySQL counterpart for the contract of `on_row`.
 pub async fn stream_query<F>(
     params: &ConnectionParams,
     query: &str,
+    full_binary: bool,
     mut on_row: F,
 ) -> Result<(), String>
 where
@@ -30,7 +31,10 @@ where
         let h = headers.as_ref().expect("headers initialized");
 
         let values: Vec<Value> = (0..row.columns().len())
-            .map(|i| extract_value(&row, i, None))
+            .map(|i| match full_binary {
+                true => extract_value_full(&row, i),
+                false => extract_value(&row, i, None),
+            })
             .collect();
 
         on_row(h, &values)?;

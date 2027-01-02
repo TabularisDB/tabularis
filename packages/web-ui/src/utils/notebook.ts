@@ -145,16 +145,49 @@ export function isCellIncludedInReport(cell: Pick<NotebookCell, 'includeInReport
     return cell.includeInReport !== false;
 }
 
+/** The history entry of the output a cell shows: an older one after a restore. */
+function displayedEntry(cell: Pick<NotebookCell, 'result' | 'error' | 'history'>) {
+    const {result, error, history} = cell;
+    const shown = result
+        ? history?.find((entry) => entry.result === result)
+        : error && history?.find((entry) => entry.error === error);
+    return shown || history?.[0];
+}
+
+/** The connection the output of a cell came from, when its history knows it. */
+export function outputConnectionId(
+    cell: Pick<NotebookCell, 'result' | 'error' | 'history'>,
+): string | undefined {
+    return displayedEntry(cell)?.connectionId;
+}
+
 /**
- * Whether a cell's displayed output is outdated relative to its current SQL
- * or notebook parameters. Returns false while loading or when there is no output.
+ * Whether the output a cell shows came from a connection other than
+ * `connectionId`, the connection the cell runs on now. An entry without a connection is from
+ * before per-cell connections and does not count.
+ */
+export function ranOnOtherConnection(
+    cell: Pick<NotebookCell, 'result' | 'error' | 'history'>,
+    connectionId: string | undefined,
+): boolean {
+    const ranOn = outputConnectionId(cell);
+    return !!connectionId && !!ranOn && ranOn !== connectionId;
+}
+
+/**
+ * Whether a cell's displayed output is outdated relative to its current SQL,
+ * notebook parameters, or connection. `connectionId` is the connection the
+ * cell runs on now; omitted, the connection is not checked. Returns false
+ * while loading or when there is no output.
  */
 export function isCellOutputOutdated(
     cell: Pick<NotebookCell, 'content' | 'result' | 'error' | 'isLoading' | 'history'>,
     paramsOutdated?: boolean,
+    connectionId?: string,
 ): boolean {
     if (cell.isLoading || (!cell.result && !cell.error)) return false;
     if (paramsOutdated) return true;
     const lastEntry = cell.history?.[0];
-    return !!lastEntry && lastEntry.query !== cell.content.trim();
+    if (!lastEntry) return false;
+    return lastEntry.query !== cell.content.trim() || ranOnOtherConnection(cell, connectionId);
 }

@@ -79,6 +79,7 @@ export function serializeNotebook(
             ...(c.name ? {name: c.name} : {}),
             ...(c.type === 'sql' && c.alias ? {alias: c.alias} : {}),
             ...(c.schema ? {schema: c.schema} : {}),
+            ...(c.type === 'sql' && c.connectionId ? {connectionId: c.connectionId} : {}),
             ...(c.chartConfig ? {chartConfig: c.chartConfig} : {}),
             ...(c.isParallel ? {isParallel: c.isParallel} : {}),
             ...(c.type === 'sql' && c.isDisabled ? {isDisabled: true} : {}),
@@ -178,6 +179,13 @@ export function deserializeNotebook(
                 name: cellRaw.name as string | undefined,
                 alias: typeof c.alias === 'string' ? c.alias : undefined,
                 schema: c.schema,
+                // Files without the field run every cell on the notebook connection.
+                connectionId:
+                    c.type === 'sql' &&
+                    typeof cellRaw.connectionId === 'string' &&
+                    cellRaw.connectionId.trim()
+                        ? cellRaw.connectionId
+                        : undefined,
                 chartConfig,
                 isParallel: cellRaw.isParallel as boolean | undefined,
                 // Files written before cells could be disabled have no flag: enabled.

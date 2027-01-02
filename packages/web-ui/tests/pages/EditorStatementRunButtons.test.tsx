@@ -7,7 +7,7 @@ import {
     useImperativeHandle,
     type Ref,
 } from 'react';
-import {act, render, screen} from '@testing-library/react';
+import {act, fireEvent, render, screen, within} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {invoke} from '@tauri-apps/api/core';
 import {Editor} from '@/pages/Editor';
@@ -57,6 +57,7 @@ let capturedFilterByValue: FilterByValue | undefined;
 const mocks = vi.hoisted(() => ({
     connectionId: 'connection-1',
     guard: vi.fn().mockResolvedValue(true),
+    useSafetyPrompt: false,
     noop: vi.fn(),
     showAlert: vi.fn(),
     addHistory: vi.fn(),
@@ -119,9 +120,17 @@ vi.mock('@/hooks/useKeybindings', () => ({
 vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: mocks.showAlert})}));
 vi.mock('@/hooks/useToast', () => ({useToast: () => ({showToast: mocks.noop})}));
 vi.mock('@/hooks/useProductionGuard', () => ({useProductionGuard: () => mocks.guard}));
-vi.mock('@/hooks/useQueryGuards', () => ({
-    useQueryGuards: () => ({guardQuery: mocks.guard, pending: null, resolve: mocks.noop}),
-}));
+vi.mock('@/hooks/useQueryGuards', async () => {
+    const {useDangerousQueryGuard} = await import('@/hooks/useDangerousQueryGuard');
+    return {
+        useQueryGuards: () => {
+            const guard = useDangerousQueryGuard(mocks.useSafetyPrompt);
+            return mocks.useSafetyPrompt
+                ? guard
+                : {guardQuery: mocks.guard, pending: null, resolve: mocks.noop};
+        },
+    };
+});
 vi.mock('@/hooks/useSqlAutocompleteRegistration', () => ({
     useSqlAutocompleteRegistration: () => {},
 }));
@@ -142,7 +151,9 @@ vi.mock('@/components/modals/QuerySelectionModal', () => ({
         return null;
     },
 }));
-vi.mock('@/components/modals/ConfirmModal', () => ({ConfirmModal: () => null}));
+vi.mock('@/components/ui/SqlPreview', () => ({
+    SqlPreview: ({sql}: {sql: string}) => <pre>{sql}</pre>,
+}));
 vi.mock('@/components/modals/ExplainSelectionModal', () => ({
     ExplainSelectionModal: () => null,
 }));
@@ -444,6 +455,7 @@ async function answer(
 describe('statement run buttons in the editor', () => {
     beforeEach(() => {
         mocks.connectionId = 'connection-1';
+        mocks.useSafetyPrompt = false;
         capturedRunStatement = undefined;
         editorState.text = '';
         editorState.offset = 0;
@@ -451,6 +463,33 @@ describe('statement run buttons in the editor', () => {
         mocks.addHistory.mockClear();
         mocks.batchEvents.length = 0;
         vi.mocked(invoke).mockReset();
+    });
+
+    it('dismisses SQL safety confirmations without executing or remounting the modal', async () => {
+        mocks.useSafetyPrompt = true;
+        const pending = deferQueries();
+        render(<Harness initialTabs={[consoleTab()]} />);
+
+        let titleId: string | null = null;
+        for (const control of ['common.cancel', 'common.close', 'Escape']) {
+            await runStatement('DELETE FROM example');
+            const dialog = screen.getByRole('dialog', {name: 'editor.dangerousQueryTitle'});
+            titleId ??= dialog.getAttribute('aria-labelledby');
+            expect(titleId).toBeTruthy();
+            expect(dialog).toHaveAttribute('aria-labelledby', titleId);
+
+            await act(async () => {
+                if (control === 'Escape') {
+                    fireEvent.keyDown(window, {key: 'Escape'});
+                } else {
+                    fireEvent.click(within(dialog).getByRole('button', {name: control}));
+                }
+            });
+            expect(
+                screen.queryByRole('dialog', {name: 'editor.dangerousQueryTitle'}),
+            ).not.toBeInTheDocument();
+            expect(pending).toHaveLength(0);
+        }
     });
 
     it('runs only the clicked statement on its tab', async () => {

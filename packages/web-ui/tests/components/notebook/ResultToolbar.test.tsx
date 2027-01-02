@@ -224,4 +224,26 @@ describe('ResultToolbar CSV delimiter', () => {
             ),
         );
     });
+
+    it('warns when the file holds only the start of a binary value', async () => {
+        useCsvDelimiter(',');
+        mockSave.mockReset().mockResolvedValue('/exports/result.csv');
+        mockWriteFile.mockReset().mockResolvedValue(undefined);
+        showAlert.mockReset();
+        const rows = [[1, 'BLOB:30000:application/octet-stream:AAEC']];
+        render(
+            <AlertContext.Provider value={{showAlert}}>
+                <ResultToolbar result={{columns: ['id', 'data'], rows, affected_rows: 0}} />
+            </AlertContext.Provider>,
+        );
+
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', {name: 'CSV'}));
+        });
+
+        expect(mockWriteFile).toHaveBeenCalledTimes(1);
+        expect(showAlert).toHaveBeenCalledExactlyOnceWith('editor.exportShortenedBlobsWarning', {
+            kind: 'warning',
+        });
+    });
 });

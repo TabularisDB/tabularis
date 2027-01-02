@@ -4,6 +4,7 @@ import {useDatabase} from '@/hooks/useDatabase';
 import {supportsExplain} from '@/utils/driverCapabilities';
 import type {ResolvedQuery} from '@/utils/notebookVariables';
 import type {AliasChangeCheck, ReferenceSuggestion} from '@/utils/notebookAlias';
+import type {CellConnectionProblem} from '@/utils/notebookCellConnection';
 import {restoreFromHistory, getHistorySize} from '@/utils/notebookHistory';
 import {isCellIncludedInReport} from '@/utils/notebook';
 import {NotebookCellHeader} from './NotebookCellHeader';
@@ -43,6 +44,16 @@ interface NotebookCellWrapperProps {
     activeSchema?: string;
     selectedDatabases?: string[];
     onSchemaChange?: (schema: string) => void;
+    /** Other open connections the cell can run on. */
+    connectionOptions?: ReadonlyArray<{id: string; name: string}>;
+    connectionProblem?: CellConnectionProblem;
+    /**
+     * The notebook's own connection. A cell override equal to it, as after an
+     * import into that connection, shows as the notebook connection.
+     */
+    notebookConnectionId?: string;
+    /** `''` runs the cell on the notebook connection again. */
+    onConnectionChange?: (connectionId: string) => void;
     isDragging?: boolean;
     compactControls?: boolean;
     /** The notebook parameters or a referenced cell changed since this cell last ran. */
@@ -83,6 +94,10 @@ function CellControls({
     activeSchema,
     selectedDatabases,
     onSchemaChange,
+    connectionOptions,
+    connectionProblem,
+    notebookConnectionId,
+    onConnectionChange,
     compactControls,
     dragHandleProps,
 }: NotebookCellWrapperProps & {toggleQueryPlan: () => void}) {
@@ -132,6 +147,12 @@ function CellControls({
                 activeSchema={activeSchema}
                 selectedDatabases={selectedDatabases}
                 onSchemaChange={onSchemaChange}
+                cellConnectionId={
+                    cell.connectionId === notebookConnectionId ? undefined : cell.connectionId
+                }
+                connectionOptions={connectionOptions}
+                connectionProblem={connectionProblem}
+                onConnectionChange={cell.type === 'sql' ? onConnectionChange : undefined}
                 dragHandleProps={dragHandleProps}
                 isParallel={cell.isParallel}
                 onToggleParallel={
