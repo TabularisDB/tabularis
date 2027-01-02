@@ -2022,3 +2022,28 @@ async fn sqlite_script_that_is_not_a_dump_keeps_foreign_key_actions() {
 
     assert_eq!(sqlite_text(&params, SHOP_ROWS).await, "2:Bob 11:2");
 }
+
+#[test]
+fn recognises_a_dump_by_the_three_lines_it_starts_with() {
+    let is_dump = |script: &str| {
+        SqlStatementStream::new(
+            Cursor::new(script.as_bytes()),
+            dialect_rules(SqlDialect::Mysql),
+        )
+        .is_dump()
+        .unwrap()
+    };
+    let header = "-- Tabularis Dump\n-- Database: shop\n-- Date: 2026-12-01\n\nSELECT 1;\n";
+    assert!(is_dump(header));
+    assert!(is_dump(&header.replace('\n', "\r\n")));
+    for script in [
+        "",
+        "SELECT 1;\n",
+        "-- Tabularis Dump of last year\nSELECT 1;\n",
+        "-- Tabularis Dump\n-- Database: shop\nSELECT 1;\n",
+        "-- Tabularis Dump check\n-- Database: shop\n-- Date: 2026-12-01\n",
+        "-- My notes\n-- Tabularis Dump\n-- Database: shop\n-- Date: 2026-12-01\n",
+    ] {
+        assert!(!is_dump(script), "{script:?}");
+    }
+}

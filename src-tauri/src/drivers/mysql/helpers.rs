@@ -683,6 +683,25 @@ pub(super) fn mysql_script_sql_mode(session: &str, global: &str) -> Option<Strin
     })
 }
 
+/// The `sql_mode` for restoring a database dump: the session's, without the
+/// modes that refuse a zero date the dumped table already held, as a value or
+/// as a default. `None` when there is nothing to take out.
+pub(super) fn mysql_dump_sql_mode(session: &str) -> Option<String> {
+    let refuses = |mode: &str| {
+        // `TRADITIONAL` turns the other two back on.
+        ["NO_ZERO_DATE", "NO_ZERO_IN_DATE", "TRADITIONAL"]
+            .iter()
+            .any(|name| mode.eq_ignore_ascii_case(name))
+    };
+    session.split(',').any(refuses).then(|| {
+        session
+            .split(',')
+            .filter(|mode| !refuses(mode))
+            .collect::<Vec<_>>()
+            .join(",")
+    })
+}
+
 /// Whether `VERSION()` / `@@sql_mode`, read along with the column metadata,
 /// say the server is MariaDB / runs with `NO_BACKSLASH_ESCAPES`.
 pub(super) fn mysql_server_flags(version: &str, sql_mode: &str) -> (bool, bool) {

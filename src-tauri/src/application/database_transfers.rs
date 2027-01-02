@@ -33,6 +33,9 @@ pub const DATABASE_IMPORT_PURPOSE: &str = "database-import";
 const SQL_MIME_TYPE: &str = "application/sql";
 /// First line of a database dump. The restore looks for it.
 const DUMP_HEADER: &str = "-- Tabularis Dump";
+/// How its second and third lines start.
+const DUMP_DATABASE: &str = "-- Database: ";
+const DUMP_DATE: &str = "-- Date: ";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -697,8 +700,8 @@ async fn write_dump(
     } else {
         params.database.primary()
     };
-    writeln!(writer, "-- Database: {database_label}").map_err(|error| error.to_string())?;
-    writeln!(writer, "-- Date: {}\n", chrono::Local::now().to_rfc3339())
+    writeln!(writer, "{DUMP_DATABASE}{database_label}").map_err(|error| error.to_string())?;
+    writeln!(writer, "{DUMP_DATE}{}\n", chrono::Local::now().to_rfc3339())
         .map_err(|error| error.to_string())?;
 
     let drv = crate::drivers::registry::get_connection_driver(params).await?;
@@ -1296,6 +1299,11 @@ async fn execute_import(
             if let Err(error) = mysql::use_script_sql_mode(&mut tx).await {
                 log::warn!("Running the SQL file with the connection's sql_mode: {error}");
             }
+            if stream.is_dump()? {
+                if let Err(error) = mysql::use_dump_sql_mode(&mut tx).await {
+                    log::warn!("Restoring the dump with the connection's sql_mode: {error}");
+                }
+            }
             let mut executed = 0;
             while let Some(statement) = stream.next_statement()? {
                 // Sent as text: MySQL refuses to prepare several statements
@@ -1511,6 +1519,20 @@ impl<R: BufRead> SqlStatementStream<R> {
     fn starts_with(&mut self, prefix: &str) -> Result<bool, String> {
         let unread = self.reader.fill_buf().map_err(|error| error.to_string())?;
         Ok(unread.starts_with(prefix.as_bytes()))
+    }
+
+    /// Whether the unread script starts with the three lines `write_dump` starts
+    /// a dump with. All three, because a script of the user's own may well
+    /// mention a dump in its first comment. Consumes nothing.
+    fn is_dump(&mut self) -> Result<bool, String> {
+        let unread = self.reader.fill_buf().map_err(|error| error.to_string())?;
+        let mut lines = unread
+            .split(|byte| *byte == b'\n')
+            .map(|line| line.strip_suffix(b"\r").unwrap_or(line));
+        let mut next_line = || lines.next().unwrap_or_default();
+        Ok(next_line() == DUMP_HEADER.as_bytes()
+            && next_line().starts_with(DUMP_DATABASE.as_bytes())
+            && next_line().starts_with(DUMP_DATE.as_bytes()))
     }
 
     fn next_statement(&mut self) -> Result<Option<String>, String> {
