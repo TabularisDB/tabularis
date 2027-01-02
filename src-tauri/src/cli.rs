@@ -71,6 +71,37 @@ pub struct Args {
 pub enum Command {
     /// Start the browser-based Web UI
     Web(WebArgs),
+    /// Print a test result (debug builds only, for the output tests)
+    #[cfg(debug_assertions)]
+    #[command(name = "__output-fixture", hide = true)]
+    OutputFixture(OutputFixtureArgs),
+    /// List saved connections that the CLI is allowed to access
+    #[command(alias = "ls")]
+    Connections(ConnectionsArgs),
+    /// Show the read-only operations and effective limits for a connection
+    Capabilities(CapabilitiesArgs),
+}
+
+#[cfg(debug_assertions)]
+#[derive(Debug, ClapArgs)]
+pub struct OutputFixtureArgs {
+    #[arg(value_enum)]
+    pub fixture: crate::transport::cli::fixtures::Fixture,
+
+    #[arg(long, value_enum, default_value_t)]
+    pub format: crate::transport::cli::OutputFormat,
+}
+
+#[derive(Debug, ClapArgs)]
+pub struct ConnectionsArgs {
+    #[arg(long, value_enum, default_value_t)]
+    pub format: crate::transport::cli::OutputFormat,
+}
+
+#[derive(Debug, ClapArgs)]
+pub struct CapabilitiesArgs {
+    /// Connection name or ID
+    pub connection: String,
 }
 
 #[derive(Debug, ClapArgs)]
@@ -147,6 +178,12 @@ pub struct WebArgs {
     /// a provisioning token, and cannot be combined with `--allow-high-risk`
     #[arg(long, value_name = "SCOPE", value_enum, default_value_t = WebAccessScope::Instance)]
     pub access_scope: WebAccessScope,
+
+    /// In `--access-scope tenant` mode, trust the reverse proxy's `X-Tabularis-Groups`
+    /// header for group/team grant evaluation. Disabled by default so existing proxies
+    /// that do not strip or overwrite `X-Tabularis-Groups` cannot be spoofed by clients
+    #[arg(long)]
+    pub trust_proxy_groups: bool,
 
     /// Allow the Web UI to browse this server directory; repeat as needed
     #[arg(

@@ -276,6 +276,7 @@ enum AiRpcCommand {
     CheckKeyStatus,
     GetModels,
     GenerateQuery,
+    CancelGeneration,
     CompleteInline,
     CancelInline,
     ExplainQuery,
@@ -379,6 +380,7 @@ enum ProductivityRpcCommand {
 enum PersistenceRpcCommand {
     GetConfig,
     SaveConfig,
+    SetCliConnectionAccess,
     GetConfigJson,
     SaveConfigJson,
     GetKeybindings,
@@ -651,6 +653,8 @@ struct AiSchemaContextRequest {
     connection_id: String,
     schema: Option<String>,
     database: Option<String>,
+    #[serde(default)]
+    references: Vec<crate::ai_schema_context::SchemaReference>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -794,6 +798,13 @@ struct ImportTableRequest {
 #[serde(deny_unknown_fields)]
 struct SaveConfigRequest {
     config: crate::config::AppConfig,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SetCliConnectionAccessRequest {
+    connection_id: String,
+    allowed: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1760,7 +1771,14 @@ impl RpcDispatcher {
         }
     }
 
+    pub(crate) fn access_grants(&self) -> Option<Arc<crate::application::AccessGrantStore>> {
+        self.application.access_grants()
+    }
+
     pub fn clear_session(&self, session_id: uuid::Uuid) {
+        if let Some(grant_store) = self.application.access_grants() {
+            grant_store.cancel_tasks_for_session(session_id);
+        }
         self.application.clear_session(session_id);
     }
 
@@ -1962,30 +1980,73 @@ impl RpcDispatcher {
             };
             match targets {
                 None => {
-                    let invocation = async {
-                        match caller {
-                            Some(caller) => {
-                                crate::application::read_only::scope(
-                                    caller,
-                                    self.invoke(command, context, &body, granted_authorization),
-                                )
-                                .await
-                            }
-                            None => {
-                                self.invoke(command, context, &body, granted_authorization)
-                                    .await
-                            }
+                    if let (Some(grant_store), Some(sid)) =
+                        (self.application.access_grants(), session_id)
+                    {
+                        if grant_store.is_session_invalidated(sid) {
+                            return tenant_denial(request_id.0);
                         }
-                    };
-                    tokio::time::timeout(deadline, invocation).await
+                    }
+                    let invocation =
+                        crate::application::access_control::scope_tenant_request_with_targets(
+                            session_id,
+                            principal.clone(),
+                            self.application.access_grants(),
+                            Vec::new(),
+                            async {
+                                match caller {
+                                    Some(caller) => {
+                                        crate::application::read_only::scope(
+                                            caller,
+                                            self.invoke(
+                                                command,
+                                                context,
+                                                &body,
+                                                granted_authorization,
+                                            ),
+                                        )
+                                        .await
+                                    }
+                                    None => {
+                                        self.invoke(command, context, &body, granted_authorization)
+                                            .await
+                                    }
+                                }
+                            },
+                        );
+                    let outcome = tokio::time::timeout(deadline, invocation).await;
+                    if let (Some(grant_store), Some(sid)) =
+                        (self.application.access_grants(), session_id)
+                    {
+                        #[cfg(test)]
+                        grant_store
+                            .run_test_hook(
+                                &request_id.0,
+                                crate::application::access_control::TenantHookPoint::BeforeResultCheck,
+                            )
+                            .await;
+                        if grant_store.is_session_invalidated(sid) {
+                            return tenant_denial(request_id.0);
+                        }
+                    }
+                    outcome
                 }
-                Some(targets) => {
+                Some(resolved_targets) => {
                     let Some(grant_store) = self.application.access_grants() else {
                         return tenant_denial(request_id.0);
                     };
-                    let Some(_sid) = session_id else {
+                    let Some(sid) = session_id else {
                         return tenant_denial(request_id.0);
                     };
+                    #[cfg(test)]
+                    grant_store
+                        .run_test_hook(
+                            &request_id.0,
+                            crate::application::access_control::TenantHookPoint::BeforeRegistration,
+                        )
+                        .await;
+                    let targets = resolved_targets.checks;
+                    let admitted_targets = resolved_targets.admitted;
                     let conn_ids: Vec<String> =
                         targets.iter().map(|t| t.connection_id.clone()).collect();
                     let dispatcher = self.clone();
@@ -2051,11 +2112,18 @@ impl RpcDispatcher {
                                 }
                             }
                         };
-                        let outcome = crate::application::query_sessions::scope_grant_epoch(
-                            Some(admitted_epoch),
-                            run,
-                        )
-                        .await;
+                        let outcome =
+                            crate::application::access_control::scope_tenant_request_with_targets(
+                                Some(sid),
+                                principal_for_task.clone(),
+                                Some(grant_store_for_task.clone()),
+                                admitted_targets,
+                                crate::application::query_sessions::scope_grant_epoch(
+                                    Some(admitted_epoch),
+                                    run,
+                                ),
+                            )
+                            .await;
                         #[cfg(test)]
                         grant_store_for_task
                             .run_test_hook(
@@ -2063,13 +2131,33 @@ impl RpcDispatcher {
                                 crate::application::access_control::TenantHookPoint::BeforeResultCheck,
                             )
                             .await;
-                        if !grant_store_for_task.check_result(&principal_for_task, &targets) {
+                        if !grant_store_for_task.check_result_for_task(
+                            &registration,
+                            &principal_for_task,
+                            &targets,
+                        ) {
                             return Err(InvocationError::TenantAccessDenied);
                         }
-                        outcome
+                        match outcome {
+                            Err(InvocationError::Application(ref err))
+                                if err.message
+                                    == crate::application::access_control::TENANT_ACCESS_DENIED =>
+                            {
+                                Err(InvocationError::TenantAccessDenied)
+                            }
+                            other => other,
+                        }
                     });
-                    let registration =
-                        grant_store.register_task(principal, conn_ids, join_handle.abort_handle());
+                    let Some(registration) = grant_store.register_task(
+                        sid,
+                        principal,
+                        conn_ids,
+                        join_handle.abort_handle(),
+                    ) else {
+                        join_handle.abort();
+                        drop(ready_tx);
+                        return tenant_denial(request_id.0);
+                    };
                     let _ = ready_tx.send(registration);
                     let abort_on_timeout = join_handle.abort_handle();
                     match tokio::time::timeout(deadline, join_handle).await {
@@ -2865,6 +2953,7 @@ impl AiRpcCommand {
             "check_ai_key_status" => Self::CheckKeyStatus,
             "get_ai_models" => Self::GetModels,
             "generate_ai_query" => Self::GenerateQuery,
+            "cancel_ai_generation" => Self::CancelGeneration,
             "complete_ai_inline" => Self::CompleteInline,
             "cancel_ai_inline" => Self::CancelInline,
             "explain_ai_query" => Self::ExplainQuery,
@@ -3024,6 +3113,7 @@ impl PersistenceRpcCommand {
         Some(match name {
             "get_config" => Self::GetConfig,
             "save_config" => Self::SaveConfig,
+            "set_cli_connection_access" => Self::SetCliConnectionAccess,
             "get_config_json" => Self::GetConfigJson,
             "save_config_json" => Self::SaveConfigJson,
             "get_keybindings" => Self::GetKeybindings,
@@ -3322,22 +3412,37 @@ fn decode_ai_command(command: AiRpcCommand, body: &[u8]) -> Result<AiCommand, St
             }
         }
         AiRpcCommand::GenerateQuery => {
-            let request: AiRequest<crate::ai::AiGenerateRequest> = decode_payload(body)?;
-            AiCommand::GenerateQuery(request.req)
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Generate {
+                req: crate::ai::AiGenerateRequest,
+                request_id: Option<String>,
+            }
+            let request: Generate = decode_payload(body)?;
+            match request.request_id {
+                Some(request_id) => AiCommand::GenerateCancellable {
+                    request: request.req,
+                    request_id,
+                },
+                None => AiCommand::GenerateQuery(request.req),
+            }
         }
         AiRpcCommand::CompleteInline => {
             let request: AiRequest<crate::ai::inline::InlineRequest> = decode_payload(body)?;
             AiCommand::CompleteInline(request.req)
         }
-        AiRpcCommand::CancelInline => {
+        AiRpcCommand::CancelInline | AiRpcCommand::CancelGeneration => {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase", deny_unknown_fields)]
             struct Cancel {
                 request_id: String,
             }
             let request: Cancel = decode_payload(body)?;
-            AiCommand::CancelInline {
-                request_id: request.request_id,
+            let request_id = request.request_id;
+            if command == AiRpcCommand::CancelGeneration {
+                AiCommand::CancelGeneration { request_id }
+            } else {
+                AiCommand::CancelInline { request_id }
             }
         }
         AiRpcCommand::ExplainQuery => {
@@ -3370,6 +3475,7 @@ fn decode_ai_command(command: AiRpcCommand, body: &[u8]) -> Result<AiCommand, St
                 connection_id: request.connection_id,
                 schema: request.schema,
                 database: request.database,
+                references: request.references,
             }
         }
         AiRpcCommand::GetActivity => {
@@ -4061,6 +4167,13 @@ fn decode_persistence_command(
         PersistenceRpcCommand::SaveConfig => {
             let request: SaveConfigRequest = decode_payload(body)?;
             PersistenceCommand::SaveConfig(request.config)
+        }
+        PersistenceRpcCommand::SetCliConnectionAccess => {
+            let request: SetCliConnectionAccessRequest = decode_payload(body)?;
+            PersistenceCommand::SetCliConnectionAccess {
+                connection_id: request.connection_id,
+                allowed: request.allowed,
+            }
         }
         PersistenceRpcCommand::GetConfigJson => {
             decode_empty_payload(body)?;

@@ -18,6 +18,18 @@ just dev-install
 
 Your driver appears in the Tabularis connection picker immediately. Fill in the handlers as you go — full reference in [`PLUGIN_GUIDE.md`](./PLUGIN_GUIDE.md). Scaffolder source and options: [`packages/create-plugin/`](../packages/create-plugin/).
 
+### Coding-agent skill for external driver repos
+
+Install [`skills/tabularis-plugin-development/SKILL.md`](../skills/tabularis-plugin-development/SKILL.md) selectively into a standalone driver repository (without installing this repository's internal GitNexus or PR review skills):
+
+```bash
+npx skills add TabularisDB/tabularis --skill tabularis-plugin-development
+```
+
+- **When to use `tabularis-plugin-development`:** in an external driver repository without a checkout of `TabularisDB/tabularis`. It covers scaffolding, `.tabularium` validation, JSON-RPC over stdio, dialect/write capabilities, diagnostic separation, secret handling, and local testing using public documentation links.
+- **When to use `.claude/skills/tabularis-plugin-driver`:** inside a checkout of `TabularisDB/tabularis` when working on host plugin contracts, schemas, or repo rules (`.rules/plugins.md`, `AGENTS.md`, `src-tauri/src/plugins/`, `packages/web-ui/src/types/plugins.ts`).
+- **Keeping both aligned:** when changing `.tabularium` fields, capability flags, JSON-RPC contracts, or scaffolder behavior in `PLUGIN_GUIDE.md`, `manifest.schema.json`, `packages/create-plugin/`, or `.rules/plugins.md`, update both skills together while keeping repo-local paths and internal contributor checks out of `skills/tabularis-plugin-development/SKILL.md`.
+
 ## Directory Contents
 
 ```

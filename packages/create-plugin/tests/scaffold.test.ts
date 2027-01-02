@@ -4,10 +4,11 @@ import {join} from 'node:path';
 import {afterEach, describe, expect, it} from 'vitest';
 
 import {scaffold} from '../src/scaffold';
+import type {IdentifierQuote} from '../src/validate';
 
 const tempDirs: string[] = [];
 
-function scaffoldPlugin(withUi: boolean): string {
+function scaffoldPlugin(withUi: boolean, quote: IdentifierQuote = '"'): string {
     const root = mkdtempSync(join(tmpdir(), 'create-plugin-'));
     tempDirs.push(root);
     const targetDir = join(root, 'demo');
@@ -15,7 +16,7 @@ function scaffoldPlugin(withUi: boolean): string {
         slug: 'demo',
         displayName: 'Demo',
         dbType: 'network',
-        quote: '"',
+        quote,
         withUi,
         targetDir,
         gitInit: false,
@@ -52,6 +53,25 @@ describe('scaffold', () => {
             const manifest = readManifest(scaffoldPlugin(false));
             expect(manifest).not.toHaveProperty('ui_extensions');
             expect(manifest.name).toBe('demo');
+        });
+    });
+
+    describe('manifest identifier_quote', () => {
+        it.each<IdentifierQuote>(['"', '`', '['])('writes %s as given', (quote) => {
+            const manifest = readManifest(scaffoldPlugin(false, quote));
+            expect(manifest.capabilities).toMatchObject({identifier_quote: quote});
+        });
+    });
+
+    describe('manifest min_runtime_version', () => {
+        it('refuses hosts that do not support a bracket quote', () => {
+            const manifest = readManifest(scaffoldPlugin(false, '['));
+            expect(manifest.min_runtime_version).toBe('0.38.1-6');
+        });
+
+        it.each<IdentifierQuote>(['"', '`'])('is left out for %s', (quote) => {
+            const manifest = readManifest(scaffoldPlugin(false, quote));
+            expect(manifest).not.toHaveProperty('min_runtime_version');
         });
     });
 

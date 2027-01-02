@@ -26,6 +26,8 @@ export type AiProvider =
     | (string & {});
 export type ERDiagramLayout = 'LR' | 'TB';
 export type WindowDecorationsMode = 'automatic' | 'alwaysShow' | 'alwaysHide';
+export const TITLE_BAR_ITEMS = ['logo', 'connection', 'database', 'schema', 'table'] as const;
+export type TitleBarItem = (typeof TITLE_BAR_ITEMS)[number];
 
 export interface PluginConfig {
     interpreter?: string;
@@ -76,6 +78,8 @@ export interface Settings {
     resultZebraStripes?: boolean;
     /** Result grid row density: "comfortable" (default, 35 px rows) or "compact" (shorter rows that follow the font size). */
     resultGridDensity?: ResultGridDensity;
+    /** Where the row count, pagination and edit toolbars of a result sit: above the grid ("top", default) or below it ("bottom"). */
+    resultToolbarPosition?: 'top' | 'bottom';
     /** Where the editor's open tabs sit: along the top ("horizontal") or down the left ("vertical"). Default: "horizontal". */
     tabLayout?: 'horizontal' | 'vertical';
     /** Show a thick bar in the active connection's color along the bottom of the window. Default: false. */
@@ -181,6 +185,10 @@ export interface Settings {
     startMaximized?: boolean;
     /** Controls whether Tauri uses native window decorations. */
     windowDecorations?: WindowDecorationsMode;
+    /** macOS only: show the window buttons inside the app instead of in a separate title bar. Default: false. */
+    overlayTitleBar?: boolean;
+    /** What the merged title bar shows. Default: everything. */
+    titleBarItems?: TitleBarItem[];
     // AI / MCP safety
     aiAuditEnabled?: boolean;
     aiAuditMaxEntries?: number;
@@ -192,6 +200,7 @@ export interface Settings {
     mcpDisabledDefault?: boolean;
     mcpDisabledConnections?: string[];
     mcpAllowedConnections?: string[];
+    cliAllowedConnections?: string[];
     mcpApprovalMode?: 'off' | 'writes_only' | 'all';
     mcpApprovalTimeoutSeconds?: number;
     mcpPreflightExplain?: boolean;
@@ -268,6 +277,8 @@ export interface SettingsContextType {
      * updating local state only after persistence succeeds and rejecting on failure. */
     updateSettings: (patch: Partial<Settings>) => Promise<void>;
     isLoading: boolean;
+    /** True only after the saved settings loaded successfully from the backend. */
+    settingsLoaded: boolean;
     isLanguageReady: boolean;
     isLanguageSettled: boolean;
 }
@@ -286,6 +297,7 @@ export const DEFAULT_SETTINGS: Settings = {
     stickyColumnHeaders: true,
     resultZebraStripes: false,
     resultGridDensity: 'comfortable',
+    resultToolbarPosition: 'top',
     tabLayout: 'horizontal',
     connectionColorBar: false,
     christmasMode: true,
@@ -347,6 +359,8 @@ export const DEFAULT_SETTINGS: Settings = {
     autoConnectLastConnection: true,
     startMaximized: false,
     windowDecorations: 'automatic',
+    overlayTitleBar: false,
+    titleBarItems: [...TITLE_BAR_ITEMS],
     aiAuditEnabled: true,
     aiAuditMaxEntries: 5000,
     aiSessionGapMinutes: 10,
@@ -357,6 +371,7 @@ export const DEFAULT_SETTINGS: Settings = {
     mcpDisabledDefault: false,
     mcpDisabledConnections: [],
     mcpAllowedConnections: [],
+    cliAllowedConnections: [],
     mcpApprovalMode: 'writes_only',
     mcpApprovalTimeoutSeconds: 120,
     mcpPreflightExplain: true,

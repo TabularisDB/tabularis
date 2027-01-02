@@ -12,7 +12,7 @@ interface CellCodeEditorProps {
     onValidate?: (markers: MonacoTypes.editor.IMarker[]) => void;
     height?: string | number;
     readOnly?: boolean;
-    language?: 'json' | 'plaintext';
+    language?: 'json' | 'xml' | 'plaintext';
     wrapLines?: boolean;
 }
 

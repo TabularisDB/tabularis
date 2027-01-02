@@ -1,6 +1,6 @@
 [package]
 name = "tabularis"
-version = "0.38.0"
+version = "0.39.0"
 description = "tabularis - A database manager for developers"
 authors = ["Debba"]
 edition = "2021"
@@ -32,6 +32,11 @@ desktop = [
     "dep:tauri-plugin-single-instance",
     "dep:tauri-plugin-updater",
     "dep:gtk",
+    "dep:block2",
+    "dep:dispatch2",
+    "dep:objc2",
+    "dep:objc2-app-kit",
+    "dep:objc2-foundation",
 ]
 e2e-testing = ["desktop", "dep:tauri-plugin-webdriver-automation"]
 
@@ -158,11 +163,39 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Storage_FileSystem",
     "Win32_Security",
+    "Win32_System_Console",
     "Win32_System_JobObjects",
     "Win32_System_Pipes",
     "Win32_System_Threading",
 ] }
+
+# Merges the title bar into the app: Tauri can hide the window title only while
+# building a window, changes decorations through the main dispatch queue, and leaves
+# the title bar to AppKit in full screen. All are versions Tauri already pulls in.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = { version = "0.6", optional = true }
+dispatch2 = { version = "0.3", default-features = false, features = ["std"], optional = true }
+objc2 = { version = "0.6", optional = true }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSButton",
+    "NSControl",
+    "NSResponder",
+    "NSUserInterfaceItemIdentification",
+    "NSView",
+    "NSWindow",
+], optional = true }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "NSArray",
+    "NSGeometry",
+    "NSNotification",
+    "NSOperation",
+    "NSString",
+], optional = true }
 
 # GTK dependencies for Wayland window title workaround (Linux only)
 [target.'cfg(target_os = "linux")'.dependencies]

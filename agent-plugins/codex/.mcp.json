@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "tabularis": {
+      "command": "node",
+      "args": ["./bin/tabularis-mcp-launcher.mjs"],
+      "cwd": ".",
+      "env_vars": ["TABULARIS_EXECUTABLE", "TABULARIS_BIN"]
+    }
+  }
+}

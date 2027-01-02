@@ -3441,6 +3441,7 @@ describe('DataGrid filter-by-value context menu', () => {
             '=',
             'Alice',
             'character varying(255)',
+            {storedValue: 'Alice'},
         );
     });
 
@@ -3464,6 +3465,7 @@ describe('DataGrid filter-by-value context menu', () => {
             'IS NOT NULL',
             null,
             'character varying(255)',
+            undefined,
         );
         expect(JSON.stringify(onFilterByValue.mock.calls)).not.toContain('alice@example.com');
     });
@@ -3499,7 +3501,7 @@ describe('DataGrid filter-by-value context menu', () => {
         expect(screen.queryByText('dataGrid.filterContains')).toBeNull();
 
         fireEvent.click(screen.getByText('dataGrid.filterLessOrEqual'));
-        expect(onFilterByValue).toHaveBeenCalledWith('id', '<=', 1, 'integer');
+        expect(onFilterByValue).toHaveBeenCalledWith('id', '<=', 1, 'integer', {storedValue: 1});
     });
 
     it('offers contains on a text cell', async () => {
@@ -3515,6 +3517,7 @@ describe('DataGrid filter-by-value context menu', () => {
             'contains',
             'Alice',
             'character varying(255)',
+            {storedValue: 'Alice'},
         );
     });
 
@@ -3534,6 +3537,7 @@ describe('DataGrid filter-by-value context menu', () => {
                 operator,
                 'Alice',
                 'character varying(255)',
+                {storedValue: 'Alice'},
             );
         }
     });

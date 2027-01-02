@@ -6664,13 +6664,14 @@ dependencies = [
 
 [[package]]
 name = "tabularis"
-version = "0.38.0"
+version = "0.39.0"
 dependencies = [
  "aes-gcm",
  "argon2",
  "async-trait",
  "axum 0.7.9",
  "base64 0.22.1",
+ "block2",
  "bytes",
  "calamine",
  "chrono",
@@ -6678,6 +6679,7 @@ dependencies = [
  "clap",
  "csv",
  "directories",
+ "dispatch2",
  "ed25519-dalek",
  "filetime",
  "flate2",
@@ -6693,6 +6695,9 @@ dependencies = [
  "libc",
  "log",
  "notify",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
  "once_cell",
  "open",
  "openssl",

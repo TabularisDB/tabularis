@@ -1,7 +1,7 @@
 {
   "name": "tabularis",
   "private": true,
-  "version": "0.38.0",
+  "version": "0.39.0",
   "type": "module",
   "links": {
     "website": "https://tabularis.dev",
@@ -32,10 +32,11 @@
     "test:web-resilience": "bash scripts/web/run-web-ui-resilience-tests.sh",
     "test:web-e2e": "bash e2e/web/run.sh --project=chromium",
     "test:web-e2e:browsers": "bash e2e/web/run.sh",
-    "test:all": "pnpm test:rust && pnpm test:coverage",
+    "test:all": "pnpm test:rust && pnpm test:coverage && pnpm run test:agent-plugins",
     "web:boundaries": "node scripts/web/check-web-ui-frontend-boundaries.mjs --check",
     "web:packaging": "node --test scripts/web/check-web-ui-packaging.test.mjs tests/web/verify-linux-web-package.test.mjs",
     "web:docs": "node --test scripts/web/check-web-ui-documentation.test.mjs",
+    "test:agent-plugins": "node --test tests/agent-plugins/agent-plugins.test.mjs",
     "web:manual-parity": "vitest --config packages/web-ui/vitest.config.ts run tests/web/webManualParityAudit.test.mjs",
     "tauri": "tauri",
     "build:explain": "pnpm --filter @tabularis/explain build",
@@ -47,7 +48,7 @@
     "roadmap": "node scripts/update-roadmap.js",
     "sync-links": "node scripts/sync-links.js",
     "sync-sponsors": "node scripts/sync-sponsors.js",
-    "version": "node scripts/sync-version.js && conventional-changelog -p angular -i CHANGELOG.md -s && git add README.md docs/translations/README.*.md CHANGELOG.md src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock packages/web-ui/package.json packages/web-ui/src/version.ts",
+    "version": "node scripts/sync-version.js && conventional-changelog -p angular -i CHANGELOG.md -s && git add README.md docs/translations/README.*.md CHANGELOG.md src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock packages/web-ui/package.json packages/web-ui/src/version.ts agent-plugins/claude-code/.claude-plugin/plugin.json agent-plugins/codex/.codex-plugin/plugin.json",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
@@ -90,6 +91,7 @@
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.13.2",
     "recharts": "^3.8.1",
+    "remark-gfm": "^4.0.1",
     "semver": "^7.7.4",
     "sql-formatter": "^15.8.2",
     "util": "^0.12.5",

@@ -107,6 +107,9 @@
 
     /* Minimum size of a primary touch control: `min-h-touch`, `min-w-touch`, `size-touch`. */
     --spacing-touch: 44px;
+
+    /* Merged macOS title bar: as tall as the editor's tab bar next to it. */
+    --spacing-title-bar: 2.25rem;
 }
 
 :root {
@@ -700,6 +703,11 @@ select option:active {
 /* Statement-at-cursor highlight (Cmd+Enter run target) */
 .cursor-statement-highlight {
     background-color: color-mix(in srgb, var(--accent-primary) 10%, transparent);
+}
+
+/* SQL that an AI suggestion will replace */
+.ai-edit-target-highlight {
+    background-color: color-mix(in srgb, var(--accent-secondary) 15%, transparent);
 }
 
 /* Run button beside each statement in the SQL editor's glyph margin. */

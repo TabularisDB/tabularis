@@ -2,7 +2,6 @@ import {describe, expect, it, vi} from 'vitest';
 import {
     detectRawExplainLanguage,
     formatRawExplainOutput,
-    formatXml,
     getRawExplainExtension,
     getRawExplainFileOptions,
     getRawExplainFormatLabel,
@@ -27,49 +26,6 @@ describe('explainRaw', () => {
                 'plaintext',
             );
             expect(detectRawExplainLanguage('')).toBe('plaintext');
-        });
-    });
-
-    describe('formatXml', () => {
-        it('indents nested elements one per line', () => {
-            expect(formatXml('<a><b><c/></b></a>')).toBe(
-                ['<a>', '  <b>', '    <c/>', '  </b>', '</a>'].join('\n'),
-            );
-        });
-
-        it('keeps leaf text on the same line as its tags', () => {
-            expect(formatXml('<a><name>users</name><empty></empty></a>')).toBe(
-                ['<a>', '  <name>users</name>', '  <empty>', '  </empty>', '</a>'].join('\n'),
-            );
-        });
-
-        it("does not split on '>' inside quoted attribute values", () => {
-            const xml =
-                '<RelOp NodeId="0"><ScalarOperator ScalarString="[o].[total]>(0) AND [c].[id]<(10)"/></RelOp>';
-            expect(formatXml(xml)).toBe(
-                [
-                    '<RelOp NodeId="0">',
-                    '  <ScalarOperator ScalarString="[o].[total]>(0) AND [c].[id]<(10)"/>',
-                    '</RelOp>',
-                ].join('\n'),
-            );
-        });
-
-        it('keeps declarations, comments and CDATA as single lines', () => {
-            const xml = '<?xml version="1.0"?><!-- plan --><a><![CDATA[SELECT 1 > 0]]></a>';
-            expect(formatXml(xml)).toBe(
-                [
-                    '<?xml version="1.0"?>',
-                    '<!-- plan -->',
-                    '<a>',
-                    '  <![CDATA[SELECT 1 > 0]]>',
-                    '</a>',
-                ].join('\n'),
-            );
-        });
-
-        it('never indents below zero on unbalanced input', () => {
-            expect(formatXml('</a><b/>')).toBe('</a>\n<b/>');
         });
     });
 

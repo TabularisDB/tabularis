@@ -456,7 +456,9 @@ describe('DataGrid date/time columns (#693)', () => {
             fireEvent.mouseEnter(await screen.findByText('dataGrid.filterByValue'));
             fireEvent.click(await screen.findByText('dataGrid.filterEquals'));
 
-            expect(onFilterByValue).toHaveBeenCalledWith('created_at', '=', createdAt, 'INTEGER');
+            expect(onFilterByValue).toHaveBeenCalledWith('created_at', '=', createdAt, 'INTEGER', {
+                storedValue: createdAt,
+            });
         });
 
         it('edits the raw integer', async () => {

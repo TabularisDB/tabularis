@@ -1,9 +1,12 @@
 use super::connection_files::GeneratedFile;
 use super::file_transfers::{ClaimedUpload, FileTransferStore};
+use super::oracle_statements::{self, OracleScript};
 use super::table_row_transfers;
 use super::table_transfers::{check_hex_reads, column_reads, export_select_unordered, render_row};
 use crate::commands::{register_abort_handle, unregister_abort_handle, AbortHandleMap};
-use crate::drivers::driver_trait::{DatabaseDriver, DatabaseSqlCapabilities, SqlDialect};
+use crate::drivers::driver_trait::{
+    DatabaseDriver, DatabaseSqlCapabilities, DriverCapabilities, SqlDialect,
+};
 use crate::drivers::sql_syntax::SqlSyntax;
 use crate::drivers::{mysql, sqlite};
 use crate::dump_utils::DumpDialect;
@@ -440,7 +443,7 @@ async fn dump_database_job(
     };
     let runtime_for_task = runtime.clone();
     let connection_for_task = connection_id.clone();
-    let task = tokio::spawn(async move {
+    let task = crate::application::access_control::spawn_in_tenant_scope(async move {
         write_dump(
             &runtime_for_task,
             session_id,
@@ -522,7 +525,7 @@ pub async fn import_database(
     let (file_path, file_name, claimed_upload) = resolve_import_source(runtime, source)?;
     let runtime_for_task = runtime.clone();
     let connection_for_task = connection_id.clone();
-    let task = tokio::spawn(async move {
+    let task = crate::application::access_control::spawn_in_tenant_scope(async move {
         let _claimed_upload = claimed_upload;
         execute_import(
             &runtime_for_task,
@@ -723,6 +726,7 @@ async fn write_dump(
         },
     );
 
+    let mut recreated = Vec::new();
     for (index, table) in tables.iter().enumerate() {
         if options.structure {
             writeln!(
@@ -737,6 +741,7 @@ async fn write_dump(
                     writeln!(writer, "{}", dialect.drop_table_if_exists(schema, table))
                         .map_err(|error| error.to_string())?;
                     writeln!(writer, "{}\n", ddl).map_err(|error| error.to_string())?;
+                    recreated.push(table.clone());
                 }
                 Err(error) => {
                     writeln!(
@@ -772,6 +777,17 @@ async fn write_dump(
                 current_operation: format!("Dumped table {table}"),
             },
         );
+    }
+    // A restore drops each table it recreates, and its triggers with it. They
+    // come after all the rows, so that the restored rows don't fire them.
+    let triggers = match driver {
+        _ if recreated.is_empty() => String::new(),
+        "mysql" => mysql::triggers::dump_triggers(params, &recreated).await?,
+        "sqlite" => sqlite::dump_triggers(params, &recreated).await?,
+        _ => String::new(),
+    };
+    if !triggers.is_empty() {
+        write!(writer, "-- Triggers\n{triggers}").map_err(|error| error.to_string())?;
     }
     writer.flush().map_err(|error| error.to_string())?;
     drop(writer);
@@ -1217,8 +1233,9 @@ async fn execute_import(
             let pool = get_mysql_pool(params).await?;
             let mut connection = pool.acquire().await.map_err(|error| error.to_string())?;
             // A dump locks each table while it fills it, and a rollback keeps
-            // that lock. An import that stops there must not leave it in the
-            // pool, so the connection is closed afterwards.
+            // that lock. The settings below, and any the file makes, stay on
+            // the session too. An error or a cancel leaves early, so the
+            // connection is closed rather than returned to the pool.
             connection.close_on_drop();
             let mut tx = connection
                 .begin()
@@ -1249,16 +1266,6 @@ async fn execute_import(
                     .map_err(|error| statement_error(executed, error, &statement))?;
                 executed += 1;
                 emit_import_interval(runtime, session_id, connection_id, executed);
-            }
-            for statement in [
-                "SET FOREIGN_KEY_CHECKS=1",
-                "SET UNIQUE_CHECKS=1",
-                "SET AUTOCOMMIT=1",
-            ] {
-                sqlx::query(statement)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(|error| error.to_string())?;
             }
             tx.commit().await.map_err(|error| error.to_string())?;
             emit_import_complete(runtime, session_id, connection_id, executed);
@@ -1378,8 +1385,10 @@ fn scan_rules(drv: &dyn DatabaseDriver) -> SqlScanRules {
 
 /// The statements of a script in `drv`'s SQL.
 fn statement_stream<R: BufRead>(reader: R, drv: &dyn DatabaseDriver) -> SqlStatementStream<R> {
-    let mut stream = SqlStatementStream::new(reader, scan_rules(drv));
-    stream.delimiter_command = drv.manifest().capabilities.sql_dialect == Some(SqlDialect::Mysql);
+    let capabilities = &drv.manifest().capabilities;
+    let mut stream =
+        SqlStatementStream::new(reader, scan_rules(drv)).with_capabilities(capabilities);
+    stream.delimiter_command = capabilities.sql_dialect == Some(SqlDialect::Mysql);
     stream
 }
 
@@ -1401,25 +1410,28 @@ fn delimiter_argument(line: &str) -> Option<&str> {
         .filter(|delimiter| !delimiter.is_empty())
 }
 
-/// Reads a script one statement at a time. A statement ends on a line whose
+/// Reads a script one statement at a time. Oracle scripts use the PL/SQL parser.
+/// For other dialects, a statement ends on a line whose
 /// last code character is `;`, or once a block comment opened after it closes;
 /// blank and `--` lines are skipped. Neither rule applies inside a quoted value
 /// or a block comment, whose lines are kept.
 ///
 /// After a `DELIMITER` command, a statement ends at that delimiter instead and
 /// keeps all its lines, so the body of a trigger or routine arrives as written.
+/// So does a SQLite `CREATE TRIGGER`, which ends after the `END` of its body.
 struct SqlStatementStream<R: BufRead> {
     reader: R,
     rules: SqlScanRules,
     current_statement: String,
-    line_buffer: Vec<u8>,
+    line_buffer: String,
+    /// First unread byte after an Oracle or MySQL delimiter on this line.
+    line_offset: usize,
+    oracle: Option<OracleScript>,
     /// Whether the script may set its delimiter: `DELIMITER` is a command of
     /// the mysql client that its dumps use, not something a server accepts.
     delimiter_command: bool,
     /// The delimiter the script has set, unless it is `;`.
     delimiter: Option<String>,
-    /// What followed that delimiter on its line, still to be read.
-    pending: Vec<u8>,
     /// Bound on one statement, its lines and the comment lines between
     /// statements: a small compressed upload can decode to a single line of
     /// any length, which would otherwise be buffered whole.
@@ -1440,12 +1452,19 @@ impl<R: BufRead> SqlStatementStream<R> {
             reader,
             rules,
             current_statement: String::new(),
-            line_buffer: Vec::new(),
+            line_buffer: String::new(),
+            line_offset: 0,
+            oracle: None,
             delimiter_command: false,
             delimiter: None,
-            pending: Vec::new(),
             max_statement_bytes,
         }
+    }
+
+    fn with_capabilities(mut self, capabilities: &DriverCapabilities) -> Self {
+        self.oracle =
+            oracle_statements::uses_oracle_syntax(capabilities).then(OracleScript::default);
+        self
     }
 
     /// Whether the unread script starts with `prefix`. Consumes nothing.
@@ -1455,40 +1474,33 @@ impl<R: BufRead> SqlStatementStream<R> {
     }
 
     fn next_statement(&mut self) -> Result<Option<String>, String> {
-        let mut scanner = Scanner::new(&self.rules);
+        let mut scanner = Scanner::default();
         let mut ended = false;
         loop {
-            self.line_buffer.clear();
-            let remaining = self
-                .max_statement_bytes
-                .saturating_sub(self.current_statement.len() as u64);
-            let read = if self.pending.is_empty() {
-                (&mut self.reader)
-                    .take(remaining.saturating_add(1))
-                    .read_until(b'\n', &mut self.line_buffer)
-                    .map_err(|error| error.to_string())?
-            } else {
-                std::mem::swap(&mut self.line_buffer, &mut self.pending);
-                self.line_buffer.len()
-            };
-            if read as u64 > remaining {
-                return Err(format!(
-                    "A statement or line in the SQL file exceeds the {} byte import limit",
-                    self.max_statement_bytes
-                ));
+            if self.line_offset == self.line_buffer.len() && !self.read_line()? {
+                return Ok(self.finish_statement());
             }
-            if read == 0 {
-                if self.current_statement.trim().is_empty() {
-                    return Ok(None);
+            let line = &self.line_buffer[self.line_offset..];
+            if let Some(oracle) = &mut self.oracle {
+                if let Some((keep, consume)) = oracle.delimiter(
+                    &self.rules,
+                    &self.current_statement,
+                    line,
+                    self.line_offset == 0,
+                ) {
+                    self.current_statement.push_str(&line[..keep]);
+                    self.line_offset += consume;
+                    if let Some(statement) = self.finish_statement() {
+                        return Ok(Some(statement));
+                    }
+                } else {
+                    oracle.append_line(&mut self.current_statement, line);
+                    self.line_offset = self.line_buffer.len();
                 }
-                return Ok(Some(
-                    std::mem::take(&mut self.current_statement)
-                        .trim()
-                        .to_string(),
-                ));
+                continue;
             }
-            let line = std::str::from_utf8(&self.line_buffer)
-                .map_err(|_| "stream did not contain valid UTF-8".to_string())?;
+
+            self.line_offset = self.line_buffer.len();
             let trimmed = line.trim();
             if scanner.in_code() {
                 if self.delimiter_command {
@@ -1500,38 +1512,98 @@ impl<R: BufRead> SqlStatementStream<R> {
                         continue;
                     }
                 }
-                let in_body = self.delimiter.is_some() && !self.current_statement.is_empty();
+                let in_body = !self.current_statement.is_empty()
+                    && (self.delimiter.is_some() || scanner.in_trigger(&self.rules));
                 if !in_body && (trimmed.starts_with("--") || trimmed.is_empty()) {
                     continue;
                 }
             }
             if let Some(delimiter) = &self.delimiter {
-                let Some(end) = scanner.find_delimiter(line, delimiter) else {
+                let Some(end) = scanner.find_delimiter(&self.rules, line, delimiter) else {
                     self.current_statement.push_str(line);
                     continue;
                 };
                 self.current_statement.push_str(&line[..end]);
                 let rest = &line[end + delimiter.len()..];
                 if !rest.trim().is_empty() {
-                    self.pending.extend_from_slice(rest.as_bytes());
+                    self.line_offset -= rest.len();
                 }
-                let statement = std::mem::take(&mut self.current_statement);
-                if statement.trim().is_empty() {
-                    continue;
+                if let Some(statement) = self.finish_statement() {
+                    return Ok(Some(statement));
                 }
-                return Ok(Some(statement.trim().to_string()));
+                continue;
             }
             self.current_statement.push_str(line);
-            ended = scanner.line_ends_statement(line, ended);
+            ended = scanner.line_ends_statement(&self.rules, line, ended);
             if ended && !scanner.in_block_comment() {
-                return Ok(Some(
-                    std::mem::take(&mut self.current_statement)
-                        .trim()
-                        .to_string(),
-                ));
+                return Ok(self.finish_statement());
             }
         }
     }
+
+    fn read_line(&mut self) -> Result<bool, String> {
+        let mut bytes = std::mem::take(&mut self.line_buffer).into_bytes();
+        bytes.clear();
+        self.line_offset = 0;
+        let remaining = self
+            .max_statement_bytes
+            .saturating_sub(self.current_statement.len() as u64);
+        let mut reader = (&mut self.reader).take(remaining.saturating_add(1));
+        let read = if self.oracle.is_some() {
+            read_oracle_line(&mut reader, &mut bytes)
+        } else {
+            reader.read_until(b'\n', &mut bytes)
+        }
+        .map_err(|error| error.to_string())?;
+        if read as u64 > remaining {
+            return Err(format!(
+                "A statement or line in the SQL file exceeds the {} byte import limit",
+                self.max_statement_bytes
+            ));
+        }
+        self.line_buffer = String::from_utf8(bytes)
+            .map_err(|_| "stream did not contain valid UTF-8".to_string())?;
+        Ok(read != 0)
+    }
+
+    fn finish_statement(&mut self) -> Option<String> {
+        let mut statement = match &mut self.oracle {
+            Some(oracle) => oracle.finish(&mut self.current_statement)?,
+            None => std::mem::take(&mut self.current_statement),
+        };
+        let without_leading = statement.trim_start();
+        let start = statement.len() - without_leading.len();
+        let len = without_leading.trim_end().len();
+        if len == 0 {
+            return None;
+        }
+        // Keep the original allocation even when the statement is near the import limit.
+        statement.truncate(start + len);
+        statement.drain(..start);
+        Some(statement)
+    }
+}
+
+/// Keep the original line ending, including CRLF across buffer boundaries.
+fn read_oracle_line(reader: &mut impl BufRead, bytes: &mut Vec<u8>) -> std::io::Result<usize> {
+    loop {
+        let buffer = reader.fill_buf()?;
+        if buffer.is_empty() {
+            break;
+        }
+        let end = buffer.iter().position(|byte| matches!(byte, b'\r' | b'\n'));
+        let count = end.map_or(buffer.len(), |index| index + 1);
+        bytes.extend_from_slice(&buffer[..count]);
+        reader.consume(count);
+        if end.is_some() {
+            if bytes.last() == Some(&b'\r') && reader.fill_buf()?.first() == Some(&b'\n') {
+                bytes.push(b'\n');
+                reader.consume(1);
+            }
+            break;
+        }
+    }
+    Ok(bytes.len())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

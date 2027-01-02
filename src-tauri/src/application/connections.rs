@@ -566,6 +566,26 @@ pub(crate) fn resolve_saved_connection_params(
     session_id: Option<Uuid>,
     connection_id: &str,
 ) -> Result<(String, ConnectionParams), String> {
+    resolve_saved_connection_params_inner(runtime, session_id, connection_id, true)
+}
+
+/// Resolves credentials, credential profiles, IAM tokens, and tunnels for a
+/// saved connection without running live-selection admission (used by tenant
+/// pool recovery, which admits the tenant's reduced database selection first).
+pub(crate) fn resolve_saved_connection_params_for_recovery(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+) -> Result<(String, ConnectionParams), String> {
+    resolve_saved_connection_params_inner(runtime, session_id, connection_id, false)
+}
+
+fn resolve_saved_connection_params_inner(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+    apply_authorized_live_selection: bool,
+) -> Result<(String, ConnectionParams), String> {
     let file = load_file(runtime)?;
     let mut saved = find_connection(&file, connection_id)?;
     let driver_id = saved.params.driver.clone();
@@ -579,7 +599,13 @@ pub(crate) fn resolve_saved_connection_params(
     }
     let saved_name = saved.name.clone();
     let mut params = saved.params;
-    super::missing_database::apply_live_selection(runtime, connection_id, &mut params.database);
+    if apply_authorized_live_selection {
+        super::missing_database::apply_live_selection_authorized(
+            runtime,
+            connection_id,
+            &mut params.database,
+        )?;
+    }
     super::read_only::prepare_params(&mut params);
     if !managed {
         restore_secrets_for_connect(runtime, connection_id, &mut params)?;
@@ -2388,6 +2414,13 @@ pub async fn register_active_connection(
     connection_id: String,
 ) {
     if let (Some(state), Some(session_id)) = (state, session_id) {
+        if let Some(tenant_id) = crate::application::access_control::current_tenant_cache_scope() {
+            state
+                .web_session_tenants
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .insert(session_id, tenant_id);
+        }
         state
             .web_active_connections
             .lock()
@@ -2429,25 +2462,71 @@ pub async fn disconnect_connection(
     crate::rds_iam_auth::global_cache().remove(session_id, connection_id);
     super::query_sessions::release_connection(runtime, session_id, connection_id).await;
     super::routine_debug::release(session_id, Some(connection_id)).await;
-    let still_owned = if let (Some(state), Some(session_id)) = (state, session_id) {
-        let mut sessions = state
-            .web_active_connections
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if let Some(connections) = sessions.get_mut(&session_id) {
-            connections.remove(connection_id);
-            if connections.is_empty() {
-                sessions.remove(&session_id);
+    let tenant_scope = crate::application::access_control::current_tenant_cache_scope();
+    let (still_owned_anywhere, still_owned_in_tenant) =
+        if let (Some(state), Some(session_id)) = (state, session_id) {
+            let mut sessions = state
+                .web_active_connections
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if let Some(connections) = sessions.get_mut(&session_id) {
+                connections.remove(connection_id);
+                if connections.is_empty() {
+                    sessions.remove(&session_id);
+                }
+            }
+            let anywhere = sessions
+                .iter()
+                .any(|(_, connections)| connections.contains(connection_id));
+            let in_tenant = if let Some(ref tenant_id) = tenant_scope {
+                let session_tenants = state
+                    .web_session_tenants
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                sessions.iter().any(|(other_sid, connections)| {
+                    connections.contains(connection_id)
+                        && session_tenants.get(other_sid).map(String::as_str)
+                            == Some(tenant_id.as_str())
+                })
+            } else {
+                anywhere
+            };
+            (anywhere, in_tenant)
+        } else {
+            (false, false)
+        };
+
+    if let Some(tenant_id) = tenant_scope {
+        // In `--access-scope tenant`, disconnect only tears down this tenant's
+        // partitioned caches and pools so another tenant using the same
+        // connection is never disrupted.
+        if !still_owned_in_tenant {
+            super::missing_database::clear_live_selection_for_tenant(
+                runtime,
+                &tenant_id,
+                connection_id,
+            );
+            if let Ok(saved) = find_connection(&load_file(runtime)?, connection_id) {
+                if let Some(driver) =
+                    crate::drivers::registry::get_driver(&saved.params.driver).await
+                {
+                    driver
+                        .invalidate_tenant_connection_metadata(&tenant_id, Some(connection_id))
+                        .await;
+                }
+                crate::pool_manager::close_pools_for_tenant_connection(
+                    &saved.params.driver,
+                    &tenant_id,
+                    connection_id,
+                )
+                .await;
             }
         }
-        sessions
-            .iter()
-            .any(|(_, connections)| connections.contains(connection_id))
-    } else {
-        false
-    };
-
-    if !still_owned {
+        if !still_owned_anywhere {
+            crate::health_check::unregister_connection(connection_id).await;
+            crate::docker_relay::release_relays(connection_id);
+        }
+    } else if !still_owned_anywhere {
         super::missing_database::clear_live_selection(runtime, connection_id);
         crate::health_check::unregister_connection(connection_id).await;
         if let Ok(saved) = find_connection(&load_file(runtime)?, connection_id) {
@@ -2524,36 +2603,34 @@ async fn list_databases(
         // Reuse (or silently refresh) the active session token when listing
         // databases for a saved connection whose IAM inputs have not changed,
         // avoiding an unnecessary MFA prompt when opening/editing the modal.
-        let can_reuse_active = request
-            .connection_id
-            .as_deref()
-            .and_then(|conn_id| {
-                let saved = find_connection(&load_file(runtime).ok()?, conn_id).ok()?;
-                if crate::rds_iam_auth::iam_token_inputs_changed(&saved.params, &request.params) {
-                    return None;
-                }
-                match crate::rds_iam_auth::global_cache().lookup(session_id, conn_id) {
-                    crate::rds_iam_auth::TokenLookup::Missing => None,
-                    _ => Some(conn_id.to_string()),
-                }
-            });
+        let can_reuse_active = request.connection_id.as_deref().and_then(|conn_id| {
+            let saved = find_connection(&load_file(runtime).ok()?, conn_id).ok()?;
+            if crate::rds_iam_auth::iam_token_inputs_changed(&saved.params, &request.params) {
+                return None;
+            }
+            match crate::rds_iam_auth::global_cache().lookup(session_id, conn_id) {
+                crate::rds_iam_auth::TokenLookup::Missing => None,
+                _ => Some(conn_id.to_string()),
+            }
+        });
         if let Some(conn_id) = can_reuse_active {
             let runtime_for_token = runtime.clone();
             let mut params_for_token = request.params.clone();
             let name = display_name.clone();
-            request.params = tokio::task::spawn_blocking(move || {
-                crate::rds_iam_auth::apply_active_session_token(
-                    &runtime_for_token,
-                    session_id,
-                    &conn_id,
-                    &name,
-                    &mut params_for_token,
-                    true,
-                )?;
-                Ok::<_, String>(params_for_token)
-            })
-            .await
-            .map_err(|error| error.to_string())??;
+            request.params =
+                crate::application::access_control::spawn_blocking_in_tenant_scope(move || {
+                    crate::rds_iam_auth::apply_active_session_token(
+                        &runtime_for_token,
+                        session_id,
+                        &conn_id,
+                        &name,
+                        &mut params_for_token,
+                        true,
+                    )?;
+                    Ok::<_, String>(params_for_token)
+                })
+                .await
+                .map_err(|error| error.to_string())??;
         } else {
             let runtime_for_token = runtime.clone();
             let params_for_token = request.params.clone();
@@ -2884,9 +2961,19 @@ async fn test_connection_inner(
             crate::rds_iam_auth::PublishOutcome::Published { displaced_token } => {
                 if let Some(old_token) = displaced_token.filter(|old| old != &token) {
                     let conn_id = conn_id.to_string();
+                    let tenant_hash =
+                        crate::application::access_control::current_tenant_cache_scope().map(
+                            |tenant_id| {
+                                crate::application::access_control::tenant_scope_hash(&tenant_id)
+                            },
+                        );
                     crate::async_rt::spawn(async move {
-                        crate::pool_manager::close_mysql_pools_for_iam_token(&conn_id, &old_token)
-                            .await;
+                        crate::pool_manager::close_mysql_pools_for_iam_token(
+                            &conn_id,
+                            &old_token,
+                            tenant_hash.as_deref(),
+                        )
+                        .await;
                     });
                 }
             }
@@ -2898,9 +2985,15 @@ async fn test_connection_inner(
             }
         }
     }
-    driver
-        .invalidate_connection_metadata(resolved.connection_id.as_deref())
-        .await;
+    if let Some(tenant_id) = crate::application::access_control::current_tenant_cache_scope() {
+        driver
+            .invalidate_tenant_connection_metadata(&tenant_id, resolved.connection_id.as_deref())
+            .await;
+    } else {
+        driver
+            .invalidate_connection_metadata(resolved.connection_id.as_deref())
+            .await;
+    }
     emit_test_progress(
         runtime,
         session_id,
@@ -3091,7 +3184,7 @@ pub(crate) mod connections_file_read_hooks {
 #[path = "connections_tests.rs"]
 mod tests;
 
-fn database_selection_from_names(
+pub(super) fn database_selection_from_names(
     mut databases: Vec<String>,
     is_schema_based: bool,
 ) -> DatabaseSelection {
@@ -3102,7 +3195,7 @@ fn database_selection_from_names(
     }
 }
 
-async fn schema_based_driver(
+pub(super) async fn schema_based_driver(
     runtime: &RuntimeContext,
     connection_id: &str,
 ) -> Result<bool, String> {

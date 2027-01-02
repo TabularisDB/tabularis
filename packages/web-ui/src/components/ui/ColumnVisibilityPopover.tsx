@@ -5,6 +5,11 @@ import {Search} from 'lucide-react';
 import clsx from 'clsx';
 import {calculateContextMenuPosition} from '@/utils/contextMenu';
 import {
+    clampMenuLeft,
+    computeDropdownPosition,
+    dropdownPositionStyle,
+} from '@/utils/dropdownPosition';
+import {
     filterColumnsByName,
     getVisibleColumnIndices,
     hideColumns,
@@ -25,9 +30,11 @@ const FOOTER_BUTTON =
 export interface ColumnVisibilityPopoverProps {
     /** Id of the dialog, for the trigger's `aria-controls`. */
     id?: string;
-    /** Viewport point the popover opens at (a header menu's position, or below a button). */
+    /** Viewport point the popover opens at (a header menu's position, or a button's bottom left). */
     x: number;
     y: number;
+    /** Top of the button it opens from: the list opens above it when there is no room below. */
+    triggerTop?: number;
     columns: readonly string[];
     /** Indices of the hidden columns. */
     hidden: ReadonlySet<number>;
@@ -50,6 +57,7 @@ export const ColumnVisibilityPopover = ({
     id,
     x,
     y,
+    triggerTop,
     columns,
     hidden,
     onChange,
@@ -67,6 +75,12 @@ export const ColumnVisibilityPopover = ({
     const position = useMemo(() => {
         const width = Math.min(POPOVER_WIDTH, window.innerWidth - 16);
         const height = Math.min(POPOVER_HEIGHT, window.innerHeight - 16);
+        if (triggerTop !== undefined) {
+            const trigger = {top: triggerTop, bottom: y, left: clampMenuLeft(x, width), width};
+            return dropdownPositionStyle(
+                computeDropdownPosition(trigger, window.innerHeight, height),
+            );
+        }
         return calculateContextMenuPosition({
             clickX: x,
             clickY: y,
@@ -76,7 +90,7 @@ export const ColumnVisibilityPopover = ({
             viewportHeight: window.innerHeight,
             margin: 8,
         });
-    }, [x, y]);
+    }, [x, y, triggerTop]);
 
     const close = useCallback(
         (restoreFocus = false) => {

@@ -12,8 +12,13 @@ use std::io::BufRead;
 
 use serde::{Deserialize, Serialize};
 
+use crate::drivers::driver_trait::SqlDialect;
 use crate::drivers::sql_syntax::{LiteralStyle, QuoteEscape, QuoteKind, SqlSyntax};
 use crate::dump_utils::DumpDialect;
+
+mod trigger_body;
+
+use trigger_body::TriggerBody;
 
 #[cfg(test)]
 mod tests;
@@ -310,7 +315,7 @@ pub fn unqualify_ddl(
         })
         .map(|schema| format!("{schema}."));
     let mut out = String::with_capacity(ddl.len());
-    let mut scanner = Scanner::new(rules);
+    let mut scanner = Scanner::default();
     let mut at = 0;
     while at < ddl.len() {
         if scanner.in_code()
@@ -327,7 +332,7 @@ pub fn unqualify_ddl(
                 continue;
             }
         }
-        let (len, _) = scanner.step(ddl, at);
+        let (len, _) = scanner.step(rules, ddl, at);
         out.push_str(&ddl[at..at + len]);
         at += len;
     }
@@ -422,7 +427,7 @@ impl<R: BufRead> TableSqlReader<R> {
         }
         let mut statement = String::new();
         let mut start_line = 0;
-        let mut scanner = Scanner::new(&self.rules);
+        let mut scanner = Scanner::default();
         let mut line = String::new();
         loop {
             line.clear();
@@ -471,7 +476,7 @@ impl<R: BufRead> TableSqlReader<R> {
             }
             let mut at = 0;
             while at < line.len() {
-                let (len, code) = scanner.step(&line, at);
+                let (len, code) = scanner.step(&self.rules, &line, at);
                 if code == Some(';') {
                     statement.push_str(&line[..at]);
                     let rest = &line[at + len..];
@@ -502,6 +507,8 @@ pub struct SqlScanRules {
     nested_block_comments: bool,
     dollar_quoting: bool,
     e_strings: bool,
+    /// `CREATE TRIGGER … BEGIN …; END;` is one statement (SQLite).
+    trigger_bodies: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -514,10 +521,18 @@ struct ScanQuote {
 }
 
 impl SqlScanRules {
+    pub(crate) fn hash_comments(&self) -> bool {
+        self.hash_comments
+    }
+
     pub fn new(syntax: &SqlSyntax, dialect: &DumpDialect) -> Self {
+        Self::from_syntax(syntax, Some(dialect))
+    }
+
+    pub(crate) fn from_syntax(syntax: &SqlSyntax, dump: Option<&DumpDialect>) -> Self {
         // Literals the host renders with backslash escapes must read back
         // the same way, even where the quote rule itself only doubles.
-        let backslash_literals = dialect.string_escape != LiteralStyle::Standard;
+        let backslash_literals = dump.is_some_and(|d| d.string_escape != LiteralStyle::Standard);
         let mut quotes = syntax
             .quotes
             .iter()
@@ -536,7 +551,7 @@ impl SqlScanRules {
             .collect::<Vec<_>>();
         // The identifier quote the dump writes is always a quote, also for a
         // plugin whose syntax doesn't list it.
-        let identifier = dialect.identifier_quote.clone();
+        let identifier = dump.map(|d| d.identifier_quote.clone()).unwrap_or_default();
         if !identifier.is_empty() && !quotes.iter().any(|quote| quote.open == identifier) {
             let close = if identifier == "[" {
                 "]".to_string()
@@ -561,6 +576,7 @@ impl SqlScanRules {
             nested_block_comments: syntax.nested_block_comments,
             dollar_quoting: syntax.dollar_quoting,
             e_strings: syntax.e_strings,
+            trigger_bodies: syntax.dialect == Some(SqlDialect::Sqlite),
         }
     }
 }
@@ -580,54 +596,86 @@ enum ScanState {
 
 /// Walks SQL text one token start at a time and keeps the lexer state
 /// across calls, so it can be fed a file line by line.
-pub(crate) struct Scanner<'a> {
-    rules: &'a SqlScanRules,
+pub(crate) struct Scanner {
     state: ScanState,
+    trigger_body: TriggerBody,
 }
 
-impl<'a> Scanner<'a> {
-    pub(crate) fn new(rules: &'a SqlScanRules) -> Self {
+impl Default for Scanner {
+    fn default() -> Self {
         Self {
-            rules,
             state: ScanState::Code,
+            trigger_body: TriggerBody::default(),
         }
     }
+}
 
+impl Scanner {
     pub(crate) fn in_code(&self) -> bool {
         self.state == ScanState::Code
     }
 
-    fn in_comment(&self) -> bool {
+    pub(crate) fn in_comment(&self) -> bool {
         self.state == ScanState::LineComment || self.in_block_comment()
+    }
+
+    pub(crate) fn end_line(&mut self) {
+        if self.state == ScanState::LineComment {
+            self.state = ScanState::Code;
+        }
     }
 
     pub(crate) fn in_block_comment(&self) -> bool {
         matches!(self.state, ScanState::BlockComment(_))
     }
 
+    /// Whether the lines read so far stop inside a `CREATE TRIGGER` whose
+    /// body may hold more statements.
+    pub(crate) fn in_trigger(&self, rules: &SqlScanRules) -> bool {
+        rules.trigger_bodies && self.trigger_body.is_open()
+    }
+
     /// Reads a whole line. Returns whether the last code character so far,
-    /// leaving out whitespace and comments, is a `;`. `ends` is the answer
-    /// for the lines before it, which a line without code doesn't change.
-    pub(crate) fn line_ends_statement(&mut self, line: &str, mut ends: bool) -> bool {
+    /// leaving out whitespace and comments, is a `;` that ends a statement.
+    /// `ends` is the answer for the lines before it, which a line without
+    /// code doesn't change.
+    pub(crate) fn line_ends_statement(
+        &mut self,
+        rules: &SqlScanRules,
+        line: &str,
+        mut ends: bool,
+    ) -> bool {
         let mut at = 0;
         while at < line.len() {
             let was_in_comment = self.in_comment();
-            let (len, code) = self.step(line, at);
+            let (len, code) = self.step(rules, line, at);
             match code {
-                Some(ch) if ch.is_whitespace() => {}
-                Some(ch) => ends = ch == ';',
-                None if was_in_comment || self.in_comment() => {}
-                None => ends = false,
+                Some(ch) => {
+                    self.trigger_body.read(ch);
+                    if !ch.is_whitespace() {
+                        ends = ch == ';';
+                    }
+                }
+                None if was_in_comment || self.in_comment() => self.trigger_body.read(' '),
+                None => {
+                    self.trigger_body.read_quoted();
+                    ends = false;
+                }
             }
             at += len;
         }
-        ends
+        ends && !self.in_trigger(rules)
     }
 
     /// Reads up to a statement delimiter set with `DELIMITER`. Returns where
     /// it starts, or `None` after reading the whole line. MySQL runs the text
     /// of an executable comment (`/*!50003 … */`), so that is read as code.
-    pub(crate) fn find_delimiter(&mut self, line: &str, delimiter: &str) -> Option<usize> {
+    pub(crate) fn find_delimiter(
+        &mut self,
+        rules: &SqlScanRules,
+        line: &str,
+        delimiter: &str,
+    ) -> Option<usize> {
         let mut at = 0;
         while at < line.len() {
             if self.in_code() {
@@ -640,7 +688,7 @@ impl<'a> Scanner<'a> {
                     continue;
                 }
             }
-            at += self.step(line, at).0;
+            at += self.step(rules, line, at).0;
         }
         None
     }
@@ -648,13 +696,17 @@ impl<'a> Scanner<'a> {
     /// Reads from byte `at` of `text`. Returns how many bytes it read and,
     /// when they are a plain code character (not part of a quote or a
     /// comment), that character.
-    fn step(&mut self, text: &str, at: usize) -> (usize, Option<char>) {
+    pub(crate) fn step(
+        &mut self,
+        rules: &SqlScanRules,
+        text: &str,
+        at: usize,
+    ) -> (usize, Option<char>) {
         let rest = &text[at..];
         let Some(ch) = rest.chars().next() else {
             return (0, None);
         };
         let len = ch.len_utf8();
-        let rules = self.rules;
         match &mut self.state {
             ScanState::Code => {
                 if rest.starts_with("--")
@@ -767,13 +819,13 @@ fn executable_comment(text: &str) -> Option<&'static str> {
 
 /// Whether `text` holds nothing to run: only whitespace and comments.
 pub(crate) fn is_only_comments(text: &str, rules: &SqlScanRules) -> bool {
-    let mut scanner = Scanner::new(rules);
+    let mut scanner = Scanner::default();
     let mut at = 0;
     while at < text.len() {
         if scanner.in_code() && executable_comment(&text[at..]).is_some() {
             return false;
         }
-        let (len, code) = scanner.step(text, at);
+        let (len, code) = scanner.step(rules, text, at);
         let blank = scanner.in_comment() || scanner.in_code();
         if !blank || code.is_some_and(|ch| !ch.is_whitespace()) {
             return false;

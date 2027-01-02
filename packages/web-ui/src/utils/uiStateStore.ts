@@ -47,6 +47,10 @@ export const UI_STATE_KEYS = {
         parseLegacy: parseWidth,
         firstPaintCache: true,
     },
+    valuePanelWidth: {
+        key: 'tabularis_value_panel_width',
+        parseLegacy: parseWidth,
+    },
     lastSeenVersion: {
         key: 'tabularis_last_seen_version',
         parseLegacy: (raw: string) => (raw ? raw : undefined),
@@ -83,6 +87,12 @@ export const UI_STATE_KEYS = {
     // Height of the SQL editor above the results panel, in pixels.
     editorPanelHeight: {
         key: 'tabularis:editor-panel-height',
+        parseLegacy: (): undefined => undefined,
+        firstPaintCache: true,
+    },
+    // Grid or list layout of the connections page (see utils/connectionsViewMode).
+    connectionsViewMode: {
+        key: 'tabularis:connections-view-mode',
         parseLegacy: (): undefined => undefined,
         firstPaintCache: true,
     },

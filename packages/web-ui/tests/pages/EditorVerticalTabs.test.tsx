@@ -50,6 +50,12 @@ vi.mock('@/hooks/useDatabase', () => ({
 }));
 vi.mock('@/hooks/useDrivers', () => ({useDrivers: () => ({allDrivers: []})}));
 vi.mock('@/hooks/useSettings', () => ({useSettings: () => ({settings: mocks.settings})}));
+vi.mock('@/hooks/useOverlayTitleBar', () => ({
+    useOverlayTitleBar: () => ({
+        enabled: mocks.settings.overlayTitleBar === true,
+        items: ['connection', 'database', 'schema'],
+    }),
+}));
 vi.mock('@/hooks/useConnectionLayoutContext', () => ({
     useConnectionLayoutContext: () => ({explorerConnectionId: null}),
 }));
@@ -212,6 +218,18 @@ describe('Editor vertical tab layout (#1646)', () => {
         expect(tabEl('First').className).toContain('w-full');
     });
 
+    it('shows the path of the active tab in both layouts with the merged title bar', () => {
+        const path = 'Test › testdb › public';
+        const {rerender} = render(<Harness key="off" initialTabs={tabs} />);
+        expect(screen.queryByTitle(path)).toBeNull();
+        mocks.settings = {...mocks.settings, overlayTitleBar: true};
+        rerender(<Harness key="horizontal" initialTabs={tabs} />);
+        expect(tabEl('First').parentElement).toContainElement(screen.getByTitle(path));
+        mocks.settings = {...mocks.settings, tabLayout: 'vertical'};
+        rerender(<Harness key="vertical" initialTabs={tabs} />);
+        expect(tabEl('First').parentElement).not.toContainElement(screen.getByTitle(path));
+    });
+
     it('reorders along the vertical axis in vertical mode', () => {
         mocks.settings = {...mocks.settings, tabLayout: 'vertical'};
         render(<Harness initialTabs={tabs} />);
@@ -223,5 +241,41 @@ describe('Editor vertical tab layout (#1646)', () => {
         render(<Harness initialTabs={tabs} />);
         dragFirstOntoLast();
         expect(mocks.reorderTab).toHaveBeenCalledWith('first', 2);
+    });
+});
+
+describe('Editor result toolbar position', () => {
+    const resultTab = baseTab({
+        activeTable: 'users',
+        pkColumns: ['id'],
+        result: {
+            columns: ['id'],
+            rows: [[1]],
+            affected_rows: 0,
+            pagination: {page: 1, page_size: 100, total_rows: 1, has_more: false},
+        },
+    });
+    const pagination = () => screen.getByTitle('pagination.nextPage').closest('.\\@container');
+    const rowTools = () => screen.getByTitle('editor.newRow').closest('.\\@container');
+
+    beforeEach(() => {
+        mocks.settings = {resultPageSize: 100, csvIncludeHeaders: true};
+    });
+
+    it.each([undefined, 'top', 'sideways'])('stays above the grid for %s', (position) => {
+        mocks.settings = {...mocks.settings, resultToolbarPosition: position};
+        render(<Harness initialTabs={[resultTab]} />);
+        for (const bar of [pagination(), rowTools()]) {
+            expect(bar).toHaveClass('border-b');
+            expect(bar?.className).not.toMatch(/\border-\d/);
+        }
+    });
+
+    it('moves both toolbars below the grid, pagination last', () => {
+        mocks.settings = {...mocks.settings, resultToolbarPosition: 'bottom'};
+        render(<Harness initialTabs={[resultTab]} />);
+        expect(rowTools()).toHaveClass('order-1', 'border-t');
+        expect(pagination()).toHaveClass('order-2', 'border-t');
+        expect(pagination()).not.toHaveClass('border-b');
     });
 });
