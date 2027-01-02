@@ -9,7 +9,8 @@ const COLLAPSE_THRESHOLD = 100;
 /** Coalesces writes while the handle is being dragged. */
 const PERSIST_DEBOUNCE_MS = 300;
 
-export const useSidebarResize = (onCollapse?: () => void) => {
+/** `railWidth`: width in px of the primary sidebar to the left of the resized one. */
+export const useSidebarResize = (onCollapse?: () => void, railWidth = 64) => {
     const [storedWidth, setSidebarWidth] = useUiState(UI_STATE_KEYS.sidebarWidth, DEFAULT_WIDTH, {
         debounceMs: PERSIST_DEBOUNCE_MS,
     });
@@ -32,7 +33,7 @@ export const useSidebarResize = (onCollapse?: () => void) => {
 
             const handleResize = (e: MouseEvent) => {
                 if (!isDragging.current) return;
-                const newWidth = e.clientX - 64; // Subtract primary sidebar width (w-16 = 64px)
+                const newWidth = e.clientX - railWidth;
 
                 // Auto-collapse when dragged below threshold
                 if (newWidth < COLLAPSE_THRESHOLD && onCollapseRef.current) {
@@ -59,7 +60,7 @@ export const useSidebarResize = (onCollapse?: () => void) => {
             document.addEventListener('mousemove', handleResize);
             document.addEventListener('mouseup', stopResize);
         },
-        [setSidebarWidth],
+        [setSidebarWidth, railWidth],
     );
 
     return {sidebarWidth, startResize};

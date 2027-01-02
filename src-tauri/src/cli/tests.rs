@@ -10,6 +10,24 @@ fn web_args(args: &Args) -> &WebArgs {
 }
 
 #[test]
+fn parses_connections_and_capabilities_subcommands() {
+    let args = Args::try_parse_from(["tabularis", "connections"]).unwrap();
+    assert!(matches!(args.command, Some(Command::Connections(_))));
+
+    let args = Args::try_parse_from(["tabularis", "capabilities", "Sales staging"]).unwrap();
+    match args.command.as_ref() {
+        Some(Command::Capabilities(cap)) => assert_eq!(cap.connection, "Sales staging"),
+        _ => panic!("expected the capabilities subcommand"),
+    }
+
+    // `ls` is a convenience alias for `connections`.
+    let args = Args::try_parse_from(["tabularis", "ls"]).unwrap();
+    assert!(matches!(args.command, Some(Command::Connections(_))));
+
+    assert!(Args::try_parse_from(["tabularis", "capabilities"]).is_err());
+}
+
+#[test]
 fn parses_desktop_defaults() {
     let args = Args::try_parse_from(["tabularis"]).expect("defaults should parse");
 

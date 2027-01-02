@@ -81,6 +81,26 @@ describe('notebookTransfer', () => {
         expect(readInputFile).toHaveBeenCalledWith('opaque-browser-file');
     });
 
+    it('closes the plan of an imported cell that names its own connection', async () => {
+        const cell = {type: 'sql', content: 'SELECT 1', isQueryPlanVisible: true};
+        const file = {
+            version: 2,
+            title: 'Imported',
+            createdAt: '2026-08-22T00:00:00Z',
+            cells: [cell, {...cell, connectionId: 'warehouse'}],
+        };
+        const imported = await chooseNotebookImport(
+            platformFixture({
+                chooseInputFile: vi.fn().mockResolvedValue({name: 'a', reference: 'a'}),
+                readInputFile: vi
+                    .fn()
+                    .mockResolvedValue(new TextEncoder().encode(JSON.stringify(file))),
+            }),
+        );
+        expect(imported?.state.cells.map((c) => c.isQueryPlanVisible)).toEqual([true, undefined]);
+        expect(imported?.state.cells[1].connectionId).toBe('warehouse');
+    });
+
     it('exports notebook JSON through the platform download adapter', async () => {
         const downloadFile = vi.fn().mockResolvedValue(true);
 

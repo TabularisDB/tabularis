@@ -69,6 +69,35 @@ fn editor_minimap_survives_partial_updates_and_config_reload() {
 }
 
 #[test]
+fn cli_allowed_connections_survives_partial_updates_and_config_reload() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path());
+
+    save_config(
+        &runtime,
+        serde_json::from_value(serde_json::json!({"cliAllowedConnections": ["stage-1"]})).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        load_config(&runtime).cli_allowed_connections,
+        Some(vec!["stage-1".to_string()])
+    );
+
+    // Revocation sends Some([]); merge_fields! must persist an empty list too.
+    save_config(
+        &runtime,
+        serde_json::from_value(serde_json::json!({"cliAllowedConnections": []})).unwrap(),
+    )
+    .unwrap();
+    let reloaded = load_config(&runtime);
+    assert_eq!(reloaded.cli_allowed_connections, Some(vec![]));
+    assert_eq!(
+        serde_json::to_value(reloaded).unwrap()["cliAllowedConnections"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
 fn interface_scale_survives_partial_updates_and_config_reload() {
     let temp = tempfile::tempdir().unwrap();
     let runtime = runtime(temp.path());
@@ -628,4 +657,31 @@ fn set_last_active_connection_for_desktop_rejects_malformed_config() {
 
     assert!(result.is_err());
     assert_eq!(std::fs::read_to_string(&config_path).unwrap(), malformed);
+}
+
+#[test]
+fn set_cli_connection_access_updates_one_id_atomically() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path());
+
+    let granted = set_cli_connection_access(&runtime, "prod-1", true).unwrap();
+    assert_eq!(granted, vec!["prod-1".to_string()]);
+    assert_eq!(
+        load_config(&runtime).cli_allowed_connections,
+        Some(vec!["prod-1".to_string()])
+    );
+
+    let granted = set_cli_connection_access(&runtime, "stage-1", true).unwrap();
+    assert_eq!(granted, vec!["prod-1".to_string(), "stage-1".to_string()]);
+
+    let revoked = set_cli_connection_access(&runtime, "prod-1", false).unwrap();
+    assert_eq!(revoked, vec!["stage-1".to_string()]);
+    assert_eq!(
+        load_config(&runtime).cli_allowed_connections,
+        Some(vec!["stage-1".to_string()])
+    );
+
+    // Granting an existing id again does not duplicate it.
+    let unchanged = set_cli_connection_access(&runtime, "stage-1", true).unwrap();
+    assert_eq!(unchanged, vec!["stage-1".to_string()]);
 }

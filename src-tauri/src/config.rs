@@ -260,6 +260,12 @@ pub struct AppConfig {
     /// Controls native window decorations. Automatic hides them for recognized
     /// tiling window managers and keeps them on other desktop environments.
     pub window_decorations: Option<WindowDecorationsMode>,
+    /// macOS only: draw the app's own content behind the window buttons instead
+    /// of below a separate title bar. Default: false.
+    pub overlay_title_bar: Option<bool>,
+    /// What the merged title bar shows (`logo`, `connection`, `database`, `schema`,
+    /// `table`). Default: everything.
+    pub title_bar_items: Option<Vec<String>>,
     /// IANA timezone name (e.g. `Asia/Tokyo`) used to render timestamps in the
     /// UI and exports. `None` or `"auto"` follows the OS local timezone.
     pub display_timezone: Option<String>,
@@ -301,6 +307,12 @@ pub struct AppConfig {
     /// Opt-in list used when `mcp_disabled_default` is `true`: only listed
     /// connections are exposed and allowed in MCP.
     pub mcp_allowed_connections: Option<Vec<String>>,
+
+    // ----- CLI Connection Access -----
+    /// Connection ids the local CLI may use. CLI access is opt-in per
+    /// connection and is independent of MCP access. Missing or empty means
+    /// every connection is hidden from the CLI. Default: no connections.
+    pub cli_allowed_connections: Option<Vec<String>>,
 
     // ----- MCP Approval Gate -----
     /// `"off"` | `"writes_only"` | `"all"`. Default: `"writes_only"`.
@@ -557,6 +569,18 @@ pub fn is_connection_mcp_enabled(config: &AppConfig, connection_id: &str) -> boo
             .map(|v| v.iter().any(|s| s == connection_id))
             .unwrap_or(false)
     }
+}
+
+/// True when `connection_id` is enabled for the local CLI.
+///
+/// Unlike MCP access there is no default-allow mode: CLI access is opt-in per
+/// connection, so an absent list means no connection is visible.
+pub fn is_connection_cli_enabled(config: &AppConfig, connection_id: &str) -> bool {
+    config
+        .cli_allowed_connections
+        .as_ref()
+        .map(|v| v.iter().any(|s| s == connection_id))
+        .unwrap_or(false)
 }
 
 /// Composes the config-storage key for per-connection schema selection/
@@ -1092,6 +1116,38 @@ mod tests {
         assert!(is_connection_mcp_enabled(&config, "staging"));
         assert!(!is_connection_mcp_enabled(&config, "prod"));
         assert!(!is_connection_mcp_enabled(&config, "other"));
+    }
+
+    #[test]
+    fn is_connection_cli_enabled_is_off_by_default() {
+        let config = AppConfig::default();
+        assert!(!is_connection_cli_enabled(&config, "c1"));
+    }
+
+    #[test]
+    fn is_connection_cli_enabled_requires_exact_allow_listed_id() {
+        let mut config = AppConfig::default();
+        config.cli_allowed_connections = Some(vec!["staging".into()]);
+        assert!(is_connection_cli_enabled(&config, "staging"));
+        assert!(!is_connection_cli_enabled(&config, "prod"));
+        assert!(!is_connection_cli_enabled(&config, "staging "));
+    }
+
+    #[test]
+    fn cli_allowed_connections_round_trips_through_config_json() {
+        let mut config = AppConfig::default();
+        config.cli_allowed_connections = Some(vec!["staging".into()]);
+        let json = serde_json::to_value(&config).unwrap();
+        assert_eq!(
+            json["cliAllowedConnections"],
+            serde_json::json!(["staging"])
+        );
+        assert_eq!(
+            serde_json::from_value::<AppConfig>(json)
+                .unwrap()
+                .cli_allowed_connections,
+            Some(vec!["staging".to_string()])
+        );
     }
 
     #[test]

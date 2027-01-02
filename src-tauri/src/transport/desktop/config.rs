@@ -2,6 +2,7 @@ use crate::config::*;
 use std::fs;
 use std::path::PathBuf;
 use tauri::AppHandle;
+use tauri::Emitter;
 use tauri::Manager;
 
 pub fn get_config_dir<R: tauri::Runtime>(_app: &AppHandle<R>) -> Option<PathBuf> {
@@ -39,6 +40,10 @@ pub fn save_config(app: AppHandle, config: AppConfig) -> Result<(), String> {
     let requested_ping_interval = config.ping_interval;
     let window_decorations_changed = config.window_decorations.is_some()
         && config.window_decorations != previous.window_decorations;
+    let overlay_title_bar_changed = config.overlay_title_bar.is_some()
+        && config.overlay_title_bar != previous.overlay_title_bar;
+    let title_bar_items_changed =
+        config.title_bar_items.is_some() && config.title_bar_items != previous.title_bar_items;
     let saved = crate::application::persistence::save_config(&runtime, config)?;
 
     if window_decorations_changed {
@@ -46,6 +51,23 @@ pub fn save_config(app: AppHandle, config: AppConfig) -> Result<(), String> {
             &app,
             saved.window_decorations.as_ref(),
         );
+    }
+    if overlay_title_bar_changed {
+        crate::transport::desktop::window_decorations::apply_title_bar(
+            app.webview_windows().into_values(),
+            &saved,
+        );
+    } else if window_decorations_changed {
+        crate::transport::desktop::window_decorations::merge_title_bar_if_enabled(
+            app.webview_windows().into_values(),
+            &saved,
+        );
+    }
+    if window_decorations_changed || overlay_title_bar_changed || title_bar_items_changed {
+        // The other windows have loaded their settings already.
+        if let Err(error) = app.emit("tabularis://title-bar-changed", ()) {
+            log::warn!("Failed to announce the title bar change: {}", error);
+        }
     }
     if requested_ping_interval.is_some() && saved.ping_interval != previous.ping_interval {
         let interval = saved
@@ -57,6 +79,19 @@ pub fn save_config(app: AppHandle, config: AppConfig) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn set_cli_connection_access(
+    app: AppHandle,
+    connection_id: String,
+    allowed: bool,
+) -> Result<Vec<String>, String> {
+    crate::application::persistence::set_cli_connection_access(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        &connection_id,
+        allowed,
+    )
 }
 
 #[tauri::command]

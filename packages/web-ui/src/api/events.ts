@@ -109,6 +109,8 @@ export interface EventMap {
     >;
     'tabularis://plugin-activated': EventDefinition<{pluginId: string}, 'database'>;
     'tabularis://ai-providers-changed': EventDefinition<null, 'session'>;
+    /** Desktop-only: another window may have changed the title bar settings. */
+    'tabularis://title-bar-changed': EventDefinition<null, 'session'>;
     'tabularis://plugin-installed': EventDefinition<{slug: string}, 'session'>;
     /** Desktop-only: files are waiting in `consume_pending_data_files`. */
     'tabularis://open-data-files': EventDefinition<null, 'local-admin'>;
@@ -171,6 +173,7 @@ export const EVENT_AUTHORIZATION = {
     'connection-metadata-invalidated': 'database',
     'tabularis://plugin-activated': 'database',
     'tabularis://ai-providers-changed': 'session',
+    'tabularis://title-bar-changed': 'session',
     'tabularis://plugin-installed': 'session',
     'tabularis://open-data-files': 'local-admin',
     'tabularis://editor-requests': 'local-admin',

@@ -7,11 +7,17 @@ import {
     recordNotebookRunInputs,
     type NotebookRunContext,
 } from '@/utils/notebookFreshness';
+import {createConnectionTarget} from '@/utils/notebookCellConnection';
 import {resolveParams} from '@/utils/notebookParams';
 import {extractCellReferences} from '@/utils/notebookVariables';
 import {restoreFromHistory} from '@/utils/notebookHistory';
 
-const context: NotebookRunContext = {connectionId: 'db', dialectFingerprint: '[]', limit: 100};
+const context: NotebookRunContext = {
+    connectionId: 'db',
+    settings: '[]',
+    dialectFingerprint: '[]',
+    limit: 100,
+};
 
 function sql(id: string, content: string, extra?: Partial<NotebookCell>): NotebookCell {
     return {id, type: 'sql', content, ...extra};
@@ -45,12 +51,17 @@ function run(notebook: Notebook, index: number, runContext = context): QueryResu
     return result;
 }
 
-function outdated(notebook: Notebook, runContext = context) {
+function outdated(
+    notebook: Notebook,
+    runContext: NotebookRunContext | ((cell: NotebookCell) => NotebookRunContext) = context,
+) {
     return findOutdatedNotebookResults({
         cells: notebook.cells,
         params: notebook.params,
-        fallbackSchema: notebook.schema,
-        context: runContext,
+        contextFor: (cell) => ({
+            fallbackSchema: notebook.schema,
+            ...(typeof runContext === 'function' ? runContext(cell) : runContext),
+        }),
     });
 }
 
@@ -100,11 +111,73 @@ describe('findOutdatedNotebookResults', () => {
         const all = new Set(['source', 'consumer']);
         expect(outdated({...notebook, schema: 'archive'})).toEqual(all);
         expect(outdated(notebook, {...context, connectionId: 'other'})).toEqual(all);
+        expect(outdated(notebook, {...context, settings: '[["host","new"]]'})).toEqual(all);
         expect(outdated(notebook, {...context, dialectFingerprint: '["mysql"]'})).toEqual(all);
         expect(outdated(notebook, {...context, limit: 10})).toEqual(all);
 
         notebook.cells[0] = {...notebook.cells[0], content: 'SELECT 2'};
         expect(outdated(notebook)).toEqual(all);
+    });
+
+    it('compares each cell with its own connection, dialect and schema', () => {
+        const beta: NotebookRunContext = {
+            ...context,
+            connectionId: 'beta',
+            dialectFingerprint: '["mysql"]',
+            fallbackSchema: 'b',
+        };
+        const notebook: Notebook = {
+            params: [],
+            cells: [
+                sql('source', 'SELECT 1'),
+                sql('remote', 'SELECT * FROM {{cell_1}}', {connectionId: 'beta', schema: 'b'}),
+                sql('independent', 'SELECT 1'),
+            ],
+        };
+        run(notebook, 0);
+        run(notebook, 1, beta);
+        run(notebook, 2);
+        // The schema came from the connection, not from the cell.
+        notebook.cells[1] = {...notebook.cells[1], schema: undefined};
+        const own = (cell: NotebookCell) => (cell.connectionId === 'beta' ? beta : context);
+        expect(outdated(notebook, own)).toEqual(new Set());
+
+        for (const change of [
+            {settings: '[["host","new"]]'},
+            {dialectFingerprint: '["sqlite"]'},
+            {fallbackSchema: 'other'},
+        ]) {
+            expect(
+                outdated(notebook, (cell) =>
+                    cell.connectionId === 'beta' ? {...beta, ...change} : context,
+                ),
+            ).toEqual(new Set(['remote']));
+        }
+
+        // A switch of the source also makes its consumer on Beta outdated.
+        notebook.cells[0] = {...notebook.cells[0], connectionId: 'beta'};
+        expect(outdated(notebook, own)).toEqual(new Set(['source', 'remote']));
+    });
+
+    it('keeps a result current when its connection closes, until its inputs change', () => {
+        const beta: NotebookRunContext = {
+            ...context,
+            connectionId: 'beta',
+            dialectFingerprint: '["mysql"]',
+            fallbackSchema: 'b',
+        };
+        const closed: NotebookRunContext = {...context, connectionId: 'beta', unavailable: true};
+        const notebook: Notebook = {
+            params: [{name: 'n', value: '1'}],
+            schema: 'b',
+            cells: [sql('remote', 'SELECT @n')],
+        };
+        run(notebook, 0, beta);
+        expect(outdated(notebook, closed)).toEqual(new Set());
+
+        const remote = new Set(['remote']);
+        expect(outdated(notebook, {...closed, connectionId: 'other'})).toEqual(remote);
+        expect(outdated({...notebook, params: [{name: 'n', value: '2'}]}, closed)).toEqual(remote);
     });
 
     it('invalidates a consumer when its input is rerun, moved or deleted', () => {
@@ -269,9 +342,12 @@ describe('findOutdatedNotebookResults', () => {
 describe('notebookRunContext', () => {
     it('uses the configured row limit, or 100 when it is not a positive number', () => {
         const base = {
-            connectionId: 'db',
-            syntax: {dialect: 'postgres'} as Parameters<typeof notebookRunContext>[0]['syntax'],
-            variableOptions: {},
+            target: createConnectionTarget({
+                connectionId: 'db',
+                driver: 'postgres',
+                capabilities: null,
+            }),
+            settings: '[]',
         };
         expect(notebookRunContext({...base, resultPageSize: 25.7}).limit).toBe(25);
         expect(notebookRunContext({...base, resultPageSize: 0}).limit).toBe(100);

@@ -136,7 +136,8 @@ interface ButtonGroupOption<T> {
 }
 
 interface SettingButtonGroupProps<T extends string | number> {
-    value: T;
+    /** The chosen option, or all chosen ones where several can be on at once. */
+    value: T | readonly T[];
     onChange: (value: T) => void;
     options: Array<ButtonGroupOption<T>>;
     mono?: boolean;
@@ -148,18 +149,20 @@ export function SettingButtonGroup<T extends string | number>({
     options,
     mono,
 }: SettingButtonGroupProps<T>) {
+    const isSelected = (option: T) =>
+        Array.isArray(value) ? value.includes(option) : value === option;
     return (
         <div className="flex gap-2">
             {options.map((opt) => (
                 <button
                     key={String(opt.value)}
                     type="button"
-                    aria-pressed={value === opt.value}
+                    aria-pressed={isSelected(opt.value)}
                     onClick={() => onChange(opt.value)}
                     className={clsx(
                         'px-4 py-2 rounded-lg text-sm font-medium transition-all border focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
                         mono && 'font-mono',
-                        value === opt.value
+                        isSelected(opt.value)
                             ? 'bg-accent-primary border-accent-primary text-inverse shadow-lg shadow-accent-primary/20'
                             : 'bg-base border-default text-muted hover:border-strong hover:text-primary',
                     )}

@@ -11,6 +11,7 @@ import {
     getFontCSS,
 } from '@/utils/settings';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
+import {detectPlatformEnvironment} from '@/platform/environment';
 import {resolveAutoLanguage} from '@/i18n/language';
 import {useTheme} from '@/hooks/useTheme';
 
@@ -52,6 +53,7 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
     const themeFontFamily = currentTheme.typography.fontFamily.base;
     const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
     const [isLoading, setIsLoading] = useState(true);
+    const [settingsLoaded, setSettingsLoaded] = useState(false);
     const [languageState, setLanguageState] = useState<LanguageState>({
         language: null,
         ready: false,
@@ -200,6 +202,13 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
                         finalSettings.erDiagramDefaultLayout =
                             DEFAULT_SETTINGS.erDiagramDefaultLayout;
                     }
+
+                    // A missing Rust Option serializes as null; normalize it so
+                    // the settings array is always iterable.
+                    if (!Array.isArray(finalSettings.cliAllowedConnections)) {
+                        finalSettings.cliAllowedConnections =
+                            DEFAULT_SETTINGS.cliAllowedConnections;
+                    }
                 }
 
                 const languageAlreadyApplied = isLanguageApplied(finalSettings.language);
@@ -208,6 +217,7 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
                     requestedLanguageRef.current = finalSettings.language;
                 }
 
+                setSettingsLoaded(true);
                 setSettings(finalSettings);
                 // Discovery can perform network requests. Publish persisted settings first,
                 // and never overwrite a selection made while discovery was in flight.
@@ -317,6 +327,39 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
             cleanup?.();
         };
     }, [client]);
+
+    // The backend restyles the title bar of every window, so each page has to follow.
+    useEffect(() => {
+        if (isLoading || detectPlatformEnvironment() !== 'tauri') return;
+        let latestRefresh = 0;
+        const refresh = () => {
+            const current = ++latestRefresh;
+            return client
+                .call('get_config', undefined)
+                .then(({windowDecorations, overlayTitleBar, titleBarItems}) => {
+                    if (current !== latestRefresh) return; // a newer read is on its way
+                    setSettings((prev) => ({
+                        ...prev,
+                        windowDecorations,
+                        overlayTitleBar,
+                        titleBarItems,
+                    }));
+                })
+                .catch((error: unknown) =>
+                    console.error('Failed to refresh title bar settings:', error),
+                );
+        };
+        const subscription = client.subscribe('tabularis://title-bar-changed', refresh);
+        // Read once more: a change since the startup read had no listener here yet.
+        subscription
+            .then(refresh)
+            .catch((error: unknown) =>
+                console.warn('Failed to subscribe to tabularis://title-bar-changed:', error),
+            );
+        return () => {
+            subscription.then((unsubscribe) => unsubscribe()).catch(() => {});
+        };
+    }, [client, isLoading]);
 
     // Update i18n when language changes
     useEffect(() => {
@@ -484,6 +527,7 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
                 updateSetting,
                 updateSettings,
                 isLoading,
+                settingsLoaded,
                 isLanguageReady,
                 isLanguageSettled,
             }}
