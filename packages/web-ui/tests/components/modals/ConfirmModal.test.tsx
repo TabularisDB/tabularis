@@ -68,6 +68,38 @@ describe('ConfirmModal', () => {
         expect(mockOnConfirm).toHaveBeenCalledTimes(1);
     });
 
+    it('gives a queued confirmation a full countdown without closing the dialog', () => {
+        const {rerender} = renderModal({confirmDelaySeconds: 3, confirmationId: 0});
+        act(() => {
+            vi.advanceTimersByTime(3500);
+        });
+        expect(screen.getByRole('button', {name: 'Run anyway'})).not.toBeDisabled();
+        const dialog = screen.getByRole('dialog');
+
+        rerender(
+            <ConfirmModal
+                isOpen
+                onClose={mockOnClose}
+                onConfirm={mockOnConfirm}
+                title="Next confirmation"
+                message="This is also destructive"
+                confirmLabel="Run anyway"
+                confirmDelaySeconds={3}
+                confirmationId={1}
+            />,
+        );
+        expect(screen.getByRole('dialog')).toBe(dialog);
+        expect(screen.getByRole('button', {name: 'Run anyway (3)'})).toBeDisabled();
+        act(() => {
+            vi.advanceTimersByTime(999);
+        });
+        expect(screen.getByRole('button', {name: 'Run anyway (3)'})).toBeDisabled();
+        act(() => {
+            vi.advanceTimersByTime(2001);
+        });
+        expect(screen.getByRole('button', {name: 'Run anyway'})).not.toBeDisabled();
+    });
+
     it('restarts the countdown each time the modal reopens', () => {
         const {rerender} = renderModal({confirmDelaySeconds: 3});
 

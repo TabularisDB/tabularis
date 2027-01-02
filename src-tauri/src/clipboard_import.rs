@@ -1,5 +1,6 @@
 use crate::application::import_row_modes::{self, Batch, RowMode};
 use crate::drivers::common::quote_identifier;
+use crate::drivers::driver_trait::SqlDialect;
 use crate::drivers::sql_syntax::{quote_string_literal, BooleanLiterals, LiteralStyle, SqlSyntax};
 use crate::models::TableColumn;
 use crate::{drivers::driver_trait::DatabaseDriver, models::ColumnDefinition};
@@ -308,6 +309,31 @@ pub async fn import_with_runtime(
     if req.create_table {
         match req.if_exists {
             IfExistsStrategy::Replace => {
+                match replace_strategy(drv.as_ref(), &params, schema_ref).await {
+                    ReplaceStrategy::Transaction => {
+                        return replace_in_transaction(
+                            drv.as_ref(),
+                            &params,
+                            &req,
+                            schema_ref,
+                            &tbl_ref,
+                            quote,
+                        )
+                        .await;
+                    }
+                    ReplaceStrategy::Rename => {
+                        return replace_by_rename(
+                            drv.as_ref(),
+                            &params,
+                            &req,
+                            schema_ref,
+                            &tbl_ref,
+                            quote,
+                        )
+                        .await;
+                    }
+                    ReplaceStrategy::DropFirst => {}
+                }
                 let drop_sql = format!("DROP TABLE IF EXISTS {}", tbl_ref);
                 drv.execute_query(&params, &drop_sql, None, 1, schema_ref)
                     .await
@@ -329,10 +355,8 @@ pub async fn import_with_runtime(
             IfExistsStrategy::Fail => {}
         }
 
-        let stmts = drv
-            .get_create_table_sql(&req.table_name, req.columns.clone(), schema_ref)
-            .await
-            .map_err(|e| format!("Failed to generate CREATE TABLE SQL: {e}"))?;
+        let stmts =
+            create_table_statements(drv.as_ref(), &req, &req.table_name, schema_ref).await?;
 
         for stmt in &stmts {
             drv.execute_query(&params, stmt, None, 1, schema_ref)
@@ -357,6 +381,150 @@ pub async fn import_with_runtime(
         table_created,
     )
     .await
+}
+
+/// How "Drop and recreate" swaps the existing table for the imported one.
+enum ReplaceStrategy {
+    /// `DROP`, `CREATE` and the rows in one transaction.
+    Transaction,
+    /// The rows go into a new table, which then takes the old one's name.
+    Rename,
+    /// The old table is dropped first, so a failed import loses it.
+    DropFirst,
+}
+
+async fn replace_strategy(
+    drv: &dyn DatabaseDriver,
+    params: &crate::models::ConnectionParams,
+    schema_ref: Option<&str>,
+) -> ReplaceStrategy {
+    let manifest = drv.manifest();
+    // MySQL commits before and after every DDL statement.
+    if manifest.id == "mysql" {
+        return ReplaceStrategy::Rename;
+    }
+    let transactional_ddl = matches!(
+        manifest.capabilities.sql_dialect,
+        Some(SqlDialect::Sqlite | SqlDialect::Postgres)
+    );
+    // An empty transaction tells whether a plugin can keep one open.
+    if transactional_ddl
+        && drv
+            .execute_in_transaction(params, &[], schema_ref)
+            .await
+            .is_ok()
+    {
+        return ReplaceStrategy::Transaction;
+    }
+    ReplaceStrategy::DropFirst
+}
+
+fn replaced(rows_inserted: usize) -> ClipboardImportResult {
+    ClipboardImportResult {
+        rows_inserted,
+        rows_updated: 0,
+        rows_skipped: 0,
+        table_created: true,
+    }
+}
+
+async fn replace_in_transaction(
+    drv: &dyn DatabaseDriver,
+    params: &crate::models::ConnectionParams,
+    req: &ClipboardImportRequest,
+    schema_ref: Option<&str>,
+    tbl_ref: &str,
+    quote: &str,
+) -> Result<ClipboardImportResult, String> {
+    let mut statements = vec![format!("DROP TABLE IF EXISTS {tbl_ref}")];
+    statements.extend(create_table_statements(drv, req, &req.table_name, schema_ref).await?);
+    let rows = RowWriter::resolve(drv, params, req, schema_ref, tbl_ref, quote, true).await;
+    statements.extend(req.rows.chunks(BATCH_SIZE).map(|chunk| rows.insert(chunk)));
+    drv.execute_in_transaction(params, &statements, schema_ref)
+        .await
+        .map_err(|e| format!("Failed to replace the table: {e}; the existing table was kept"))?;
+    Ok(replaced(req.rows.len()))
+}
+
+async fn replace_by_rename(
+    drv: &dyn DatabaseDriver,
+    params: &crate::models::ConnectionParams,
+    req: &ClipboardImportRequest,
+    schema_ref: Option<&str>,
+    tbl_ref: &str,
+    quote: &str,
+) -> Result<ClipboardImportResult, String> {
+    let id = uuid::Uuid::new_v4().simple();
+    let (new_name, old_name) = (format!("tabularis_new_{id}"), format!("tabularis_old_{id}"));
+    let new_ref = table_ref(&new_name, schema_ref, quote);
+    let old_ref = table_ref(&old_name, schema_ref, quote);
+
+    for sql in create_table_statements(drv, req, &new_name, schema_ref).await? {
+        drv.execute_query(params, &sql, None, 1, schema_ref)
+            .await
+            .map_err(|e| format!("Failed to create table: {e}"))?;
+    }
+    let result = async {
+        let result = insert_rows(drv, params, req, schema_ref, &new_ref, quote, true).await?;
+        swap_tables(drv, params, schema_ref, tbl_ref, &new_ref, &old_ref)
+            .await
+            .map_err(|e| format!("Failed to replace the table: {e}"))?;
+        Ok(result)
+    }
+    .await;
+    if let Err(error) = result {
+        drop_new_table(drv, params, schema_ref, &new_ref).await;
+        return Err(format!("{error}; the existing table was kept"));
+    }
+    result
+}
+
+/// Gives the new table the name of the old one, which is dropped last: a table
+/// that can't be dropped, such as the parent of a foreign key, gets its name back.
+async fn swap_tables(
+    drv: &dyn DatabaseDriver,
+    params: &crate::models::ConnectionParams,
+    schema_ref: Option<&str>,
+    tbl_ref: &str,
+    new_ref: &str,
+    old_ref: &str,
+) -> Result<(), String> {
+    let run = |sql: String| async move {
+        drv.execute_query(params, &sql, None, 1, schema_ref)
+            .await
+            .map(|_| ())
+    };
+    // Only succeeds if there is no table to replace.
+    if run(format!("RENAME TABLE {new_ref} TO {tbl_ref}"))
+        .await
+        .is_ok()
+    {
+        return Ok(());
+    }
+    run(format!(
+        "RENAME TABLE {tbl_ref} TO {old_ref}, {new_ref} TO {tbl_ref}"
+    ))
+    .await?;
+    let Err(error) = run(format!("DROP TABLE {old_ref}")).await else {
+        return Ok(());
+    };
+    run(format!(
+        "RENAME TABLE {tbl_ref} TO {new_ref}, {old_ref} TO {tbl_ref}"
+    ))
+    .await
+    .map_err(|e| format!("{error}; the old table is now {old_ref}: {e}"))?;
+    Err(error)
+}
+
+async fn create_table_statements(
+    drv: &dyn DatabaseDriver,
+    req: &ClipboardImportRequest,
+    table_name: &str,
+    schema_ref: Option<&str>,
+) -> Result<Vec<String>, String> {
+    drv.get_create_table_sql(table_name, req.columns.clone(), schema_ref)
+        .await
+        .map_err(|e| format!("Failed to generate CREATE TABLE SQL: {e}"))
 }
 
 /// Fills the table the import just created, dropping it again if the insert
@@ -425,6 +593,84 @@ async fn add_new_columns(
     Ok(())
 }
 
+const BATCH_SIZE: usize = 500;
+
+/// Writes the rows of an import as `INSERT` statements.
+struct RowWriter<'a> {
+    table: &'a str,
+    columns: String,
+    literal_columns: LiteralColumns,
+    boolean_style: BooleanLiterals,
+    literal_style: LiteralStyle,
+}
+
+impl<'a> RowWriter<'a> {
+    async fn resolve(
+        drv: &dyn DatabaseDriver,
+        params: &crate::models::ConnectionParams,
+        req: &ClipboardImportRequest,
+        schema_ref: Option<&str>,
+        table: &'a str,
+        quote: &str,
+        table_created: bool,
+    ) -> Self {
+        let columns = req
+            .columns
+            .iter()
+            .map(|c| quote_identifier(&c.name, quote))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let syntax = SqlSyntax::resolve(&drv.manifest().capabilities);
+        let literal_columns = if syntax.boolean_literals.is_some() {
+            LiteralColumns {
+                boolean: declared_boolean_columns(req, table_created),
+                bit: Vec::new(),
+            }
+        } else {
+            let existing =
+                existing_mysql_columns(drv, params, req, schema_ref, table_created).await;
+            LiteralColumns {
+                boolean: boolean_literal_columns(
+                    req,
+                    &drv.manifest().id,
+                    table_created,
+                    &existing.tinyint,
+                ),
+                bit: bit_number_columns(req, &existing.bit),
+            }
+        };
+        let boolean_style = syntax.boolean_literals.unwrap_or(BooleanLiterals::Keywords);
+        let literal_style = syntax.string_escape;
+        RowWriter {
+            table,
+            columns,
+            literal_columns,
+            boolean_style,
+            literal_style,
+        }
+    }
+
+    fn insert(&self, rows: &[Vec<Option<String>>]) -> String {
+        let values: Vec<String> = rows
+            .iter()
+            .map(|r| {
+                row_to_values_clause(
+                    r,
+                    &self.literal_columns,
+                    self.boolean_style,
+                    self.literal_style,
+                )
+            })
+            .collect();
+        format!(
+            "INSERT INTO {} ({}) VALUES {}",
+            self.table,
+            self.columns,
+            values.join(", ")
+        )
+    }
+}
+
 async fn insert_rows(
     drv: &dyn DatabaseDriver,
     params: &crate::models::ConnectionParams,
@@ -443,39 +689,20 @@ async fn insert_rows(
         });
     }
 
-    let col_list = req
-        .columns
-        .iter()
-        .map(|c| quote_identifier(&c.name, quote))
-        .collect::<Vec<_>>()
-        .join(", ");
-
-    let syntax = SqlSyntax::resolve(&drv.manifest().capabilities);
-    let literal_columns = if syntax.boolean_literals.is_some() {
-        LiteralColumns {
-            boolean: declared_boolean_columns(req, table_created),
-            bit: Vec::new(),
-        }
-    } else {
-        let existing = existing_mysql_columns(drv, params, req, schema_ref, table_created).await;
-        LiteralColumns {
-            boolean: boolean_literal_columns(
-                req,
-                &drv.manifest().id,
-                table_created,
-                &existing.tinyint,
-            ),
-            bit: bit_number_columns(req, &existing.bit),
-        }
-    };
-    let boolean_style = syntax.boolean_literals.unwrap_or(BooleanLiterals::Keywords);
-    let literal_style = syntax.string_escape;
-    const BATCH_SIZE: usize = 500;
+    let writer =
+        RowWriter::resolve(drv, params, req, schema_ref, tbl_ref, quote, table_created).await;
     if req.row_mode != RowMode::Insert {
         let literals: Vec<Vec<String>> = req
             .rows
             .iter()
-            .map(|r| row_literals(r, &literal_columns, boolean_style, literal_style))
+            .map(|r| {
+                row_literals(
+                    r,
+                    &writer.literal_columns,
+                    writer.boolean_style,
+                    writer.literal_style,
+                )
+            })
             .collect();
         return write_rows_by_key(
             drv, params, req, schema_ref, tbl_ref, quote, &literals, BATCH_SIZE,
@@ -485,18 +712,7 @@ async fn insert_rows(
     let mut rows_inserted = 0;
 
     for chunk in req.rows.chunks(BATCH_SIZE) {
-        let values_clauses: Vec<String> = chunk
-            .iter()
-            .map(|r| row_to_values_clause(r, &literal_columns, boolean_style, literal_style))
-            .collect();
-        let insert_sql = format!(
-            "INSERT INTO {} ({}) VALUES {}",
-            tbl_ref,
-            col_list,
-            values_clauses.join(", ")
-        );
-
-        drv.execute_query(params, &insert_sql, None, 1, schema_ref)
+        drv.execute_query(params, &writer.insert(chunk), None, 1, schema_ref)
             .await
             .map_err(|e| {
                 format!(

@@ -47,7 +47,8 @@ interface QueuedConfirmation {
  * resolves once the user answers. A second dangerous statement submitted while
  * a dialog is already open waits its turn, so neither caller is dropped or
  * left pending. Pass `false` to disable this guard when a higher-priority
- * safety prompt handles the action.
+ * safety prompt handles the action. `dialectOverride` classifies one call in
+ * the dialect of another connection.
  */
 export function useDangerousQueryGuard(enabled = true, dialect?: SqlAnalysisDialect) {
     const [pending, setPending] = useState<PendingDangerousQuery | null>(null);
@@ -92,7 +93,11 @@ export function useDangerousQueryGuard(enabled = true, dialect?: SqlAnalysisDial
     );
 
     const guardQuery = useCallback(
-        (sqlOrQueries: string | string[], signal?: AbortSignal): Promise<boolean> => {
+        (
+            sqlOrQueries: string | string[],
+            signal?: AbortSignal,
+            dialectOverride?: SqlAnalysisDialect,
+        ): Promise<boolean> => {
             if (signal?.aborted) return Promise.resolve(false);
             if (!enabled) return Promise.resolve(true);
 
@@ -101,7 +106,11 @@ export function useDangerousQueryGuard(enabled = true, dialect?: SqlAnalysisDial
             let first: DangerousQueryInfo | null = null;
             let count = 0;
             for (const sql of statements) {
-                const kind = classifyDangerousQuery(sql, dialect);
+                // A null override is a target of unknown dialect, not an absent one.
+                const kind = classifyDangerousQuery(
+                    sql,
+                    dialectOverride === undefined ? dialect : dialectOverride,
+                );
                 if (!kind) continue;
                 count++;
                 if (!first) first = {kind, sql, count: 0};

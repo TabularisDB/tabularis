@@ -28,7 +28,15 @@ export async function chooseNotebookImport(
     const {title, cells, params, stopOnError} = deserializeNotebook(decoder.decode(contents));
     return {
         title,
-        state: {cells, params, stopOnError},
+        state: {
+            // An open plan sends EXPLAIN when it renders. A file must not pick another
+            // open connection and query it before the user has seen the cell.
+            cells: cells.map((cell) =>
+                cell.connectionId ? {...cell, isQueryPlanVisible: undefined} : cell,
+            ),
+            params,
+            stopOnError,
+        },
     };
 }
 
