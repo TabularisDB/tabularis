@@ -110,7 +110,7 @@ export function columnNamesAsJson(columns: string[]): string {
 // the next character from formatting the text (`\*`), so that one is escaped with it.
 function markdownCell(cell: unknown, nullLabel: string = 'null'): string {
     return formatCellValue(cell, nullLabel)
-        .replace(/\\[*_~[\])<&]?|[|`]/g, (match) => match.replace(/./g, '\\$&'))
+        .replace(/\\[*_~[\])<&!]?|[|`]/g, (match) => match.replace(/./g, '\\$&'))
         .replace(/\r\n|[\r\n]/g, '<br>');
 }
 

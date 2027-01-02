@@ -437,7 +437,7 @@ describe('Markdown table parsing', () => {
                 '\\\\server\\_share\\',
                 '`C:\\new`',
                 '^\\*.+\\*$',
-                '\\\\*_a',
+                '\\\\*_a\\![b](c)',
             ],
         ];
         const result = parseClipboardText(rowsToMarkdown(rows, ['a', 'b', 'c', 'd', 'e', 'f']));

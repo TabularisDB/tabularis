@@ -340,7 +340,7 @@ function splitMarkdownRow(line: string): string[] {
     for (let i = 0; i < line.length; i++) {
         const ch = line[i];
         if (ch === '\\' && i + 1 < line.length) {
-            const escapable = cell.endsWith('\\') ? /[\\|`*_~[\])<&]/ : /[\\|`]/;
+            const escapable = cell.endsWith('\\') ? /[\\|`*_~[\])<&!]/ : /[\\|`]/;
             cell += escapable.test(line[i + 1]) ? line[i + 1] : ch + line[i + 1];
             i++;
         } else if (ch === '|') {

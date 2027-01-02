@@ -71,7 +71,8 @@ impl<W: Write> MarkdownSink<W> {
         let mut after_backslash = false;
         for ch in raw.chars() {
             if matches!(ch, '\\' | '|' | '`')
-                || (after_backslash && matches!(ch, '*' | '_' | '~' | '[' | ']' | ')' | '<' | '&'))
+                || (after_backslash
+                    && matches!(ch, '*' | '_' | '~' | '[' | ']' | ')' | '<' | '&' | '!'))
             {
                 escaped.push('\\');
             }
