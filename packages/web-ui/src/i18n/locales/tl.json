@@ -2604,6 +2604,7 @@
     "exportScopeAll": "Lahat ng row",
     "exportScopeLoaded": "Kasalukuyang resulta",
     "exportLoadedRowsWarning": "{{loaded}} lang na na-load na row ang na-export mula sa kabuuang {{total}} row. Mag-page sa resulta o magpatakbo ng mas makitid na query bago mag-export kung kailangan mo ng mas maraming row.",
+    "exportShortenedBlobsWarning": "May malalaking binary value sa file na simula lang ang na-export, kaya hindi kumpleto ang mga ito.",
     "exportLoadedRowsWarningUnknownTotal": "{{loaded}} lang na na-load na row ang na-export. Mas marami ang row ng resulta kaysa sa na-load. Mag-page sa resulta o magpatakbo ng mas makitid na query bago mag-export kung kailangan mo ng mas maraming row.",
     "queryParameters": "Mga Parameter ng Query",
     "formatSql": "I-format ang SQL",

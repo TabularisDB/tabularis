@@ -2546,6 +2546,7 @@
     "exportScopeAll": "所有行",
     "exportScopeLoaded": "当前结果",
     "exportLoadedRowsWarning": "仅导出了总计 {{total}} 行中的 {{loaded}} 行已加载数据。如果需要更多行，请先翻页加载结果或运行范围更窄的查询后再导出。",
+    "exportShortenedBlobsWarning": "文件中较大的二进制值仅导出了开头部分，因此不完整。",
     "exportLoadedRowsWarningUnknownTotal": "仅导出了已加载的 {{loaded}} 行。结果中的行数多于已加载的行数。如果需要更多行，请先翻页加载结果或运行范围更窄的查询后再导出。",
     "queryParameters": "查询参数",
     "formatSql": "格式化 SQL",

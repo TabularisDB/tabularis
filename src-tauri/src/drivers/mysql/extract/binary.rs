@@ -1,12 +1,11 @@
 use sqlx::Row;
 
-use crate::drivers::common::encode_blob;
-
 pub(super) fn extract_binary_or_blob_value(
     row: &sqlx::mysql::MySqlRow,
     index: usize,
     effective_type: &str,
     known_type: Option<&str>,
+    encode: fn(&[u8]) -> String,
 ) -> Option<serde_json::Value> {
     if !effective_type.contains("BLOB") && !effective_type.contains("BINARY") {
         return None;
@@ -23,11 +22,11 @@ pub(super) fn extract_binary_or_blob_value(
                 return Some(serde_json::Value::String(text));
             }
         }
-        return Some(serde_json::Value::String(encode_blob(&value)));
+        return Some(serde_json::Value::String(encode(&value)));
     }
 
     if let Ok(value) = row.try_get::<String, _>(index) {
-        return Some(serde_json::Value::String(encode_blob(value.as_bytes())));
+        return Some(serde_json::Value::String(encode(value.as_bytes())));
     }
 
     None

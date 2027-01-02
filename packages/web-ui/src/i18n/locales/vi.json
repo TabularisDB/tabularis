@@ -2611,6 +2611,7 @@
     "exporting": "Đang xuất...",
     "rowsProcessed": "Số dòng đã xử lý",
     "exportLoadedRowsWarning": "Chỉ xuất {{loaded}} dòng đã tải trên tổng số {{total}} dòng. Nếu cần nhiều dòng hơn, hãy chuyển trang hoặc chạy truy vấn hẹp hơn trước khi xuất.",
+    "exportShortenedBlobsWarning": "Tệp chứa các giá trị nhị phân lớn chỉ được xuất phần đầu, nên chúng không đầy đủ.",
     "exportLoadedRowsWarningUnknownTotal": "Chỉ xuất {{loaded}} dòng đã tải. Kết quả còn nhiều dòng hơn số đã tải. Nếu cần nhiều dòng hơn, hãy chuyển trang hoặc chạy truy vấn hẹp hơn trước khi xuất.",
     "exportLoadedHtml": "Xuất các dòng đã tải ra HTML…",
     "exportLoadedNdjson": "Xuất các dòng đã tải ra NDJSON…",

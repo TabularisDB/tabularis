@@ -2657,6 +2657,7 @@
     "exportScopeAll": "Toutes les lignes",
     "exportScopeLoaded": "Résultats actuels",
     "exportLoadedRowsWarning": "Seules {{loaded}} lignes chargées sur {{total}} lignes au total ont été exportées. Parcourez les pages du résultat ou exécutez une requête plus restrictive avant d'exporter si vous avez besoin de plus de lignes.",
+    "exportShortenedBlobsWarning": "Le fichier contient de grandes valeurs binaires dont seul le début a été exporté ; elles sont donc incomplètes.",
     "exportLoadedRowsWarningUnknownTotal": "Seules {{loaded}} lignes chargées ont été exportées. Le résultat contient plus de lignes que celles chargées. Parcourez les pages du résultat ou exécutez une requête plus restrictive avant d'exporter si vous avez besoin de plus de lignes.",
     "queryParameters": "Paramètres de requête",
     "formatSql": "Formater SQL",
