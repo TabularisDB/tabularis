@@ -2728,6 +2728,7 @@
     "exportScopeAll": "Todas las filas",
     "exportScopeLoaded": "Resultados actuales",
     "exportLoadedRowsWarning": "Solo se exportaron {{loaded}} filas cargadas de {{total}} filas totales. Recorre las páginas del resultado o ejecuta una consulta más específica antes de exportar si necesitas más filas.",
+    "exportShortenedBlobsWarning": "El archivo contiene valores binarios grandes de los que solo se exportó el principio, por lo que están incompletos.",
     "exportLoadedRowsWarningUnknownTotal": "Solo se exportaron {{loaded}} filas cargadas. El resultado tiene más filas de las cargadas. Recorre las páginas del resultado o ejecuta una consulta más específica antes de exportar si necesitas más filas.",
     "queryParameters": "Parámetros de Consulta",
     "formatSql": "Formatear SQL",

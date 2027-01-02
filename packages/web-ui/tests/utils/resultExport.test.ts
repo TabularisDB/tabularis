@@ -373,22 +373,39 @@ describe('resultExport', () => {
         const empty: QueryResult = {columns: ['id'], rows: [], affected_rows: 0};
 
         it('keeps the requested scope when rows are missing from the grid', () => {
-            expect(resolveExportScope(partial, 'all', true)).toBe('all');
-            expect(resolveExportScope(partial, 'loaded', true)).toBe('loaded');
+            expect(resolveExportScope(partial, 'all', true, 'csv', true)).toBe('all');
+            expect(resolveExportScope(partial, 'loaded', true, 'csv', true)).toBe('loaded');
         });
 
         it('writes the grid instead of re-running the query when it is complete', () => {
-            expect(resolveExportScope(result, 'all', true)).toBe('loaded');
-            expect(resolveExportScope(result, 'loaded', true)).toBe('loaded');
+            expect(resolveExportScope(result, 'all', true, 'csv', true)).toBe('loaded');
+            expect(resolveExportScope(result, 'loaded', true, 'csv', true)).toBe('loaded');
         });
 
         it('writes an empty, complete result from the grid to keep its header', () => {
-            expect(resolveExportScope(empty, 'all', true)).toBe('loaded');
+            expect(resolveExportScope(empty, 'all', true, 'csv', true)).toBe('loaded');
         });
 
         it('uses the grid for result sets that cannot be re-run alone', () => {
-            expect(resolveExportScope(partial, 'all', false)).toBe('loaded');
-            expect(resolveExportScope(result, 'all', false)).toBe('loaded');
+            expect(resolveExportScope(partial, 'all', false, 'csv', true)).toBe('loaded');
+            expect(resolveExportScope(result, 'all', false, 'csv', true)).toBe('loaded');
+        });
+
+        it('streams a complete, paged result if the grid has only part of a binary value', () => {
+            const row = [1, 'BLOB:30000:application/octet-stream:AAEC'];
+            const paged = {
+                ...partial,
+                rows: [row],
+                pagination: {...partial.pagination!, total_rows: 1, has_more: false},
+            };
+            expect(resolveExportScope(paged, 'all', true, 'csv', true)).toBe('all');
+            expect(resolveExportScope(paged, 'all', true, 'markdown', true)).toBe('loaded');
+            expect(resolveExportScope(paged, 'all', true, 'sql-insert', true)).toBe('loaded');
+            expect(resolveExportScope(paged, 'all', true, 'csv', false)).toBe('loaded');
+            expect(resolveExportScope(paged, 'all', false, 'csv', true)).toBe('loaded');
+            expect(
+                resolveExportScope({...paged, pagination: undefined}, 'all', true, 'csv', true),
+            ).toBe('loaded');
         });
     });
 

@@ -1,6 +1,6 @@
 import {useState, useCallback} from 'react';
 import {act, render, screen} from '@testing-library/react';
-import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Editor} from '@/pages/Editor';
 import {EditorContext, type EditorContextType} from '@/contexts/EditorContext';
 import {createAutoRefreshSchedule} from '@/utils/autoRefresh';
@@ -8,6 +8,7 @@ import type {Tab, QueryResult} from '@/types/editor';
 
 const mocks = vi.hoisted(() => ({
     connectionId: 'connection-1',
+    driver: 'postgres',
     guard: vi.fn().mockResolvedValue(true),
     noop: vi.fn(),
     location: {state: null, pathname: '/editor', key: 'test'},
@@ -45,7 +46,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 vi.mock('@/hooks/useDatabase', () => ({
     useDatabase: () => ({
         activeConnectionId: mocks.connectionId,
-        activeDriver: 'postgres',
+        activeDriver: mocks.driver,
         activeSchema: 'public',
         activeCapabilities: mocks.capabilities,
         activeDatabaseName: 'test',
@@ -57,7 +58,9 @@ vi.mock('@/hooks/useDatabase', () => ({
         selectedDatabases: [],
     }),
 }));
-vi.mock('@/hooks/useDrivers', () => ({useDrivers: () => ({allDrivers: []})}));
+vi.mock('@/hooks/useDrivers', () => ({
+    useDrivers: () => ({allDrivers: [{id: 'mysql', is_builtin: true}]}),
+}));
 vi.mock('@/hooks/useSettings', () => ({useSettings: () => ({settings: mocks.settings})}));
 vi.mock('@/hooks/useConnectionLayoutContext', () => ({
     useConnectionLayoutContext: () => ({explorerConnectionId: null}),
@@ -92,16 +95,18 @@ vi.mock('@/components/modals/ExportProgressModal', () => ({
         isOpen,
         status,
         errorMessage,
+        warningMessage,
         onCancel,
     }: {
         isOpen: boolean;
         status: string;
         errorMessage?: string;
+        warningMessage?: string;
         onCancel?: () => void;
     }) =>
         isOpen ? (
             <div data-testid="export-modal">
-                {status}: {errorMessage}
+                {status}: {errorMessage} {warningMessage}
                 {onCancel && <button onClick={onCancel}>cancel export</button>}
             </div>
         ) : null,
@@ -431,5 +436,78 @@ describe('A picked export scope', () => {
         });
 
         expect(scopeRadio('All')).toBeChecked();
+    });
+});
+
+// The grid holds the first 3 of 30,000 bytes.
+const previewedBlob = 'BLOB:30000:application/octet-stream:AAEC';
+const blobTab = (result: Partial<QueryResult> = {}): Tab => ({
+    ...consoleTab(),
+    query: 'SELECT id, data FROM files',
+    result: {
+        ...salesResult,
+        columns: ['id', 'data'],
+        rows: [[1, previewedBlob]],
+        ...result,
+    },
+});
+
+describe('Loaded rows with binary values cut to a preview', () => {
+    const warning = 'editor.exportShortenedBlobsWarning';
+
+    beforeEach(() => {
+        mocks.driver = 'mysql';
+        mocks.platform.chooseSaveTarget.mockReset();
+        mocks.platform.chooseSaveTarget.mockResolvedValue({reference: 'result.csv'});
+        mocks.platform.downloadFile.mockClear();
+    });
+    afterEach(() => {
+        mocks.driver = 'postgres';
+    });
+
+    it.each(['CSV', 'JSON', 'NDJSON'])('streams a complete result for %s', async (format) => {
+        await exportTo(format, blobTab());
+
+        expect(streamedQueries()).toEqual(['SELECT id, data FROM files']);
+        expect(writtenFiles()).toEqual([]);
+        expect(screen.getByTestId('export-modal')).not.toHaveTextContent(warning);
+    });
+
+    it('writes the grid when every value is whole', async () => {
+        const whole = 'BLOB:3:application/octet-stream:AAEC';
+        await exportTo('CSV', blobTab({rows: [[1, whole]]}));
+
+        expect(streamedQueries()).toEqual([]);
+        expect(writtenFiles()).toEqual([`id,data\n1,${whole}\n`]);
+        expect(screen.getByTestId('export-modal')).not.toHaveTextContent(warning);
+    });
+
+    it('warns instead of running a statement again that may write', async () => {
+        await exportTo('CSV', blobTab({pagination: undefined}));
+
+        expect(streamedQueries()).toEqual([]);
+        expect(writtenFiles()).toEqual([`id,data\n1,${previewedBlob}\n`]);
+        expect(screen.getByTestId('export-modal')).toHaveTextContent(warning);
+    });
+
+    it('warns when only the current results were asked for', async () => {
+        await openExportMenu(blobTab({pagination: pagedTab().result!.pagination}));
+        await act(async () => {
+            scopeRadio('Loaded').click();
+        });
+        await clickFormat('CSV');
+
+        expect(streamedQueries()).toEqual([]);
+        expect(screen.getByTestId('export-modal')).toHaveTextContent(
+            `editor.exportLoadedRowsWarningUnknownTotal ${warning}`,
+        );
+    });
+
+    it('warns for a plugin, whose streamed values are cut too', async () => {
+        mocks.driver = 'postgres';
+        await exportTo('CSV', blobTab());
+
+        expect(streamedQueries()).toEqual([]);
+        expect(screen.getByTestId('export-modal')).toHaveTextContent(warning);
     });
 });

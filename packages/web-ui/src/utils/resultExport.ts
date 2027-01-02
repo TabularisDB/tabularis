@@ -9,6 +9,7 @@ import {
     rowsToSqlInsert,
     type CopyDriver,
 } from './clipboard';
+import {extractBlobMetadata} from './blob';
 
 export type ResultExportFormat = 'csv' | 'json' | 'ndjson' | 'markdown' | 'sql-insert' | 'html';
 
@@ -45,6 +46,34 @@ export function hasUnloadedRows(result: QueryResult): boolean {
     return getLoadedRowsExportLimit(result) !== null;
 }
 
+/** Formats whose binary values are meant to be decoded again. */
+const DATA_FORMATS: ReadonlySet<EditorExportFormat> = new Set([
+    'csv',
+    'json',
+    'ndjson',
+    'sql-insert',
+]);
+
+/**
+ * Whether an export of these loaded rows would cut binary values off. The grid
+ * holds only the first bytes of a large one, with its real size in the header,
+ * so the file would look complete. The other formats are made to be read and
+ * always show that preview.
+ */
+export function exportShortensBlobs(rows: unknown[][], format: EditorExportFormat): boolean {
+    return (
+        DATA_FORMATS.has(format) &&
+        rows.some((row) =>
+            row.some(
+                (value) =>
+                    typeof value === 'string' &&
+                    value.startsWith('BLOB:') &&
+                    extractBlobMetadata(value)?.isTruncated,
+            ),
+        )
+    );
+}
+
 /**
  * Picks the scope an export actually runs with. The requested scope only
  * applies when the grid is missing rows. When the grid already holds every
@@ -54,14 +83,28 @@ export function hasUnloadedRows(result: QueryResult): boolean {
  * backend streams only when rows are actually missing and the user asked for
  * all of them. `canStream` is false for result sets that cannot be re-run on
  * their own (e.g. the extra sets of a MySQL `CALL`), which always use the grid.
+ *
+ * Binary values that the grid holds only in part are the exception: a complete
+ * result is streamed after all if the file needs them in full. Only a paged
+ * result qualifies, because the grid runs such a query again for each page
+ * anyway. `streamsFullBlobs` is false for drivers that cut the values in the
+ * streamed export too, and the backend doesn't know `sql-insert`.
  */
 export function resolveExportScope(
     result: QueryResult,
     requested: ExportScope,
     canStream: boolean,
+    format: EditorExportFormat,
+    streamsFullBlobs: boolean,
 ): ExportScope {
     if (!canStream) return 'loaded';
-    return hasUnloadedRows(result) ? requested : 'loaded';
+    if (hasUnloadedRows(result)) return requested;
+    return streamsFullBlobs &&
+        result.pagination &&
+        format !== 'sql-insert' &&
+        exportShortensBlobs(result.rows, format)
+        ? 'all'
+        : 'loaded';
 }
 
 /**

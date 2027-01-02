@@ -2620,6 +2620,7 @@
     "exporting": "匯出中...",
     "rowsProcessed": "已處理列數",
     "exportLoadedRowsWarning": "僅匯出了總計 {{total}} 列中的 {{loaded}} 列已載入資料。如果需要更多列，請先翻頁載入結果或執行範圍更窄的查詢後再匯出。",
+    "exportShortenedBlobsWarning": "檔案中較大的二進位值僅匯出了開頭部分，因此不完整。",
     "exportLoadedRowsWarningUnknownTotal": "僅匯出了已載入的 {{loaded}} 列。結果中的列數多於已載入的列數。如果需要更多列，請先翻頁載入結果或執行範圍更窄的查詢後再匯出。",
     "exportLoadedHtml": "將已載入的列匯出為 HTML…",
     "exportLoadedNdjson": "將已載入的列匯出為 NDJSON…",
