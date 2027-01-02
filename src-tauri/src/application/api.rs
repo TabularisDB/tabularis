@@ -100,10 +100,10 @@ pub trait ApplicationApi: Send + Sync {
         None
     }
 
-    /// Acquire the instance provisioning lock so grant persistence, commit,
-    /// and session teardown execute atomically with respect to connection
+    /// Acquire the instance provisioning lock exclusively so grant persistence,
+    /// commit, and session teardown execute atomically with respect to connection
     /// provisioning and concurrent grant mutations.
-    async fn acquire_provisioning_lock(&self) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+    async fn acquire_provisioning_lock(&self) -> Option<tokio::sync::OwnedRwLockWriteGuard<()>> {
         None
     }
 
@@ -349,12 +349,12 @@ impl ApplicationApi for RuntimeApplicationApi {
         Some(self.state.access_grants.clone())
     }
 
-    async fn acquire_provisioning_lock(&self) -> Option<tokio::sync::OwnedMutexGuard<()>> {
-        Some(self.state.provisioning_lock.clone().lock_owned().await)
+    async fn acquire_provisioning_lock(&self) -> Option<tokio::sync::OwnedRwLockWriteGuard<()>> {
+        Some(self.state.provisioning_lock.clone().write_owned().await)
     }
 
     async fn load_and_prune_access_grants(&self) -> Result<(), ApplicationError> {
-        let _guard = self.state.provisioning_lock.lock().await;
+        let _guard = self.state.provisioning_lock.write().await;
         let config_dir = self.runtime.paths.config_dir().to_path_buf();
         let loaded = AccessGrantStore::load_from_dir(&config_dir).map_err(ApplicationError::new)?;
         let conns = connections::load_redacted_connections(&self.runtime.paths.connections_file())
@@ -650,16 +650,27 @@ impl ApplicationApi for RuntimeApplicationApi {
                 .map_err(ApplicationError::new)?;
             return Ok(Value::Null);
         }
-        let _guard = self.state.provisioning_lock.lock().await;
-        connections::execute_for_principal(
+        // Probes use saved configuration but do not modify it. Let probes
+        // overlap without relaxing the exclusion against provisioning changes.
+        let is_probe = matches!(
+            &command,
+            connections::ConnectionCommand::TestConnection { .. }
+        );
+        let request = connections::execute_for_principal(
             &self.runtime,
             &self.state,
             context.session_id,
             context.principal.as_ref(),
             command,
-        )
-        .await
-        .map_err(ApplicationError::new)
+        );
+        let result = if is_probe {
+            let _guard = self.state.provisioning_lock.read().await;
+            request.await
+        } else {
+            let _guard = self.state.provisioning_lock.write().await;
+            request.await
+        };
+        result.map_err(ApplicationError::new)
     }
 
     async fn execute_connection_files_command(

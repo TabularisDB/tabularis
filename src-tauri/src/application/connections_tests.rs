@@ -69,6 +69,97 @@ fn fixture() -> (tempfile::TempDir, RuntimeContext, Arc<ApplicationState>) {
     (temp, runtime, Arc::new(ApplicationState::default()))
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn connection_probes_overlap_without_releasing_the_provisioning_lock() {
+    use crate::application::api::{
+        ApplicationApi, ApplicationRequestContext, AuthorizationLevel, RuntimeApplicationApi,
+    };
+    use crate::drivers::registry::{register_driver, unregister_driver, REGISTRY_TEST_LOCK};
+    use crate::plugins::driver::{test_driver_with_manifest, test_manifest};
+    use serde_json::json;
+
+    let _registry = REGISTRY_TEST_LOCK.lock().await;
+    let (_temp, runtime, state) = fixture();
+    let api = Arc::new(RuntimeApplicationApi::new(runtime, state.clone()));
+    let slow = "provisioning-slow-probe-test";
+    let healthy = "provisioning-healthy-probe-test";
+    let (started_tx, started_rx) = mpsc::channel();
+    let (finish_tx, finish_rx) = mpsc::channel::<()>();
+    let mut manifest = test_manifest();
+    manifest.id = slow.to_string();
+    register_driver(test_driver_with_manifest(manifest, move |request| {
+        assert_eq!(request.method, "test_connection");
+        started_tx.send(()).unwrap();
+        // Bound the fake's wait even when the regression test fails.
+        finish_rx.recv_timeout(Duration::from_secs(15)).unwrap();
+        Ok(json!({"success": true}))
+    }))
+    .await;
+    let mut manifest = test_manifest();
+    manifest.id = healthy.to_string();
+    register_driver(test_driver_with_manifest(manifest, |request| {
+        assert_eq!(request.method, "test_connection");
+        Ok(json!({"success": true}))
+    }))
+    .await;
+
+    let probe = |api: Arc<RuntimeApplicationApi>, driver: &str| {
+        let command = ConnectionCommand::TestConnection {
+            request: TestConnectionRequest {
+                params: ConnectionParams {
+                    driver: driver.to_string(),
+                    host: Some("localhost".to_string()),
+                    ..ConnectionParams::default()
+                },
+                connection_id: None,
+                plugin_secret_changes: HashMap::new(),
+                progress_id: None,
+            },
+        };
+        async move {
+            let context = ApplicationRequestContext {
+                request_id: Uuid::new_v4().to_string(),
+                deadline: Instant::now() + Duration::from_secs(15),
+                cancellation_id: None,
+                authorization: AuthorizationLevel::LocalAdmin,
+                session_id: Some(Uuid::new_v4()),
+                lease: Default::default(),
+                principal: None,
+                grant_epoch: None,
+            };
+            api.execute_connection_command(context, command).await
+        }
+    };
+
+    let stalled = tokio::spawn(probe(api.clone(), slow));
+    let started =
+        tokio::task::spawn_blocking(move || started_rx.recv_timeout(Duration::from_secs(5)))
+            .await
+            .unwrap();
+    let winner = tokio::time::timeout(Duration::from_secs(5), probe(api, healthy)).await;
+    let writer_excluded = state.provisioning_lock.try_write().is_err();
+    let _ = finish_tx.send(());
+    let slow_result = stalled.await;
+    unregister_driver(slow).await;
+    unregister_driver(healthy).await;
+
+    started.expect("the stalled probe reaches its driver first");
+    assert_eq!(
+        winner
+            .expect("healthy probe must not wait for stalled probe")
+            .unwrap(),
+        json!("Connection successful!")
+    );
+    assert!(
+        writer_excluded,
+        "a probe must still exclude provisioning changes"
+    );
+    assert_eq!(
+        slow_result.unwrap().unwrap(),
+        json!("Connection successful!")
+    );
+}
+
 #[test]
 fn mcp_approval_overrides_survive_reload_and_can_be_cleared_independently() {
     use crate::models::McpApprovalMode::{All, Off, WritesOnly};
