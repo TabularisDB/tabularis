@@ -1374,6 +1374,15 @@ async fn may_count_by_reading(
         && super::read_only::classify_query(driver, params, query).await == "select"
 }
 
+fn server_now_sql(capabilities: &DriverCapabilities) -> &'static str {
+    match capabilities.sql_dialect {
+        Some(crate::drivers::driver_trait::SqlDialect::Sqlite) => {
+            "SELECT datetime('now', 'localtime')"
+        }
+        _ => "SELECT NOW()",
+    }
+}
+
 pub async fn get_server_now(
     runtime: &RuntimeContext,
     session_id: Option<Uuid>,
@@ -1381,11 +1390,7 @@ pub async fn get_server_now(
 ) -> Result<String, String> {
     let (driver, params, _admitted) =
         driver_and_params(runtime, session_id, &connection_id, None).await?;
-    let query = if params.driver == "sqlite" {
-        "SELECT datetime('now', 'localtime')"
-    } else {
-        "SELECT NOW()"
-    };
+    let query = server_now_sql(&driver.manifest().capabilities);
     let result = driver
         .execute_query(&params, query, Some(1), 1, None)
         .await?;
