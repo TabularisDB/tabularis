@@ -204,7 +204,10 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                         : activeDatabaseName;
                     title = `tabularis - ${activeConnectionName} (${dbDisplay}${schemaSuffix})`;
                 }
-                if (detectPlatformEnvironment() === 'tauri') {
+                if (
+                    detectPlatformEnvironment() === 'tauri' &&
+                    getCurrentWindow().label === MAIN_WINDOW_LABEL
+                ) {
                     await invoke('set_window_title', {title});
                 } else {
                     document.title = title;

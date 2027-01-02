@@ -6,6 +6,7 @@ import {useDatabase} from '@/hooks/useDatabase';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {clearAutocompleteCache} from '@/utils/autocomplete';
 import {invoke, isTauri} from '@tauri-apps/api/core';
+import {getCurrentWindow} from '@tauri-apps/api/window';
 import React from 'react';
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -15,6 +16,10 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 vi.mock('@tauri-apps/api/event', () => ({
     listen: vi.fn(() => Promise.resolve(() => {})),
+}));
+
+vi.mock('@tauri-apps/api/window', () => ({
+    getCurrentWindow: vi.fn(() => ({label: 'main'})),
 }));
 
 vi.mock('@/utils/autocomplete', () => ({
@@ -771,6 +776,7 @@ describe('DatabaseProvider', () => {
 
     it('should update window title on connection', async () => {
         vi.mocked(isTauri).mockReturnValue(true);
+        vi.mocked(getCurrentWindow).mockReturnValue({label: 'main'} as never);
         const wrapper = ({children}: {children: React.ReactNode}) =>
             React.createElement(DatabaseProvider, null, children);
 
@@ -785,6 +791,24 @@ describe('DatabaseProvider', () => {
                 title: 'tabularis - Local MySQL (testdb)',
             });
         });
+    });
+
+    it('keeps utility window titles intact instead of invoking the native window command', async () => {
+        vi.mocked(isTauri).mockReturnValue(true);
+        vi.mocked(getCurrentWindow).mockReturnValue({label: 'task-manager'} as never);
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(DatabaseProvider, null, children);
+
+        const {result} = renderHook(() => useDatabase(), {wrapper});
+
+        await act(async () => {
+            await result.current.connect('conn-123');
+        });
+
+        await waitFor(() => {
+            expect(document.title).toBe('tabularis - Local MySQL (testdb)');
+        });
+        expect(invoke).not.toHaveBeenCalledWith('set_window_title', expect.anything());
     });
 
     it('updates the browser document title without invoking the native window command', async () => {
