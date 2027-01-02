@@ -614,6 +614,59 @@
       "approvalAlwaysOnTopDesc": "当非只读的 MCP 操作需要审批时，将 Tabularis 拉到前台，并临时保持在其他窗口之上。",
       "approvalNotifySound": "发送通知并播放提示音",
       "approvalNotifySoundDesc": "当新的 MCP 审批请求到达时，显示原生系统通知并播放短促提示音。"
+    },
+    "skill": {
+      "label": "数据库技能",
+      "install": "安装技能",
+      "title": "数据库技能",
+      "client": "客户端",
+      "source": "来源",
+      "bundled": "随此版本的 Tabularis 提供",
+      "scope": "范围",
+      "scopes": {
+        "user": "我的所有项目",
+        "project": "单个项目"
+      },
+      "projectFolder": "项目文件夹",
+      "browse": "浏览…",
+      "chooseProject": "请选择项目文件夹",
+      "destination": "目标位置",
+      "linked": "这是一个链接。文件将写入 {{path}}，其他工具也可能使用该位置。",
+      "notice": {
+        "update_available": "有更新的修订版可用。该文件仍是 Tabularis 安装时的内容。",
+        "modified": "此文件在 Tabularis 安装后被编辑过。",
+        "unknown": "Tabularis 没有安装此文件的记录，且它与内置副本不同。它可能被编辑过，或来自其他工具或应用版本。如果是其他工具安装的，请用该工具更新。",
+        "newer": "此文件由更新版本的 Tabularis 安装。替换后会回到较旧的修订版。"
+      },
+      "replaceConfirm": "替换现有文件",
+      "replace": "替换文件",
+      "done": "技能已安装。如果未显示，请重启 {{client}}。",
+      "alreadyInstalled": "该技能已安装，无需任何操作。",
+      "manualUser": "如需自行安装，请在您自己电脑的终端中运行以下命令：",
+      "manualProject": "如需自行安装，请在您自己电脑的项目文件夹中运行以下命令：",
+      "copy": "复制命令",
+      "guide": "安装指南",
+      "sandboxed": "Snap 和 Flatpak 软件包无法为所有项目安装技能。请选择“{{scope}}”，或使用下面的命令。",
+      "accessNote": "安装技能不会更改 MCP 访问权限、只读模式或审批规则。",
+      "status": {
+        "current": "已安装",
+        "missing": "未安装",
+        "update_available": "有可用更新",
+        "newer": "来自更新的版本",
+        "modified": "已修改",
+        "unknown": "版本未知",
+        "unavailable": "无法获取状态"
+      },
+      "update": "更新技能",
+      "review": "查看技能",
+      "revision": "修订版 {{revision}}",
+      "installedRevision": "已安装的修订版",
+      "availableRevision": "可用的修订版",
+      "noRevision": "未知",
+      "sharedWith": "与 {{clients}} 共用",
+      "sharedNote": "与 {{clients}} 是同一个文件，因此那里也会随之更改。",
+      "changes": "已安装文件与内置文件的差异",
+      "compatibility": "可用的修订版随当前版本的 Tabularis 提供。技能修订版与应用版本分开编号。"
     }
   },
   "connections": {

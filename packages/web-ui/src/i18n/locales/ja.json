@@ -627,6 +627,59 @@
       "approvalAlwaysOnTopDesc": "読み取り以外の MCP アクションに承認が必要なとき、Tabularis を前面に出して一時的に他のウィンドウより上に表示します。",
       "approvalNotifySound": "通知を送信して音を鳴らす",
       "approvalNotifySoundDesc": "新しい MCP 承認リクエストが届いたときに、ネイティブ通知を表示して短い通知音を再生します。"
+    },
+    "skill": {
+      "label": "データベーススキル",
+      "install": "スキルをインストール",
+      "title": "データベーススキル",
+      "client": "クライアント",
+      "source": "ソース",
+      "bundled": "このバージョンの Tabularis に同梱",
+      "scope": "適用範囲",
+      "scopes": {
+        "user": "すべてのプロジェクト",
+        "project": "1 つのプロジェクト"
+      },
+      "projectFolder": "プロジェクトフォルダー",
+      "browse": "参照…",
+      "chooseProject": "プロジェクトフォルダーを選択してください",
+      "destination": "インストール先",
+      "linked": "これはリンクです。ファイルは {{path}} に書き込まれます。ほかのツールもこの場所を使っている可能性があります。",
+      "notice": {
+        "update_available": "新しいリビジョンがあります。ファイルは Tabularis がインストールしたままです。",
+        "modified": "このファイルは Tabularis のインストール後に編集されています。",
+        "unknown": "Tabularis にはこのファイルをインストールした記録がなく、内容が同梱版と異なります。編集されたか、別のツールやアプリのバージョンによるものかもしれません。別のツールでインストールした場合は、そのツールで更新してください。",
+        "newer": "このファイルは新しいバージョンの Tabularis がインストールしたものです。置き換えると古いリビジョンに戻ります。"
+      },
+      "replaceConfirm": "既存のファイルを置き換える",
+      "replace": "ファイルを置き換える",
+      "done": "スキルをインストールしました。表示されない場合は {{client}} を再起動してください。",
+      "alreadyInstalled": "このスキルはインストール済みです。何もする必要はありません。",
+      "manualUser": "手動でインストールするには、お使いのコンピューターのターミナルで次のコマンドを実行してください:",
+      "manualProject": "手動でインストールするには、お使いのコンピューターのプロジェクトフォルダーで次のコマンドを実行してください:",
+      "copy": "コマンドをコピー",
+      "guide": "インストールガイド",
+      "sandboxed": "Snap 版と Flatpak 版では、すべてのプロジェクト向けにスキルをインストールできません。「{{scope}}」を選ぶか、以下のコマンドを使ってください。",
+      "accessNote": "スキルをインストールしても、MCP アクセス、読み取り専用モード、承認ルールは変わりません。",
+      "status": {
+        "current": "インストール済み",
+        "missing": "未インストール",
+        "update_available": "更新あり",
+        "newer": "新しいバージョン由来",
+        "modified": "変更あり",
+        "unknown": "バージョン不明",
+        "unavailable": "状態を取得できません"
+      },
+      "update": "スキルを更新",
+      "review": "スキルを確認",
+      "revision": "リビジョン {{revision}}",
+      "installedRevision": "インストール済みのリビジョン",
+      "availableRevision": "利用可能なリビジョン",
+      "noRevision": "不明",
+      "sharedWith": "{{clients}} と共有",
+      "sharedNote": "{{clients}} と同じファイルのため、そちらも変更されます。",
+      "changes": "インストール済みファイルと同梱ファイルの差分",
+      "compatibility": "利用可能なリビジョンは、このバージョンの Tabularis に同梱されています。スキルのリビジョンはアプリのバージョンとは別に採番されます。"
     }
   },
   "connections": {

@@ -626,6 +626,59 @@
       "approvalAlwaysOnTopDesc": "Saat tindakan MCP selain baca memerlukan persetujuan, bawa Tabularis ke depan dan pertahankan sementara di atas jendela lain.",
       "approvalNotifySound": "Kirim notifikasi dan putar suara",
       "approvalNotifySoundDesc": "Tampilkan notifikasi sistem bawaan dan putar suara peringatan singkat saat ada permintaan persetujuan MCP baru."
+    },
+    "skill": {
+      "label": "Skill basis data",
+      "install": "Pasang skill",
+      "title": "Skill basis data",
+      "client": "Klien",
+      "source": "Sumber",
+      "bundled": "disertakan dalam versi Tabularis ini",
+      "scope": "Cakupan",
+      "scopes": {
+        "user": "Semua proyek saya",
+        "project": "Satu proyek"
+      },
+      "projectFolder": "Folder proyek",
+      "browse": "Telusuri…",
+      "chooseProject": "Pilih folder proyek",
+      "destination": "Tujuan",
+      "linked": "Ini adalah tautan. Berkas akan ditulis ke {{path}}, yang mungkin juga dipakai alat lain.",
+      "notice": {
+        "update_available": "Revisi yang lebih baru tersedia. Berkas masih sama seperti saat dipasang Tabularis.",
+        "modified": "Berkas ini diubah setelah dipasang oleh Tabularis.",
+        "unknown": "Tabularis tidak punya catatan pernah memasang berkas ini, dan isinya berbeda dari salinan bawaan. Mungkin berkas telah diubah atau berasal dari alat atau versi aplikasi lain. Jika alat lain yang memasangnya, perbarui dengan alat tersebut.",
+        "newer": "Berkas ini dipasang oleh versi Tabularis yang lebih baru. Menggantinya akan kembali ke revisi lama."
+      },
+      "replaceConfirm": "Ganti berkas yang ada",
+      "replace": "Ganti berkas",
+      "done": "Skill terpasang. Mulai ulang {{client}} jika belum muncul.",
+      "alreadyInstalled": "Skill ini sudah terpasang. Tidak ada yang perlu dilakukan.",
+      "manualUser": "Untuk memasangnya sendiri, jalankan perintah ini di terminal pada komputer Anda:",
+      "manualProject": "Untuk memasangnya sendiri, jalankan perintah ini di folder proyek pada komputer Anda:",
+      "copy": "Salin perintah",
+      "guide": "Panduan pemasangan",
+      "sandboxed": "Paket Snap dan Flatpak tidak dapat menginstal skill untuk semua proyek Anda. Pilih “{{scope}}”, atau gunakan perintah di bawah.",
+      "accessNote": "Memasang skill tidak mengubah akses MCP, mode hanya-baca, atau aturan persetujuan.",
+      "status": {
+        "current": "Terpasang",
+        "missing": "Belum terpasang",
+        "update_available": "Pembaruan tersedia",
+        "newer": "Dari versi yang lebih baru",
+        "modified": "Diubah",
+        "unknown": "Versi tidak diketahui",
+        "unavailable": "Status tidak tersedia"
+      },
+      "update": "Perbarui skill",
+      "review": "Tinjau skill",
+      "revision": "Revisi {{revision}}",
+      "installedRevision": "Revisi terpasang",
+      "availableRevision": "Revisi tersedia",
+      "noRevision": "Tidak diketahui",
+      "sharedWith": "Dipakai bersama {{clients}}",
+      "sharedNote": "Berkas yang sama dengan {{clients}}, jadi perubahan ini juga berlaku di sana.",
+      "changes": "Perubahan dari berkas terpasang ke berkas bawaan",
+      "compatibility": "Revisi yang tersedia disertakan dalam versi Tabularis ini. Revisi skill dihitung terpisah dari versi aplikasi."
     }
   },
   "connections": {

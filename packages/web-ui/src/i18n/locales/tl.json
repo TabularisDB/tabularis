@@ -627,6 +627,59 @@
       "approvalAlwaysOnTopDesc": "Kapag kailangan ng approval ang non-read MCP action, dalhin sa harap ang Tabularis at panatilihin itong nasa ibabaw ng ibang window pansamantala.",
       "approvalNotifySound": "Magpadala ng notification at tumugtog ng tunog",
       "approvalNotifySoundDesc": "Magpakita ng native system notification at tumugtog ng maikling alert sound kapag may bagong MCP approval request."
+    },
+    "skill": {
+      "label": "Database skill",
+      "install": "I-install ang skill",
+      "title": "Database skill",
+      "client": "Client",
+      "source": "Pinagmulan",
+      "bundled": "kasama sa bersyong ito ng Tabularis",
+      "scope": "Saklaw",
+      "scopes": {
+        "user": "Lahat ng proyekto ko",
+        "project": "Isang proyekto"
+      },
+      "projectFolder": "Folder ng proyekto",
+      "browse": "Mag-browse…",
+      "chooseProject": "Pumili ng folder ng proyekto",
+      "destination": "Destinasyon",
+      "linked": "Link ito. Isusulat ang file sa {{path}}, na maaaring ginagamit din ng ibang tool.",
+      "notice": {
+        "update_available": "May mas bagong rebisyon. Ang file ay gaya pa rin ng pagkaka-install ng Tabularis.",
+        "modified": "In-edit ang file na ito matapos i-install ng Tabularis.",
+        "unknown": "Walang tala ang Tabularis na ito ang nag-install ng file, at iba ito sa kasamang kopya. Maaaring in-edit ito o galing sa ibang tool o bersyon ng app. Kung ibang tool ang nag-install, i-update ito gamit ang tool na iyon.",
+        "newer": "Mas bagong bersyon ng Tabularis ang nag-install ng file na ito. Kapag pinalitan, babalik sa mas lumang rebisyon."
+      },
+      "replaceConfirm": "Palitan ang umiiral na file",
+      "replace": "Palitan ang file",
+      "done": "Na-install ang skill. I-restart ang {{client}} kung hindi ito lumabas.",
+      "alreadyInstalled": "Naka-install na ang skill na ito. Wala nang kailangang gawin.",
+      "manualUser": "Para i-install ito nang mag-isa, patakbuhin ang command na ito sa terminal ng sarili mong computer:",
+      "manualProject": "Para i-install ito nang mag-isa, patakbuhin ang command na ito sa folder ng proyekto sa sarili mong computer:",
+      "copy": "Kopyahin ang command",
+      "guide": "Gabay sa pag-install",
+      "sandboxed": "Hindi makapag-install ng skill para sa lahat ng iyong proyekto ang mga Snap at Flatpak package. Piliin ang “{{scope}}”, o gamitin ang command sa ibaba.",
+      "accessNote": "Hindi binabago ng pag-install ng skill ang MCP access, read-only mode o mga patakaran sa pag-apruba.",
+      "status": {
+        "current": "Naka-install",
+        "missing": "Hindi naka-install",
+        "update_available": "May update",
+        "newer": "Mula sa mas bagong bersyon",
+        "modified": "Binago",
+        "unknown": "Hindi alam ang bersyon",
+        "unavailable": "Hindi makuha ang status"
+      },
+      "update": "I-update ang skill",
+      "review": "Suriin ang skill",
+      "revision": "Rebisyon {{revision}}",
+      "installedRevision": "Naka-install na rebisyon",
+      "availableRevision": "Available na rebisyon",
+      "noRevision": "Hindi alam",
+      "sharedWith": "Kasalo ng {{clients}}",
+      "sharedNote": "Kaparehong file ng {{clients}}, kaya magbabago rin ito roon.",
+      "changes": "Mga pagbabago mula sa naka-install na file patungo sa kasama ng app",
+      "compatibility": "Kasama sa bersyong ito ng Tabularis ang available na rebisyon. Hiwalay ang bilang ng mga rebisyon ng skill sa mga bersyon ng app."
     }
   },
   "connections": {

@@ -614,6 +614,59 @@
       "approvalAlwaysOnTopDesc": "Wenn eine nicht lesende MCP-Aktion eine Freigabe benötigt, bringt Tabularis sich in den Vordergrund und bleibt vorübergehend über anderen Fenstern.",
       "approvalNotifySound": "Benachrichtigung senden und Ton abspielen",
       "approvalNotifySoundDesc": "Zeigt eine native Systembenachrichtigung an und spielt einen kurzen Hinweiston ab, wenn eine neue MCP-Freigabeanfrage eingeht."
+    },
+    "skill": {
+      "label": "Datenbank-Skill",
+      "install": "Skill installieren",
+      "title": "Datenbank-Skill",
+      "client": "Client",
+      "source": "Quelle",
+      "bundled": "in dieser Tabularis-Version enthalten",
+      "scope": "Geltungsbereich",
+      "scopes": {
+        "user": "Alle meine Projekte",
+        "project": "Ein Projekt"
+      },
+      "projectFolder": "Projektordner",
+      "browse": "Durchsuchen…",
+      "chooseProject": "Wählen Sie einen Projektordner",
+      "destination": "Ziel",
+      "linked": "Dies ist eine Verknüpfung. Die Datei wird nach {{path}} geschrieben, was auch andere Werkzeuge nutzen können.",
+      "notice": {
+        "update_available": "Eine neuere Revision ist verfügbar. Die Datei ist noch so, wie Tabularis sie installiert hat.",
+        "modified": "Diese Datei wurde nach der Installation durch Tabularis bearbeitet.",
+        "unknown": "Tabularis hat keinen Nachweis, diese Datei installiert zu haben, und sie weicht von der mitgelieferten Kopie ab. Sie wurde vielleicht bearbeitet oder stammt von einem anderen Werkzeug oder einer anderen App-Version. Wenn ein anderes Werkzeug sie installiert hat, aktualisiere sie damit.",
+        "newer": "Eine neuere Version von Tabularis hat diese Datei installiert. Beim Ersetzen wird eine ältere Revision wiederhergestellt."
+      },
+      "replaceConfirm": "Vorhandene Datei ersetzen",
+      "replace": "Datei ersetzen",
+      "done": "Skill installiert. Starten Sie {{client}} neu, falls er nicht erscheint.",
+      "alreadyInstalled": "Dieser Skill ist bereits installiert. Nichts zu tun.",
+      "manualUser": "Um ihn selbst zu installieren, führen Sie diesen Befehl in einem Terminal auf Ihrem eigenen Rechner aus:",
+      "manualProject": "Um ihn selbst zu installieren, führen Sie diesen Befehl in Ihrem Projektordner auf Ihrem eigenen Rechner aus:",
+      "copy": "Befehl kopieren",
+      "guide": "Installationsanleitung",
+      "sandboxed": "Die Snap- und Flatpak-Pakete können Skills nicht für alle deine Projekte installieren. Wähle „{{scope}}“ oder verwende den Befehl unten.",
+      "accessNote": "Die Installation des Skills ändert weder den MCP-Zugriff noch den Nur-Lese-Modus oder die Genehmigungsregeln.",
+      "status": {
+        "current": "Installiert",
+        "missing": "Nicht installiert",
+        "update_available": "Update verfügbar",
+        "newer": "Aus einer neueren Version",
+        "modified": "Geändert",
+        "unknown": "Unbekannte Version",
+        "unavailable": "Status nicht verfügbar"
+      },
+      "update": "Skill aktualisieren",
+      "review": "Skill prüfen",
+      "revision": "Revision {{revision}}",
+      "installedRevision": "Installierte Revision",
+      "availableRevision": "Verfügbare Revision",
+      "noRevision": "Nicht bekannt",
+      "sharedWith": "Gemeinsam mit {{clients}}",
+      "sharedNote": "Dieselbe Datei wie bei {{clients}}: Die Änderung gilt auch dort.",
+      "changes": "Änderungen von der installierten zur mitgelieferten Datei",
+      "compatibility": "Die verfügbare Revision wird mit dieser Version von Tabularis ausgeliefert. Skill-Revisionen werden getrennt von App-Versionen gezählt."
     }
   },
   "connections": {

@@ -653,6 +653,59 @@
       "approvalAlwaysOnTopDesc": "Cuando una acción MCP que no sea de lectura necesite aprobación, trae Tabularis al frente y lo mantiene temporalmente por encima de las demás ventanas.",
       "approvalNotifySound": "Enviar notificación y reproducir sonido",
       "approvalNotifySoundDesc": "Muestra una notificación nativa del sistema y reproduce un sonido corto cuando llega una nueva solicitud de aprobación MCP."
+    },
+    "skill": {
+      "label": "Skill de base de datos",
+      "install": "Instalar skill",
+      "title": "Skill de base de datos",
+      "client": "Cliente",
+      "source": "Origen",
+      "bundled": "incluida en esta versión de Tabularis",
+      "scope": "Ámbito",
+      "scopes": {
+        "user": "Todos mis proyectos",
+        "project": "Un solo proyecto"
+      },
+      "projectFolder": "Carpeta del proyecto",
+      "browse": "Examinar…",
+      "chooseProject": "Elige una carpeta de proyecto",
+      "destination": "Destino",
+      "linked": "Esto es un enlace. El archivo se escribirá en {{path}}, que otras herramientas también pueden usar.",
+      "notice": {
+        "update_available": "Hay una revisión más reciente. El archivo sigue tal como lo instaló Tabularis.",
+        "modified": "Este archivo se editó después de que Tabularis lo instalara.",
+        "unknown": "Tabularis no tiene constancia de haber instalado este archivo, y difiere de la copia incluida. Puede haberse editado o venir de otra herramienta o versión de la aplicación. Si lo instaló otra herramienta, actualízalo con ella.",
+        "newer": "Una versión más reciente de Tabularis instaló este archivo. Reemplazarlo vuelve a una revisión anterior."
+      },
+      "replaceConfirm": "Reemplazar el archivo existente",
+      "replace": "Reemplazar archivo",
+      "done": "Skill instalada. Reinicia {{client}} si no aparece.",
+      "alreadyInstalled": "Esta skill ya está instalada. No hay nada que hacer.",
+      "manualUser": "Para instalarla tú mismo, ejecuta este comando en una terminal de tu propio equipo:",
+      "manualProject": "Para instalarla tú mismo, ejecuta este comando en la carpeta de tu proyecto, en tu propio equipo:",
+      "copy": "Copiar comando",
+      "guide": "Guía de instalación",
+      "sandboxed": "Los paquetes Snap y Flatpak no pueden instalar skills para todos tus proyectos. Elige «{{scope}}» o usa el comando de abajo.",
+      "accessNote": "Instalar la skill no cambia el acceso MCP, el modo de solo lectura ni las reglas de aprobación.",
+      "status": {
+        "current": "Instalada",
+        "missing": "No instalada",
+        "update_available": "Actualización disponible",
+        "newer": "De una versión más reciente",
+        "modified": "Modificada",
+        "unknown": "Versión desconocida",
+        "unavailable": "Estado no disponible"
+      },
+      "update": "Actualizar skill",
+      "review": "Revisar skill",
+      "revision": "Revisión {{revision}}",
+      "installedRevision": "Revisión instalada",
+      "availableRevision": "Revisión disponible",
+      "noRevision": "Desconocida",
+      "sharedWith": "Compartida con {{clients}}",
+      "sharedNote": "Es el mismo archivo que usa {{clients}}: el cambio también se aplica allí.",
+      "changes": "Cambios del archivo instalado al incluido",
+      "compatibility": "La revisión disponible viene con esta versión de Tabularis. Las revisiones de la skill se numeran aparte de las versiones de la aplicación."
     }
   },
   "connections": {

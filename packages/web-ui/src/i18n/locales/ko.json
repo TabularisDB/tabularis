@@ -578,6 +578,59 @@
       "approvalAlwaysOnTopDesc": "읽기가 아닌 MCP 작업에 승인이 필요할 때 Tabularis를 맨 앞으로 가져와 잠시 다른 창 위에 유지합니다.",
       "approvalNotifySound": "알림 및 소리 재생",
       "approvalNotifySoundDesc": "새 MCP 승인 요청이 도착하면 시스템 알림을 표시하고 짧은 알림음을 재생합니다."
+    },
+    "skill": {
+      "label": "데이터베이스 스킬",
+      "install": "스킬 설치",
+      "title": "데이터베이스 스킬",
+      "client": "클라이언트",
+      "source": "원본",
+      "bundled": "이 버전의 Tabularis에 포함됨",
+      "scope": "범위",
+      "scopes": {
+        "user": "모든 프로젝트",
+        "project": "프로젝트 하나"
+      },
+      "projectFolder": "프로젝트 폴더",
+      "browse": "찾아보기…",
+      "chooseProject": "프로젝트 폴더를 선택하세요",
+      "destination": "설치 위치",
+      "linked": "링크입니다. 파일은 {{path}}에 기록되며 다른 도구도 이 위치를 사용할 수 있습니다.",
+      "notice": {
+        "update_available": "더 새로운 리비전이 있습니다. 파일은 Tabularis가 설치한 상태 그대로입니다.",
+        "modified": "Tabularis가 설치한 뒤에 이 파일이 편집되었습니다.",
+        "unknown": "Tabularis에 이 파일을 설치한 기록이 없고 내장 사본과 다릅니다. 편집되었거나 다른 도구 또는 다른 앱 버전에서 온 것일 수 있습니다. 다른 도구로 설치했다면 그 도구로 업데이트하세요.",
+        "newer": "더 새로운 버전의 Tabularis가 이 파일을 설치했습니다. 바꾸면 이전 리비전으로 돌아갑니다."
+      },
+      "replaceConfirm": "기존 파일 바꾸기",
+      "replace": "파일 바꾸기",
+      "done": "스킬을 설치했습니다. 보이지 않으면 {{client}}을(를) 다시 시작하세요.",
+      "alreadyInstalled": "이미 설치된 스킬입니다. 할 일이 없습니다.",
+      "manualUser": "직접 설치하려면 사용 중인 컴퓨터의 터미널에서 다음 명령을 실행하세요:",
+      "manualProject": "직접 설치하려면 사용 중인 컴퓨터의 프로젝트 폴더에서 다음 명령을 실행하세요:",
+      "copy": "명령 복사",
+      "guide": "설치 안내",
+      "sandboxed": "Snap 및 Flatpak 패키지는 모든 프로젝트용 스킬을 설치할 수 없습니다. “{{scope}}”를 선택하거나 아래 명령어를 사용하세요.",
+      "accessNote": "스킬을 설치해도 MCP 접근, 읽기 전용 모드, 승인 규칙은 바뀌지 않습니다.",
+      "status": {
+        "current": "설치됨",
+        "missing": "설치 안 됨",
+        "update_available": "업데이트 가능",
+        "newer": "더 새로운 버전에서 설치됨",
+        "modified": "수정됨",
+        "unknown": "버전을 알 수 없음",
+        "unavailable": "상태를 확인할 수 없음"
+      },
+      "update": "스킬 업데이트",
+      "review": "스킬 검토",
+      "revision": "리비전 {{revision}}",
+      "installedRevision": "설치된 리비전",
+      "availableRevision": "사용 가능한 리비전",
+      "noRevision": "알 수 없음",
+      "sharedWith": "{{clients}}와(과) 공유",
+      "sharedNote": "{{clients}}와(과) 같은 파일이므로 함께 변경됩니다.",
+      "changes": "설치된 파일과 내장 파일의 차이",
+      "compatibility": "사용 가능한 리비전은 이 버전의 Tabularis에 포함되어 있습니다. 스킬 리비전은 앱 버전과 별도로 매겨집니다."
     }
   },
   "connections": {

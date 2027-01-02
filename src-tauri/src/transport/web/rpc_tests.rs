@@ -907,6 +907,13 @@ fn registers_plugin_lifecycle_commands_with_local_admin_authorization() {
 }
 
 #[test]
+fn does_not_expose_skill_installation_over_browser_rpc() {
+    for name in ["inspect_agent_skill", "install_agent_skill"] {
+        assert!(RpcCommand::parse(name).is_none(), "{name}");
+    }
+}
+
+#[test]
 fn registers_mcp_host_commands_with_local_admin_authorization() {
     for name in ["get_mcp_status", "install_mcp_config"] {
         let command = RpcCommand::parse(name).unwrap_or_else(|| panic!("missing {name}"));
