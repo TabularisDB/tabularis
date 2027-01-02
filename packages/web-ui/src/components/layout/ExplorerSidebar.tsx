@@ -347,17 +347,15 @@ export const ExplorerSidebar = ({
         activeCapabilities ?? activeDriver,
     );
     const [schemaVersion, setSchemaVersion] = useState(0);
-    // A bump says the schema changed: a key, an index or a column created or
-    // dropped here, or DDL run from a SQL console (`schema-changed`, below).
+    // A key, an index, a column or a table was created or dropped from here.
     // Completion must not go on serving the columns and foreign keys it cached
-    // before. Only a new version clears, not mounting and not the explorer
-    // moving to another connection.
-    const clearedSchemaVersion = useRef(schemaVersion);
-    useEffect(() => {
-        if (clearedSchemaVersion.current === schemaVersion) return;
-        clearedSchemaVersion.current = schemaVersion;
-        if (activeConnectionId) clearAutocompleteCache(activeConnectionId);
-    }, [schemaVersion, activeConnectionId]);
+    // before, so the caches of the connection the change ran on are emptied:
+    // the explorer may show another one by the time the driver has answered.
+    // The bump makes expanded tables read their columns, keys and indexes again.
+    const markSchemaChanged = useCallback((connectionId: string | null) => {
+        if (connectionId) clearAutocompleteCache(connectionId);
+        setSchemaVersion((v) => v + 1);
+    }, []);
     const sidebarBodyRef = useRef<HTMLDivElement>(null);
     const [schemaErrorExpanded, setSchemaErrorExpanded] = useState(false);
     const {copied: schemaErrorCopied, copy: copySchemaError} = useCopyFeedback(1500);
@@ -594,7 +592,7 @@ export const ExplorerSidebar = ({
         } else if (refreshTables) {
             await refreshTables();
         }
-        setSchemaVersion((v) => v + 1);
+        markSchemaChanged(activeConnectionId);
     };
 
     const handleCreateContainerSuccess = async (name: string) => {
@@ -704,6 +702,7 @@ export const ExplorerSidebar = ({
     // bumping the version makes expanded tables re-read their columns, keys and
     // indexes as well (#1787). The sidebar can show several connections, so any
     // connection's change bumps it: the cost is one metadata re-read per DDL.
+    // The provider also empties the completion caches of the event's connection.
     useEffect(() => {
         const unlisten = client.subscribe('schema-changed', () => {
             setSchemaVersion((v) => v + 1);
@@ -1294,7 +1293,7 @@ export const ExplorerSidebar = ({
                             table: t_name,
                             indexName: name,
                         });
-                        setSchemaVersion((v) => v + 1);
+                        markSchemaChanged(activeConnectionId);
                     } catch (e) {
                         showAlert(t('sidebar.failDeleteIndex') + toErrorMessage(e), {
                             title: t('common.error'),
@@ -1322,7 +1321,7 @@ export const ExplorerSidebar = ({
                             table: t_name,
                             fkName: name,
                         });
-                        setSchemaVersion((v) => v + 1);
+                        markSchemaChanged(activeConnectionId);
                     } catch (e) {
                         showAlert(toErrorMessage(e), {
                             title: t('common.error'),
@@ -2696,7 +2695,9 @@ export const ExplorerSidebar = ({
                                                                                 : {}),
                                                                         },
                                                                     );
-                                                                    setSchemaVersion((v) => v + 1);
+                                                                    markSchemaChanged(
+                                                                        activeConnectionId,
+                                                                    );
                                                                 } catch (e) {
                                                                     showAlert(
                                                                         t(
@@ -2748,7 +2749,9 @@ export const ExplorerSidebar = ({
                                                                                 : {}),
                                                                         },
                                                                     );
-                                                                    setSchemaVersion((v) => v + 1);
+                                                                    markSchemaChanged(
+                                                                        activeConnectionId,
+                                                                    );
                                                                 } catch (e) {
                                                                     showAlert(toErrorMessage(e), {
                                                                         title: t('common.error'),
@@ -3161,7 +3164,7 @@ export const ExplorerSidebar = ({
                                                                 indexName: name,
                                                                 schema: dbName,
                                                             });
-                                                            setSchemaVersion((v) => v + 1);
+                                                            markSchemaChanged(activeConnectionId);
                                                         } catch (e) {
                                                             showAlert(
                                                                 t('sidebar.failDeleteIndex') +
@@ -3202,7 +3205,7 @@ export const ExplorerSidebar = ({
                                                                     schema: dbName,
                                                                 },
                                                             );
-                                                            setSchemaVersion((v) => v + 1);
+                                                            markSchemaChanged(activeConnectionId);
                                                         } catch (e) {
                                                             showAlert(toErrorMessage(e), {
                                                                 title: t('common.error'),
@@ -3429,7 +3432,7 @@ export const ExplorerSidebar = ({
                                                                 schema,
                                                                 database,
                                                             });
-                                                            setSchemaVersion((v) => v + 1);
+                                                            markSchemaChanged(activeConnectionId);
                                                         } catch (e) {
                                                             showAlert(
                                                                 t('sidebar.failDeleteIndex') +
@@ -3477,7 +3480,7 @@ export const ExplorerSidebar = ({
                                                                     database,
                                                                 },
                                                             );
-                                                            setSchemaVersion((v) => v + 1);
+                                                            markSchemaChanged(activeConnectionId);
                                                         } catch (e) {
                                                             showAlert(toErrorMessage(e), {
                                                                 title: t('common.error'),
@@ -4320,7 +4323,7 @@ export const ExplorerSidebar = ({
                                                                           : {}),
                                                                   },
                                                               );
-                                                              setSchemaVersion((v) => v + 1);
+                                                              markSchemaChanged(activeConnectionId);
                                                           } catch (e) {
                                                               showAlert(
                                                                   t('sidebar.failDeleteIndex') +
@@ -4407,7 +4410,9 @@ export const ExplorerSidebar = ({
                                                                             : {}),
                                                                     },
                                                                 );
-                                                                setSchemaVersion((v) => v + 1);
+                                                                markSchemaChanged(
+                                                                    activeConnectionId,
+                                                                );
                                                             } catch (e) {
                                                                 showAlert(String(e), {
                                                                     kind: 'error',
@@ -5549,7 +5554,7 @@ export const ExplorerSidebar = ({
                 <ModifyColumnModal
                     isOpen={modifyColumnModal.isOpen}
                     onClose={() => setModifyColumnModal({...modifyColumnModal, isOpen: false})}
-                    onSuccess={() => setSchemaVersion((v) => v + 1)}
+                    onSuccess={() => markSchemaChanged(activeConnectionId)}
                     connectionId={activeConnectionId}
                     tableName={modifyColumnModal.tableName}
                     driver={activeDriver || 'sqlite'}
@@ -5570,7 +5575,7 @@ export const ExplorerSidebar = ({
                 <CreateIndexModal
                     isOpen={createIndexModal.isOpen}
                     onClose={() => setCreateIndexModal({...createIndexModal, isOpen: false})}
-                    onSuccess={() => setSchemaVersion((v) => v + 1)}
+                    onSuccess={() => markSchemaChanged(activeConnectionId)}
                     connectionId={activeConnectionId}
                     tableName={createIndexModal.tableName}
                     driver={activeDriver || 'sqlite'}
@@ -5585,7 +5590,7 @@ export const ExplorerSidebar = ({
                     onClose={() =>
                         setCreateForeignKeyModal({...createForeignKeyModal, isOpen: false})
                     }
-                    onSuccess={() => setSchemaVersion((v) => v + 1)}
+                    onSuccess={() => markSchemaChanged(activeConnectionId)}
                     connectionId={activeConnectionId}
                     tableName={createForeignKeyModal.tableName}
                     driver={activeDriver || 'sqlite'}
