@@ -1,5 +1,7 @@
 import {describe, expect, it} from 'vitest';
 import {formatQueryHistoryAsSql} from '@/utils/queryHistoryExport';
+import {splitQueries} from '@/utils/sqlSplitter';
+import {resolveSqlSyntax} from '@/utils/sqlSyntax';
 import type {QueryHistoryEntry} from '@/types/queryHistory';
 
 const entry: QueryHistoryEntry = {
@@ -68,13 +70,112 @@ describe('formatQueryHistoryAsSql', () => {
         ['SELECT 1;  \n', 'SELECT 1;'],
         ['SELECT 1 -- note', 'SELECT 1 -- note\n;'],
         ['SELECT 1 -- note;', 'SELECT 1 -- note;\n;'],
-        ['SELECT 1 # note', 'SELECT 1 # note\n;'],
-        ['SELECT 1 # note;', 'SELECT 1 # note;\n;'],
+        ['SELECT 1; -- note', 'SELECT 1; -- note'],
+        ['SELECT 1; /* note */', 'SELECT 1; /* note */'],
+        ['SELECT 1 /* note */', 'SELECT 1 /* note */;'],
         ["SELECT 'first;\nsecond'", "SELECT 'first;\nsecond';"],
     ])('terminates SQL without rewriting its contents: %s', (sql, expected) => {
-        expect(formatQueryHistoryAsSql([{...entry, sql}], 'UTC')).toBe(
-            `-- 2026-10-27 09:14:02 · success · 12 ms\n${expected}\n`,
+        const out = formatQueryHistoryAsSql(
+            [
+                {...entry, sql},
+                {...entry, id: '2', sql: 'SELECT 2'},
+            ],
+            'UTC',
         );
+        expect(out).toBe(
+            `-- 2026-10-27 09:14:02 · success · 12 ms\n${expected}\n\n` +
+                '-- 2026-10-27 09:14:02 · success · 12 ms\nSELECT 2;\n',
+        );
+        expect(splitQueries(out, 'postgres')).toHaveLength(2);
+    });
+
+    it.each([
+        ["SELECT '#hashtag' FROM posts;", "SELECT '#hashtag' FROM posts;"],
+        ["SELECT '#hashtag'", "SELECT '#hashtag';"],
+        ["SELECT 'a--b';", "SELECT 'a--b';"],
+        ["SELECT 'a--b'", "SELECT 'a--b';"],
+    ])('ignores comment markers inside strings across dialects: %s', (sql, expected) => {
+        for (const dialect of ['postgres', 'mysql'] as const) {
+            const out = formatQueryHistoryAsSql(
+                [
+                    {...entry, sql},
+                    {...entry, id: '2', sql: 'SELECT 2'},
+                ],
+                'UTC',
+                dialect,
+            );
+            expect(out).toBe(
+                `-- 2026-10-27 09:14:02 · success · 12 ms\n${expected}\n\n` +
+                    '-- 2026-10-27 09:14:02 · success · 12 ms\nSELECT 2;\n',
+            );
+            expect(splitQueries(out, dialect)).toHaveLength(2);
+        }
+    });
+
+    it.each([
+        ['SELECT 5 # 3', 'SELECT 5 # 3;'],
+        ['SELECT 5 # 3;', 'SELECT 5 # 3;'],
+        ["SELECT data #> '{a}' FROM t;", "SELECT data #> '{a}' FROM t;"],
+    ])('does not treat PostgreSQL # operators as comments: %s', (sql, expected) => {
+        const out = formatQueryHistoryAsSql(
+            [
+                {...entry, sql},
+                {...entry, id: '2', sql: 'SELECT 2'},
+            ],
+            'UTC',
+            'postgres',
+        );
+        expect(out).toBe(
+            `-- 2026-10-27 09:14:02 · success · 12 ms\n${expected}\n\n` +
+                '-- 2026-10-27 09:14:02 · success · 12 ms\nSELECT 2;\n',
+        );
+        expect(splitQueries(out, 'postgres')).toHaveLength(2);
+    });
+
+    it.each([
+        ['SELECT 1 # note', 'SELECT 1 # note\n;'],
+        ['SELECT 1 # note;', 'SELECT 1 # note;\n;'],
+        ['SELECT 1; # note', 'SELECT 1; # note'],
+        ['SELECT 1 -- \r\n', 'SELECT 1 --\n;'],
+        ['SELECT 1; -- ', 'SELECT 1; --'],
+        ['SELECT 1 --\f note', 'SELECT 1 --\f note\n;'],
+        ['SELECT 1 -- note\n;', 'SELECT 1 -- note\n;'],
+        ['SELECT 1--1', 'SELECT 1--1;'],
+        ['SELECT 1--1;', 'SELECT 1--1;'],
+    ])('preserves MySQL comment and statement boundaries for %s', (sql, expected) => {
+        const out = formatQueryHistoryAsSql(
+            [
+                {...entry, sql},
+                {...entry, id: '2', sql: 'SELECT 2'},
+            ],
+            'UTC',
+            'mysql',
+        );
+        expect(out).toBe(
+            `-- 2026-10-27 09:14:02 · success · 12 ms\n${expected}\n\n` +
+                '-- 2026-10-27 09:14:02 · success · 12 ms\nSELECT 2;\n',
+        );
+        expect(splitQueries(out, 'mysql')).toHaveLength(2);
+    });
+
+    it('uses the hash comment capability of a plugin driver', () => {
+        const syntax = resolveSqlSyntax({
+            sql_dialect: 'generic',
+            sql_syntax: {hash_comments: true},
+        });
+        const out = formatQueryHistoryAsSql(
+            [
+                {...entry, sql: 'SELECT 1 # note'},
+                {...entry, id: '2', sql: "SELECT '#'"},
+            ],
+            'UTC',
+            syntax,
+        );
+        expect(out).toBe(
+            '-- 2026-10-27 09:14:02 · success · 12 ms\nSELECT 1 # note\n;\n\n' +
+                "-- 2026-10-27 09:14:02 · success · 12 ms\nSELECT '#';\n",
+        );
+        expect(splitQueries(out, syntax)).toHaveLength(2);
     });
 
     it('returns no content for an empty history', () => {

@@ -6,6 +6,7 @@ import {QueryHistorySection} from '@/components/layout/sidebar/QueryHistorySecti
 import {TabularisClientContext} from '@/contexts/TabularisClientContext';
 import type {TabularisClient} from '@/api/client';
 import type {QueryHistoryEntry} from '@/types/queryHistory';
+import {resolveSqlSyntax} from '@/utils/sqlSyntax';
 
 const {downloadFile} = vi.hoisted(() => ({downloadFile: vi.fn()}));
 vi.mock('@/hooks/usePlatformCapabilities', () => ({
@@ -148,7 +149,7 @@ const CONNECTION_A = [
 ];
 const CONNECTION_B = [makeEntry('b-billing', 'billing'), makeEntry('b-hr', 'hr')];
 
-function renderSection(entries: QueryHistoryEntry[]) {
+function renderSection(entries: QueryHistoryEntry[], extraProps?: SectionProps) {
     const props = {
         isLoading: false,
         recoveryNotice: null,
@@ -156,6 +157,7 @@ function renderSection(entries: QueryHistoryEntry[]) {
         onDoubleClick: vi.fn(),
         onContextMenu: vi.fn(),
         onClearAll: vi.fn(),
+        ...extraProps,
     };
     const view = render(<QueryHistorySection entries={entries} {...props} />);
     return {
@@ -422,6 +424,58 @@ describe('QueryHistorySection export', () => {
         });
         expect(screen.getByRole('button', {name: 'sidebar.exportHistory'})).toBeEnabled();
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('uses the resolved plugin sqlSyntax when exporting history', async () => {
+        const syntax = resolveSqlSyntax({
+            sql_dialect: 'generic',
+            sql_syntax: {hash_comments: true},
+        });
+        renderSection(
+            [
+                {...entry, id: 'hash-comment', sql: 'SELECT 1 # note'},
+                {
+                    ...entry,
+                    id: 'hash-literal',
+                    sql: "SELECT '#'",
+                    executedAt: '2026-10-16T12:00:00.000Z',
+                },
+            ],
+            {sqlSyntax: syntax},
+        );
+
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', {name: 'sidebar.exportHistory'}));
+        });
+
+        const contents = new TextDecoder().decode(downloadFile.mock.calls[0][0].contents);
+        expect(contents).toContain('SELECT 1 # note\n;\n');
+        expect(contents).toContain("SELECT '#';\n");
+    });
+
+    it('uses dialect rules when exporting postgres history', async () => {
+        renderSection(
+            [
+                {...entry, id: 'pg-op', sql: 'SELECT 5 # 3;'},
+                {
+                    ...entry,
+                    id: 'pg-comment',
+                    sql: 'SELECT 1; -- note',
+                    executedAt: '2026-10-16T12:00:00.000Z',
+                },
+            ],
+            {dialect: 'postgres'},
+        );
+
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', {name: 'sidebar.exportHistory'}));
+        });
+
+        const contents = new TextDecoder().decode(downloadFile.mock.calls[0][0].contents);
+        expect(contents).toContain('SELECT 5 # 3;\n');
+        expect(contents).not.toContain('SELECT 5 # 3;\n;');
+        expect(contents).toContain('SELECT 1; -- note\n');
+        expect(contents).not.toContain('SELECT 1; -- note\n;');
     });
 });
 

@@ -27,6 +27,7 @@ import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {TabularisClientContext} from '@/contexts/TabularisClientContext';
 import {downloadTextFile} from '@/utils/fileDownloads';
 import {formatQueryHistoryAsSql} from '@/utils/queryHistoryExport';
+import type {DialectInput} from '@/utils/sqlSplitter';
 import {toErrorMessage} from '@/utils/errors';
 import {openNativePicker} from '@/utils/nativePicker';
 import {
@@ -63,6 +64,7 @@ import type {
 interface QueryHistorySectionProps {
     connectionId?: string | null;
     dialect?: string | null;
+    sqlSyntax?: DialectInput | null;
     entries: QueryHistoryEntry[];
     isLoading: boolean;
     isPaused?: boolean;
@@ -169,6 +171,7 @@ const INSIGHTS_SORT_LABEL_KEYS: Record<QueryHistoryInsightsSortField, string> = 
 export function QueryHistorySection({
     connectionId,
     dialect,
+    sqlSyntax,
     entries,
     isLoading,
     isPaused = false,
@@ -376,6 +379,7 @@ export function QueryHistorySection({
                 contents: formatQueryHistoryAsSql(
                     groupedEntries.flatMap(([, items]) => items),
                     settings.displayTimezone,
+                    sqlSyntax ?? dialect ?? undefined,
                 ),
                 mimeType: 'application/sql',
                 title: t('sidebar.exportHistory'),

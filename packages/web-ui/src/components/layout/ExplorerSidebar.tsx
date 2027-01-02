@@ -2138,6 +2138,10 @@ export const ExplorerSidebar = ({
                             <QueryHistorySection
                                 connectionId={activeConnectionId}
                                 dialect={activeCapabilities?.sql_dialect ?? activeDriver ?? null}
+                                sqlSyntax={resolveSqlSyntax(
+                                    activeCapabilities ??
+                                        allDrivers.find((driver) => driver.id === activeDriver),
+                                )}
                                 entries={historyEntries}
                                 isLoading={isHistoryLoading}
                                 isPaused={isHistoryPaused}
