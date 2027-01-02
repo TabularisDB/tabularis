@@ -6,8 +6,8 @@
 // but both may hold `CASE … END` expressions, so those are counted and their
 // END does not close the body. A MySQL body nests `BEGIN … END` blocks and
 // `CASE … END CASE` statements, closes its other flow control with `END IF`,
-// `END LOOP`, `END WHILE` and `END REPEAT`, and may use `begin` and `end` as
-// column names.
+// `END LOOP` (including MariaDB Oracle-mode `FOR`/`WHILE … LOOP`), `END WHILE`,
+// `END REPEAT` and `END FOR`, and may use `begin` and `end` as column names.
 
 import type {DialectOptions} from './index';
 import {scanComment, scanToken} from './tokenizer';
@@ -716,7 +716,11 @@ function onRoutineBodyWord(
         state.handler = 'CONDITION';
         state.handlerEnd = end;
         state.handlerCommentEnd = state.execCommentEnd;
-    } else if (atStart && COMPOUND_STATEMENT_OPENERS.has(word)) {
+    } else if (
+        atStart &&
+        COMPOUND_STATEMENT_OPENERS.has(word) &&
+        !isLabelColon(source, end, options, state.execCommentEnd)
+    ) {
         open.push(word === 'CASE' ? 'CASE_STATEMENT' : word);
     } else if (word === 'CASE' && state.previous !== 'END') {
         open.push('CASE');
@@ -738,7 +742,8 @@ function onRoutineBodyWord(
         } else if (
             innermost !== undefined &&
             FLOW_CONTROL_ENDS.has(innermost) &&
-            next === innermost &&
+            (next === innermost ||
+                (next === 'LOOP' && (innermost === 'FOR' || innermost === 'WHILE'))) &&
             (innermost === 'REPEAT' || atStart)
         ) {
             open.pop();
@@ -857,7 +862,9 @@ function processBodyCharacter(
                 (word === 'THEN' || word === 'ELSE') &&
                 state.open[state.open.length - 1] === 'CASE'
             ) &&
-            !(word === 'DO' && state.statementWord === 'DO');
+            !(word === 'DO' && state.statementWord === 'DO') &&
+            !(word === 'LOOP' && state.previous === 'END' && state.statementWord === 'END') &&
+            !(word === 'REPEAT' && state.previous === 'END');
     } else if (state.inBody) {
         if (word === 'CASE') state.caseDepth++;
         else if (word === 'END') {
