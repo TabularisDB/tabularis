@@ -75,6 +75,11 @@ pub enum Command {
     #[cfg(debug_assertions)]
     #[command(name = "__output-fixture", hide = true)]
     OutputFixture(OutputFixtureArgs),
+    /// List saved connections that the CLI is allowed to access
+    #[command(alias = "ls")]
+    Connections(ConnectionsArgs),
+    /// Show the read-only operations and effective limits for a connection
+    Capabilities(CapabilitiesArgs),
 }
 
 #[cfg(debug_assertions)]
@@ -85,6 +90,18 @@ pub struct OutputFixtureArgs {
 
     #[arg(long, value_enum, default_value_t)]
     pub format: crate::transport::cli::OutputFormat,
+}
+
+#[derive(Debug, ClapArgs)]
+pub struct ConnectionsArgs {
+    #[arg(long, value_enum, default_value_t)]
+    pub format: crate::transport::cli::OutputFormat,
+}
+
+#[derive(Debug, ClapArgs)]
+pub struct CapabilitiesArgs {
+    /// Connection name or ID
+    pub connection: String,
 }
 
 #[derive(Debug, ClapArgs)]

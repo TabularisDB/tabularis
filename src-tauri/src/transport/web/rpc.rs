@@ -380,6 +380,7 @@ enum ProductivityRpcCommand {
 enum PersistenceRpcCommand {
     GetConfig,
     SaveConfig,
+    SetCliConnectionAccess,
     GetConfigJson,
     SaveConfigJson,
     GetKeybindings,
@@ -797,6 +798,13 @@ struct ImportTableRequest {
 #[serde(deny_unknown_fields)]
 struct SaveConfigRequest {
     config: crate::config::AppConfig,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SetCliConnectionAccessRequest {
+    connection_id: String,
+    allowed: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3105,6 +3113,7 @@ impl PersistenceRpcCommand {
         Some(match name {
             "get_config" => Self::GetConfig,
             "save_config" => Self::SaveConfig,
+            "set_cli_connection_access" => Self::SetCliConnectionAccess,
             "get_config_json" => Self::GetConfigJson,
             "save_config_json" => Self::SaveConfigJson,
             "get_keybindings" => Self::GetKeybindings,
@@ -4158,6 +4167,13 @@ fn decode_persistence_command(
         PersistenceRpcCommand::SaveConfig => {
             let request: SaveConfigRequest = decode_payload(body)?;
             PersistenceCommand::SaveConfig(request.config)
+        }
+        PersistenceRpcCommand::SetCliConnectionAccess => {
+            let request: SetCliConnectionAccessRequest = decode_payload(body)?;
+            PersistenceCommand::SetCliConnectionAccess {
+                connection_id: request.connection_id,
+                allowed: request.allowed,
+            }
         }
         PersistenceRpcCommand::GetConfigJson => {
             decode_empty_payload(body)?;

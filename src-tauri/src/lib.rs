@@ -18,8 +18,8 @@ pub mod ai_approval;
 #[cfg(test)]
 pub mod ai_approval_tests;
 pub mod ai_approval_watcher;
-pub mod editor_requests;
 pub mod ai_assistants;
+pub mod editor_requests;
 
 pub mod ai_notebook_export;
 #[cfg(test)]
@@ -185,8 +185,79 @@ pub(crate) fn is_debug_mode() -> bool {
     runtime::bootstrap::is_debug_mode()
 }
 
+/// A release Windows build is a GUI-subsystem executable, so launching it from
+/// cmd/PowerShell does not attach its stdout/stderr to that console. Attach to
+/// the parent only when those handles are not already valid (which keeps pipes
+/// and redirects working), and open the console devices for Rust's stdio.
+#[cfg(all(windows, not(debug_assertions)))]
+fn attach_parent_console() {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        OPEN_EXISTING,
+    };
+    use windows_sys::Win32::System::Console::{
+        AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE,
+        STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+
+    let missing = |handle: HANDLE| handle.is_null() || handle == INVALID_HANDLE_VALUE;
+    let wide = |name: &str| {
+        std::ffi::OsStr::new(name)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect::<Vec<u16>>()
+    };
+
+    unsafe {
+        let stdout = GetStdHandle(STD_OUTPUT_HANDLE);
+        let stderr = GetStdHandle(STD_ERROR_HANDLE);
+        if !missing(stdout) && !missing(stderr) {
+            return;
+        }
+        if AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
+            return;
+        }
+
+        let output = CreateFileW(
+            wide("CONOUT$").as_ptr(),
+            FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            0,
+            std::ptr::null_mut(),
+        );
+        if output != INVALID_HANDLE_VALUE {
+            if missing(stdout) {
+                SetStdHandle(STD_OUTPUT_HANDLE, output);
+            }
+            if missing(stderr) {
+                SetStdHandle(STD_ERROR_HANDLE, output);
+            }
+        }
+
+        let input = CreateFileW(
+            wide("CONIN$").as_ptr(),
+            FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            0,
+            std::ptr::null_mut(),
+        );
+        if input != INVALID_HANDLE_VALUE && missing(GetStdHandle(STD_INPUT_HANDLE)) {
+            SetStdHandle(STD_INPUT_HANDLE, input);
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(all(windows, not(debug_assertions)))]
+    attach_parent_console();
+
     // When ssh re-executes this binary as its SSH_ASKPASS helper (see the
     // `askpass` module), serve the prompt and exit without booting the app.
     askpass::maybe_run_askpass_client();
@@ -298,6 +369,17 @@ pub fn run() {
         let rt = tokio::runtime::Runtime::new().expect("Failed to create Tokio runtime");
         rt.block_on(mcp::run_mcp_server());
         return;
+    }
+
+    if matches!(
+        &args.command,
+        Some(cli::Command::Connections(_)) | Some(cli::Command::Capabilities(_))
+    ) {
+        let rt = tokio::runtime::Runtime::new().expect("Failed to create Tokio runtime");
+        let exit_code = rt.block_on(transport::cli::commands::run(
+            args.command.as_ref().unwrap(),
+        ));
+        std::process::exit(exit_code);
     }
 
     #[cfg(feature = "desktop")]

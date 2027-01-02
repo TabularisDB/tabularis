@@ -2,6 +2,7 @@
 //! connection-resolution error paths.
 
 use super::*;
+use crate::application::connection_resolution::expand_ssh_params;
 use crate::models::DatabaseSelection;
 use serde_json::{json, Map, Value};
 
@@ -544,7 +545,7 @@ async fn expand_ssh_params_for_mcp_honors_ssh_user_override() {
         ssh_user: Some("  override-user  ".to_string()),
         ..Default::default()
     };
-    let expanded_override = expand_ssh_params_for_mcp(&with_override).await.unwrap();
+    let expanded_override = expand_ssh_params(&with_override).await.unwrap();
     assert_eq!(expanded_override.ssh_user.as_deref(), Some("override-user"));
     assert_eq!(
         expanded_override.ssh_host.as_deref(),
@@ -556,14 +557,14 @@ async fn expand_ssh_params_for_mcp_honors_ssh_user_override() {
         ssh_user: Some("   ".to_string()),
         ..with_override.clone()
     };
-    let expanded_blank = expand_ssh_params_for_mcp(&with_blank).await.unwrap();
+    let expanded_blank = expand_ssh_params(&with_blank).await.unwrap();
     assert_eq!(expanded_blank.ssh_user.as_deref(), Some("profile-user"));
 
     let without_override = ConnectionParams {
         ssh_user: None,
         ..with_override
     };
-    let expanded_default = expand_ssh_params_for_mcp(&without_override).await.unwrap();
+    let expanded_default = expand_ssh_params(&without_override).await.unwrap();
     assert_eq!(expanded_default.ssh_user.as_deref(), Some("profile-user"));
 }
 
@@ -648,7 +649,7 @@ async fn expand_ssh_params_for_mcp_resolves_jump_chain() {
         ssh_connection_id: Some("db-gate".to_string()),
         ..Default::default()
     };
-    let expanded = expand_ssh_params_for_mcp(&params).await.unwrap();
+    let expanded = expand_ssh_params(&params).await.unwrap();
     assert_eq!(expanded.ssh_host.as_deref(), Some("gate.example.com"));
     assert_eq!(expanded.ssh_allow_passphrase_prompt, Some(false));
     assert_eq!(expanded.ssh_jump_chain.len(), 2);

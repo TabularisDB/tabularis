@@ -1,8 +1,12 @@
 pub mod access_control;
 pub mod ai;
 pub mod api;
+pub mod cli_access;
+#[cfg(test)]
+mod cli_access_tests;
 pub mod connection_files;
 pub mod connection_lifecycle;
+pub mod connection_resolution;
 pub mod connections;
 pub mod data_files;
 pub mod database_objects;
@@ -24,6 +28,7 @@ pub mod missing_database;
 pub mod notebooks;
 pub mod object_catalog;
 pub mod operations;
+mod oracle_statements;
 pub mod output;
 pub mod persistence;
 pub mod plugin_accounts;

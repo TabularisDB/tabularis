@@ -1742,6 +1742,11 @@ export interface CommandMap {
 
     get_config: CommandDefinition<undefined, PersistedConfig, 'local-admin'>;
     save_config: CommandDefinition<{config: PersistedConfig}, void, 'local-admin'>;
+    set_cli_connection_access: CommandDefinition<
+        {connectionId: string; allowed: boolean},
+        string[],
+        'local-admin'
+    >;
     get_config_json: CommandDefinition<undefined, string, 'local-admin'>;
     save_config_json: CommandDefinition<{json: string}, void, 'local-admin'>;
 

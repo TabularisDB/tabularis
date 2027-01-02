@@ -187,27 +187,71 @@ function findTopWord(tokens: readonly SqlToken[], from: number, ...words: string
     return tokens.findIndex((token, k) => k > from && token.depth === 0 && isWord(token, ...words));
 }
 
+// Non-table keywords that can appear inside a table-reference list at depth 0.
+const NON_TABLE_WORDS = new Set([
+    'AS',
+    'ONLY',
+    'LATERAL',
+    'FINAL',
+    'WITH',
+    'JOIN',
+    'STRAIGHT_JOIN',
+    'INNER',
+    'LEFT',
+    'RIGHT',
+    'FULL',
+    'OUTER',
+    'CROSS',
+    'NATURAL',
+    'ON',
+    'USING',
+]);
+
+// Leading DML modifiers that precede target table names in DELETE / UPDATE.
+const TARGET_MODIFIERS = new Set([
+    'FROM',
+    'ONLY',
+    'LOW_PRIORITY',
+    'QUICK',
+    'IGNORE',
+    'TOP',
+    'PERCENT',
+]);
+
+const JOIN_MODIFIER_WORDS = new Set([
+    'INNER',
+    'LEFT',
+    'RIGHT',
+    'FULL',
+    'OUTER',
+    'CROSS',
+    'NATURAL',
+]);
+
 /** A top-level table name or alias, without quotes and case, or null. */
 function nameKey(token: SqlToken): string | null {
     if (token.depth !== 0) return null;
     if (token.kind === 'ident') return token.text.slice(1, -1).toUpperCase();
-    return token.kind === 'word' && token.upper !== 'AS' ? token.upper : null;
+    return token.kind === 'word' && !NON_TABLE_WORDS.has(token.upper) ? token.upper : null;
 }
 
 /**
- * Table names and aliases of a table list in `tokens[from, to)`, each as its
- * dotted parts (`public.t` is `PUBLIC`, `T`), skipping `ON` join conditions.
+ * Table names and aliases in `tokens[from, to)`, each as its dotted parts
+ * (`public.t` is `['PUBLIC', 'T']`).
  */
-function relationNames(tokens: readonly SqlToken[], from: number, to: number): string[][] {
+function sourceNames(tokens: readonly SqlToken[], from: number, to: number): string[][] {
     const names: string[][] = [];
-    let inCondition = false;
     for (let k = from; k < to; k += 1) {
         const token = tokens[k];
         if (token.depth !== 0) continue;
-        if (isWord(token, 'ON')) inCondition = true;
-        else if (isWord(token, 'JOIN') || isSymbol(token, ',')) inCondition = false;
+        // MySQL index hints (`USE/FORCE/IGNORE INDEX (...)`) and SQLite `INDEXED BY idx`.
+        if (isWord(token, 'USE', 'FORCE', 'IGNORE') && isWord(tokens[k + 1], 'INDEX', 'KEY')) {
+            break;
+        }
+        if (isWord(token, 'INDEXED') && isWord(tokens[k + 1], 'BY')) break;
+        if (isWord(token, 'NOT') && isWord(tokens[k + 1], 'INDEXED')) break;
         const key = nameKey(token);
-        if (!key || inCondition) continue;
+        if (!key) continue;
         const last = names.at(-1);
         if (last && isSymbol(tokens[k - 1], '.')) last.push(key);
         else names.push([key]);
@@ -222,44 +266,181 @@ function sameRelation(a: readonly string[], b: readonly string[]): boolean {
     return short.every((part, i) => part === long[offset + i]);
 }
 
-/**
- * The write's target takes part in the join at `join`, so a join condition
- * limits its rows: the join is in the `UPDATE` table list (MySQL), or a table
- * or alias before the `FROM` / `USING` list is one of its tables (`DELETE a FROM a JOIN b`).
- * In `UPDATE t ... FROM u JOIN v ON ...` (PostgreSQL) every row of `t` changes.
- */
-function targetJoined(tokens: readonly SqlToken[], main: number, join: number): boolean {
-    const set = isWord(tokens[main], 'UPDATE') ? findTopWord(tokens, main, 'SET') : -1;
-    if (join < set) return true;
-    let sources = -1;
-    for (let k = Math.max(main, set) + 1; k < join; k += 1) {
-        if (tokens[k].depth === 0 && isWord(tokens[k], 'FROM', 'USING')) sources = k;
+interface ParsedJoin {
+    modStart: number;
+    joinIdx: number;
+    kind: 'inner' | 'cross' | 'outer';
+    natural: boolean;
+}
+
+/** Top-level join operators inside a single comma-separated table reference `tokens[from, to)`. */
+function findChainJoins(tokens: readonly SqlToken[], from: number, to: number): ParsedJoin[] {
+    const joins: ParsedJoin[] = [];
+    for (let k = from; k < to; k += 1) {
+        if (tokens[k].depth !== 0 || !isWord(tokens[k], 'JOIN', 'STRAIGHT_JOIN')) continue;
+        let modStart = k;
+        while (
+            modStart > from &&
+            tokens[modStart - 1].depth === 0 &&
+            isWord(tokens[modStart - 1]) &&
+            JOIN_MODIFIER_WORDS.has(tokens[modStart - 1].upper)
+        ) {
+            modStart -= 1;
+        }
+        const mods = tokens.slice(modStart, k).map((t) => t.upper);
+        const isCross = mods.includes('CROSS');
+        const isOuter =
+            mods.includes('LEFT') ||
+            mods.includes('RIGHT') ||
+            mods.includes('FULL') ||
+            mods.includes('OUTER');
+        joins.push({
+            modStart,
+            joinIdx: k,
+            kind: isCross ? 'cross' : isOuter ? 'outer' : 'inner',
+            natural: mods.includes('NATURAL'),
+        });
     }
-    if (sources === -1) return true;
-    const targets = relationNames(tokens, main + 1, set === -1 ? sources : set);
-    const joined = relationNames(tokens, sources + 1, tokens.length);
-    return targets.some((target) => joined.some((name) => sameRelation(target, name)));
+    return joins;
 }
 
-/** Index of the first top-level inner `JOIN` after `from`, or -1. An outer join keeps every row of one side. */
-function findInnerJoin(tokens: readonly SqlToken[], from: number): number {
-    return tokens.findIndex(
-        (token, k) =>
-            k > from &&
-            token.depth === 0 &&
-            isWord(token, 'JOIN') &&
-            !isWord(tokens[k - 1], 'LEFT', 'RIGHT', 'FULL', 'OUTER'),
-    );
+/**
+ * Partitions all sources in `tokens[from, to)` into `filtered` (restricted by a
+ * conditioned inner join in their own Cartesian factor) and `unfiltered`
+ * (standalone comma items, `CROSS JOIN` factors, unconditioned joins, or outer-join sides).
+ */
+function partitionJoinedSources(
+    tokens: readonly SqlToken[],
+    from: number,
+    to: number,
+): {filtered: string[][]; unfiltered: string[][]} {
+    const filtered: string[][] = [];
+    const unfiltered: string[][] = [];
+
+    let groupStart = from;
+    for (let pos = from; pos <= to; pos += 1) {
+        const atEnd = pos === to || (tokens[pos].depth === 0 && isSymbol(tokens[pos], ','));
+        if (!atEnd) continue;
+
+        const joins = findChainJoins(tokens, groupStart, pos);
+        let chainFiltered: string[][] = [];
+        let chainUnfiltered = sourceNames(
+            tokens,
+            groupStart,
+            joins.length > 0 ? joins[0].modStart : pos,
+        );
+
+        for (let i = 0; i < joins.length; i += 1) {
+            const join = joins[i];
+            const segStart = join.joinIdx + 1;
+            const segEnd = i + 1 < joins.length ? joins[i + 1].modStart : pos;
+            let condIdx = -1;
+            for (let k = segStart; k < segEnd; k += 1) {
+                if (tokens[k].depth !== 0) continue;
+                if (
+                    isWord(tokens[k], 'ON') ||
+                    (isWord(tokens[k], 'USING') && isSymbol(tokens[k + 1], '('))
+                ) {
+                    condIdx = k;
+                    break;
+                }
+            }
+            const rhs = sourceNames(tokens, segStart, condIdx === -1 ? segEnd : condIdx);
+            const hasCondition = join.natural || condIdx !== -1;
+
+            if (join.kind === 'inner' && hasCondition) {
+                chainFiltered.push(...chainUnfiltered, ...rhs);
+                chainUnfiltered = [];
+            } else if (join.kind === 'cross' || (join.kind === 'inner' && !hasCondition)) {
+                // `CROSS JOIN` or MySQL conditionless `JOIN` starts a new Cartesian factor.
+                filtered.push(...chainFiltered);
+                unfiltered.push(...chainUnfiltered);
+                chainFiltered = [];
+                chainUnfiltered = [...rhs];
+            } else {
+                // Outer join: previously inner-filtered left sources stay filtered; outer-joined sources do not.
+                chainUnfiltered.push(...rhs);
+            }
+        }
+
+        filtered.push(...chainFiltered);
+        unfiltered.push(...chainUnfiltered);
+        groupStart = pos + 1;
+    }
+
+    return {filtered, unfiltered};
 }
 
-/** A top-level `ON`, or `USING (...)`, after the `JOIN` at `join`. */
-function hasJoinCondition(tokens: readonly SqlToken[], join: number): boolean {
-    return tokens.some(
-        (token, k) =>
-            k > join &&
-            token.depth === 0 &&
-            (isWord(token, 'ON') || (isWord(token, 'USING') && isSymbol(tokens[k + 1], '('))),
-    );
+/** Comma-separated target table items between `DELETE` / `UPDATE` and `to` (`SET` / `FROM` / `USING`). */
+function readTargetItems(tokens: readonly SqlToken[], from: number, to: number): string[][][] {
+    let k = from;
+    while (k < to) {
+        const token = tokens[k];
+        if (token.depth !== 0) {
+            k += 1;
+            continue;
+        }
+        // SQLite `UPDATE OR REPLACE ...`
+        if (isWord(token, 'OR') && k + 2 < to) {
+            k += 2;
+            continue;
+        }
+        if (
+            isWord(token) &&
+            TARGET_MODIFIERS.has(token.upper) &&
+            tokens
+                .slice(k + 1, to)
+                .some((t) => t.depth === 0 && (t.kind === 'word' || t.kind === 'ident'))
+        ) {
+            k += 1;
+            continue;
+        }
+        break;
+    }
+
+    const items: string[][][] = [];
+    let itemStart = k;
+    for (let pos = k; pos <= to; pos += 1) {
+        if (pos === to || (tokens[pos].depth === 0 && isSymbol(tokens[pos], ','))) {
+            const names = sourceNames(tokens, itemStart, pos);
+            if (names.length > 0) items.push(names);
+            itemStart = pos + 1;
+        }
+    }
+    return items;
+}
+
+/** Target qualifiers on the LHS of `SET col = ..., t.col = ...` up to `to`; `null` if any LHS is unqualified. */
+function readSetTargetQualifiers(
+    tokens: readonly SqlToken[],
+    setIdx: number,
+    to: number,
+): string[][] | null {
+    const qualifiers: string[][] = [];
+    let lhsStart = setIdx + 1;
+    while (lhsStart < to) {
+        let eqIdx = -1;
+        let nextComma = to;
+        for (let k = lhsStart; k < to; k += 1) {
+            if (tokens[k].depth !== 0) continue;
+            if (eqIdx === -1 && isSymbol(tokens[k], '=')) eqIdx = k;
+            else if (isSymbol(tokens[k], ',')) {
+                nextComma = k;
+                break;
+            }
+        }
+        if (eqIdx === -1) return null;
+        const parts: string[] = [];
+        for (let k = lhsStart; k < eqIdx; k += 1) {
+            if (tokens[k].depth !== 0 || isSymbol(tokens[k], '.')) continue;
+            const key = nameKey(tokens[k]);
+            if (key) parts.push(key);
+        }
+        if (parts.length < 2) return null;
+        qualifiers.push(parts.slice(0, -1));
+        lhsStart = nextComma + 1;
+    }
+    return qualifiers.length > 0 ? qualifiers : null;
 }
 
 /** A clause that follows `WHERE`; T-SQL `OPTION (...)` needs its `(`, so a table named `option` is not one. */
@@ -271,10 +452,65 @@ function isAfterWhereClause(tokens: readonly SqlToken[], k: number): boolean {
     );
 }
 
+/** Index of the first top-level clause after `WHERE`, or `tokens.length`. */
+function findAfterWhereIndex(tokens: readonly SqlToken[], from: number): number {
+    const clause = tokens.findIndex((_, k) => k > from && isAfterWhereClause(tokens, k));
+    return clause === -1 ? tokens.length : clause;
+}
+
 /** Offset after the last token before a clause that follows `WHERE`, or after the statement. */
 function findWhereInsertAt(tokens: readonly SqlToken[], from: number): number {
-    const clause = tokens.findIndex((_, k) => k > from && isAfterWhereClause(tokens, k));
-    return tokens[clause === -1 ? tokens.length - 1 : clause - 1].end;
+    const clause = findAfterWhereIndex(tokens, from);
+    return tokens[(clause === tokens.length ? tokens.length : clause) - 1].end;
+}
+
+function isFilteredTarget(
+    targetNames: readonly string[][],
+    filtered: readonly string[][],
+    unfiltered: readonly string[][],
+): boolean {
+    return (
+        targetNames.some((target) => filtered.some((name) => sameRelation(target, name))) &&
+        !targetNames.some((target) =>
+            unfiltered.some((name) => name.length === target.length && sameRelation(target, name)),
+        )
+    );
+}
+
+/**
+ * Whether every modified target table participates in a conditioned inner join
+ * within its own Cartesian factor (rather than a separate comma-joined or
+ * `CROSS JOIN`ed source, or an outer join that preserves all target rows).
+ */
+function isFilteredByInnerJoin(tokens: readonly SqlToken[], main: number, set: number): boolean {
+    const clauseEnd = findAfterWhereIndex(tokens, main);
+    let sources = -1;
+    for (let k = Math.max(main, set) + 1; k < clauseEnd; k += 1) {
+        if (tokens[k].depth !== 0) continue;
+        if (
+            isWord(tokens[k], 'FROM') ||
+            (isWord(tokens[k], 'USING') && !isSymbol(tokens[k + 1], '('))
+        ) {
+            sources = k;
+        }
+    }
+
+    if (sources !== -1) {
+        const targets = readTargetItems(tokens, main + 1, set === -1 ? sources : set);
+        if (targets.length === 0) return false;
+        const {filtered, unfiltered} = partitionJoinedSources(tokens, sources + 1, clauseEnd);
+        return targets.every((item) => isFilteredTarget(item, filtered, unfiltered));
+    }
+
+    if (set === -1) return false;
+
+    // MySQL `UPDATE <table_references> SET ...`: the join list precedes `SET`.
+    const {filtered, unfiltered} = partitionJoinedSources(tokens, main + 1, set);
+    if (filtered.length === 0) return false;
+    if (unfiltered.length === 0) return true;
+    const setQualifiers = readSetTargetQualifiers(tokens, set, clauseEnd);
+    if (!setQualifiers) return false;
+    return setQualifiers.every((qualifier) => isFilteredTarget([qualifier], filtered, unfiltered));
 }
 
 /**
@@ -285,15 +521,13 @@ function findWhereInsertAt(tokens: readonly SqlToken[], from: number): number {
 function findUnfilteredWrite(tokens: readonly SqlToken[]): SmellRange | null {
     const main = mainKeywordIndex(tokens);
     const verb = tokens[main];
+    const set = isWord(verb, 'UPDATE') ? findTopWord(tokens, main, 'SET') : -1;
     // `UPDATE STATISTICS` (T-SQL) changes no rows.
     const isUpdate =
-        isWord(verb, 'UPDATE') &&
-        !isWord(tokens[main + 1], 'STATISTICS') &&
-        findTopWord(tokens, main, 'SET') !== -1;
+        isWord(verb, 'UPDATE') && !isWord(tokens[main + 1], 'STATISTICS') && set !== -1;
     if (!isWord(verb, 'DELETE') && !isUpdate) return null;
     if (findTopWord(tokens, main, 'WHERE') !== -1) return null;
-    const join = findInnerJoin(tokens, main);
-    if (join !== -1 && targetJoined(tokens, main, join) && hasJoinCondition(tokens, join)) {
+    if (isFilteredByInnerJoin(tokens, main, set)) {
         return null;
     }
     return {

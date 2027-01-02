@@ -65,6 +65,10 @@ pub async fn open_connection_window(
         .disable_drag_drop_handler()
         .build()
         .map_err(|e| format!("Failed to create connection window: {}", e))?;
+    crate::transport::desktop::window_decorations::merge_title_bar_if_enabled(
+        [window.clone()],
+        &crate::config::get_cached_config(),
+    );
 
     // A dedicated connection window owns its connection: when it closes, tear
     // down the backend pool so the connection doesn't leak. The main window no
