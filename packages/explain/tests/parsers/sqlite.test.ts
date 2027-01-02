@@ -23,6 +23,45 @@ describe('sqlite parsers', () => {
             expect(relation).toBe('users');
             expect(indexCondition).toBe('idx_users_name');
         });
+
+        // The details below are what SQLite 3.50 prints.
+        it.each([
+            ['SCAN order items', 'Scan', 'order items', null],
+            ['SCAN order items LEFT-JOIN', 'Scan', 'order items', null],
+            [
+                'SEARCH order items USING INDEX idx sku (sku=?)',
+                'Search',
+                'order items',
+                'idx sku (sku=?)',
+            ],
+            [
+                'SEARCH order items USING INTEGER PRIMARY KEY (rowid=?)',
+                'Search',
+                'order items',
+                'PRIMARY KEY',
+            ],
+            ['SCAN search notes VIRTUAL TABLE INDEX 0:M1', 'Scan', 'search notes', null],
+        ])('keeps the whole table name in "%s"', (detail, nodeType, relation, index) => {
+            expect(parseSqliteDetail(detail)).toEqual([nodeType, relation, index]);
+        });
+
+        it.each([
+            // The primary key of a WITHOUT ROWID table.
+            ['SEARCH kv USING PRIMARY KEY (k=?)', 'kv', 'PRIMARY KEY'],
+            // No index fits the join, so SQLite builds one while the query runs.
+            [
+                'SEARCH b USING AUTOMATIC COVERING INDEX (user_id=?)',
+                'b',
+                'AUTOMATIC COVERING INDEX (user_id=?)',
+            ],
+            [
+                'SEARCH b USING AUTOMATIC PARTIAL COVERING INDEX (user_id=?)',
+                'b',
+                'AUTOMATIC PARTIAL COVERING INDEX (user_id=?)',
+            ],
+        ])('reads the index of "%s"', (detail, relation, index) => {
+            expect(parseSqliteDetail(detail)).toEqual(['Search', relation, index]);
+        });
     });
 
     describe('buildSqliteTree', () => {
