@@ -104,17 +104,18 @@ const SQLITE_ACCESS_PATH =
 /**
  * Splits `order items USING INDEX idx (sku=?)` into the table and the index.
  * SQLite does not quote the table, so a name with spaces is everything before
- * the access path.
+ * the access path. The ` LEFT-JOIN` it can end with belongs to neither.
  */
-function parseSqliteAccess(access: string): [string, string | null] {
+function parseSqliteAccess(text: string): [string, string | null] {
+    const access = text.replace(/ LEFT-JOIN$/, '');
     const path = SQLITE_ACCESS_PATH.exec(access);
-    if (path === null) return [access.replace(/ LEFT-JOIN$/, ''), null];
+    if (path === null) return [access, null];
 
-    const [text, primaryKey, automaticIndex] = path;
+    const [matched, primaryKey, automaticIndex] = path;
     const relation = access.slice(0, path.index);
     if (primaryKey !== undefined) return [relation, 'PRIMARY KEY'];
-    if (text.startsWith(' VIRTUAL')) return [relation, null];
-    const index = access.slice(path.index + text.length).trim();
+    if (matched.startsWith(' VIRTUAL')) return [relation, null];
+    const index = access.slice(path.index + matched.length).trim();
     // SQLite builds an automatic index for this query alone; it has no name.
     return [relation, automaticIndex === undefined ? index : `${automaticIndex} ${index}`];
 }

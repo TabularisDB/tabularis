@@ -59,6 +59,12 @@ describe('sqlite parsers', () => {
                 'b',
                 'AUTOMATIC PARTIAL COVERING INDEX (user_id=?)',
             ],
+            ['SEARCH b USING INDEX idx (user_id=?) LEFT-JOIN', 'b', 'idx (user_id=?)'],
+            [
+                'SEARCH b USING AUTOMATIC COVERING INDEX (user_id=?) LEFT-JOIN',
+                'b',
+                'AUTOMATIC COVERING INDEX (user_id=?)',
+            ],
         ])('reads the index of "%s"', (detail, relation, index) => {
             expect(parseSqliteDetail(detail)).toEqual(['Search', relation, index]);
         });
