@@ -352,9 +352,11 @@ export const ExplorerSidebar = ({
             : null) ??
         (historyMatchesExplorer ? activeDriver : null);
     const historyDialect = historyCapabilities?.sql_dialect ?? historyDriver ?? null;
-    const historySqlSyntax = resolveSqlSyntax(
-        historyCapabilities ?? allDrivers?.find((driver) => driver.id === historyDriver),
-    );
+    const historySyntaxSource =
+        historyCapabilities?.sql_syntax || historyCapabilities?.sql_dialect
+            ? historyCapabilities
+            : allDrivers?.find((driver) => driver.id === historyDriver);
+    const historySqlSyntax = historySyntaxSource ? resolveSqlSyntax(historySyntaxSource) : null;
 
     const {showAlert} = useAlert();
     const {showToast} = useToast();

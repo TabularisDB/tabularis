@@ -9,7 +9,13 @@ export const QueryHistoryProvider = ({children}: {children: ReactNode}) => {
     const client = useTabularisClient();
     const activeConnectionIdRef = useRef(activeConnectionId);
     activeConnectionIdRef.current = activeConnectionId;
-    const [entries, setEntries] = useState<QueryHistoryEntry[]>([]);
+    const [historyState, setHistoryState] = useState<{
+        connectionId: string | null;
+        entries: QueryHistoryEntry[];
+    }>({
+        connectionId: activeConnectionId,
+        entries: [],
+    });
     const [isLoading, setIsLoading] = useState(false);
     // Session-only pause toggle: survives opening/closing the history section
     // within the same provider session, and restores capture on app restart.
@@ -31,17 +37,25 @@ export const QueryHistoryProvider = ({children}: {children: ReactNode}) => {
     const refreshHistory = useCallback(async () => {
         const connectionId = activeConnectionIdRef.current;
         if (!connectionId) {
-            setEntries([]);
+            setHistoryState({connectionId: null, entries: []});
             setRecoveryNotice(null);
             setIsLoading(false);
             return;
         }
 
+        // Drop entries owned by a previous connection before awaiting the fetch
+        // so `connectionId` and `entries` never disagree during loading or on error.
+        setHistoryState((previous) =>
+            previous.connectionId === connectionId ? previous : {connectionId, entries: []},
+        );
+        setRecoveryNotice((previous) =>
+            previous && previous.connectionId === connectionId ? previous : null,
+        );
         setIsLoading(true);
         try {
             const result = await client.call('get_query_history', {connectionId});
             if (activeConnectionIdRef.current !== connectionId) return;
-            setEntries(result.entries);
+            setHistoryState({connectionId, entries: result.entries});
             if (result.recoveredBackupPath) {
                 setRecoveryNotice({
                     connectionId,
@@ -90,11 +104,13 @@ export const QueryHistoryProvider = ({children}: {children: ReactNode}) => {
                     database: database ?? null,
                 });
                 if (activeConnectionIdRef.current !== connectionId) return;
-                setEntries((previous) => {
-                    if (previous.length > 0 && previous[0].id === entry.id) {
-                        return [entry, ...previous.slice(1)];
+                setHistoryState((previous) => {
+                    const baseEntries =
+                        previous.connectionId === connectionId ? previous.entries : [];
+                    if (baseEntries.length > 0 && baseEntries[0].id === entry.id) {
+                        return {connectionId, entries: [entry, ...baseEntries.slice(1)]};
                     }
-                    return [entry, ...previous];
+                    return {connectionId, entries: [entry, ...baseEntries]};
                 });
             } catch (caught) {
                 console.error('Failed to add query history entry:', caught);
@@ -109,7 +125,14 @@ export const QueryHistoryProvider = ({children}: {children: ReactNode}) => {
         try {
             await client.call('delete_query_history_entry', {connectionId, id});
             if (activeConnectionIdRef.current === connectionId) {
-                setEntries((previous) => previous.filter((entry) => entry.id !== id));
+                setHistoryState((previous) =>
+                    previous.connectionId === connectionId
+                        ? {
+                              connectionId,
+                              entries: previous.entries.filter((entry) => entry.id !== id),
+                          }
+                        : previous,
+                );
             }
         } catch (error) {
             console.error('Failed to delete query history entry:', error);
@@ -123,7 +146,9 @@ export const QueryHistoryProvider = ({children}: {children: ReactNode}) => {
         try {
             await client.call('clear_query_history', {connectionId});
             if (activeConnectionIdRef.current === connectionId) {
-                setEntries([]);
+                setHistoryState((previous) =>
+                    previous.connectionId === connectionId ? {connectionId, entries: []} : previous,
+                );
             }
         } catch (error) {
             console.error('Failed to clear query history:', error);
@@ -138,8 +163,8 @@ export const QueryHistoryProvider = ({children}: {children: ReactNode}) => {
     return (
         <QueryHistoryContext.Provider
             value={{
-                connectionId: activeConnectionId,
-                entries,
+                connectionId: historyState.connectionId,
+                entries: historyState.entries,
                 isLoading,
                 isPaused,
                 setPaused,

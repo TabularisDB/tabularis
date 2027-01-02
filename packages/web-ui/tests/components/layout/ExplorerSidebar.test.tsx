@@ -2369,4 +2369,35 @@ describe('ExplorerSidebar — query history export syntax in split view', () => 
             '-- 2026-10-27 09:14:02 · success · 12 ms\nSELECT 1 --note\n;\n',
         );
     });
+
+    it('falls back to driver id syntax when capabilities and manifests are missing', async () => {
+        vi.mocked(useDatabase).mockReturnValue({
+            ...baseDatabaseState,
+            activeConnectionId: 'conn-pg',
+            activeDriver: 'postgres',
+            activeCapabilities: pgCaps,
+            connectionDataMap: {
+                'conn-pg': {driver: 'postgres', capabilities: pgCaps},
+                'conn-mysql': {driver: 'mysql'},
+            },
+        } as unknown as ReturnType<typeof useDatabase>);
+        vi.mocked(useQueryHistory).mockReturnValue({
+            connectionId: 'conn-mysql',
+            entries: [{...baseEntry, sql: 'SELECT 1 # note'}],
+            isLoading: false,
+            deleteEntry: vi.fn(),
+            clearHistory: vi.fn(),
+            recoveryNotice: null,
+            dismissRecoveryNotice: vi.fn(),
+        } as unknown as ReturnType<typeof useQueryHistory>);
+
+        renderHistorySidebar();
+        fireEvent.click(screen.getByRole('button', {name: 'sidebar.exportHistory'}));
+
+        await waitFor(() => expect(downloadFileSpy).toHaveBeenCalledTimes(1));
+        const payload = downloadFileSpy.mock.calls[0][0] as {contents: Uint8Array};
+        expect(new TextDecoder().decode(payload.contents)).toBe(
+            '-- 2026-10-27 09:14:02 · success · 12 ms\nSELECT 1 # note\n;\n',
+        );
+    });
 });

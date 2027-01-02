@@ -195,6 +195,24 @@ describe('scanNonCodeSpans', () => {
             ]);
             expect(scanNonCodeSpans('SELECT foo$$a$ + :real FROM t', 'postgres')).toEqual([]);
         });
+
+        it('scans long dollar-sign identifier runs without losing the trailing comment', () => {
+            const sql = 'SELECT 1 AS foo' + '$'.repeat(16000) + ' -- note';
+            const commentStart = sql.indexOf('--');
+            expect(scanNonCodeSpans(sql, 'postgres')).toEqual([
+                {start: commentStart, end: sql.length},
+            ]);
+        });
+
+        it('still scans adjacent dollar-quoted strings separately from trailing comments', () => {
+            const sql = 'SELECT $$a$$$$b$$ -- note';
+            const commentStart = sql.indexOf('--');
+            expect(scanNonCodeSpans(sql, 'postgres')).toEqual([
+                {start: 7, end: 12},
+                {start: 12, end: 17},
+                {start: commentStart, end: sql.length},
+            ]);
+        });
     });
 
     describe('oracle and mssql', () => {
