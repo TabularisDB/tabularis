@@ -138,6 +138,7 @@ export const QueryHistoryProvider = ({children}: {children: ReactNode}) => {
     return (
         <QueryHistoryContext.Provider
             value={{
+                connectionId: activeConnectionId,
                 entries,
                 isLoading,
                 isPaused,

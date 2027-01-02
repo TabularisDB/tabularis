@@ -21,6 +21,7 @@ import {tableTransferCommandStore} from '@/utils/tableTransferCommands';
 
 const translateMock = vi.hoisted(() => (key: string) => key);
 const toastSpy = vi.hoisted(() => vi.fn());
+const downloadFileSpy = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 
 vi.mock('i18next', () => ({default: {language: 'en', hasResourceBundle: () => true}}));
 vi.mock('react-i18next', () => ({
@@ -47,7 +48,10 @@ vi.mock('@/hooks/useSecondaryWindows', () => ({
     useSecondaryWindows: () => ({openSchemaDiagram: vi.fn()}),
 }));
 vi.mock('@/hooks/usePlatformCapabilities', () => ({
-    usePlatformCapabilities: () => ({chooseInputFile: vi.fn()}),
+    usePlatformCapabilities: () => ({
+        chooseInputFile: vi.fn(),
+        downloadFile: downloadFileSpy,
+    }),
 }));
 const sidebarEvents = vi.hoisted(() => ({
     schemaChanged: new Set<(payload: {connectionId: string}) => void>(),
@@ -2194,5 +2198,175 @@ describe('ExplorerSidebar — create database / schema actions (#839)', () => {
             ]);
         });
         expect(baseDatabaseState.loadNestedSchemas).toHaveBeenCalledWith('app', undefined, true);
+    });
+});
+
+describe('ExplorerSidebar — query history export syntax in split view', () => {
+    const pgCaps = {
+        schemas: true,
+        file_based: false,
+        folder_based: false,
+        identifier_quote: '"',
+        sql_dialect: 'postgres',
+    };
+    const mysqlCaps = {
+        schemas: false,
+        file_based: false,
+        folder_based: false,
+        identifier_quote: '`',
+        sql_dialect: 'mysql',
+    };
+    const baseEntry = {
+        id: 'h1',
+        executedAt: '2026-10-27T09:14:02.000Z',
+        executionTimeMs: 12,
+        status: 'success' as const,
+        rowsAffected: 1,
+        error: null,
+        database: 'app',
+    };
+
+    const baseDatabaseState = {
+        activeTable: null,
+        setActiveTable: vi.fn(),
+        tables: [],
+        views: [],
+        routines: [],
+        triggers: [],
+        schemas: [] as string[],
+        schemaDataMap: {},
+        databaseDataMap: {},
+        nestedDatabaseDataMap: {},
+        selectedSchemas: [] as string[],
+        selectedDatabases: [] as string[],
+        availableDatabases: [] as string[],
+        isLoadingTables: false,
+        isLoadingSchemas: false,
+        needsSchemaSelection: false,
+        connect: vi.fn(),
+        loadSchemaData: vi.fn(),
+        refreshSchemaData: vi.fn(),
+        setSelectedSchemas: vi.fn(),
+        refreshSchemas: vi.fn(),
+        loadDatabaseData: vi.fn(),
+        setSelectedDatabases: vi.fn(),
+        loadNestedSchemas: vi.fn(),
+        setSelectedSchemasForDatabase: vi.fn(),
+        refreshDatabaseSelection: vi.fn(),
+        connections: [],
+        connectionDataMap: {
+            'conn-pg': {driver: 'postgres', capabilities: pgCaps},
+            'conn-mysql': {driver: 'mysql', capabilities: mysqlCaps},
+        },
+    };
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        downloadFileSpy.mockResolvedValue(true);
+        vi.mocked(useSavedQueries).mockReturnValue({
+            queries: [],
+            folders: [],
+            deleteQuery: vi.fn(),
+            getQueryVersions: vi.fn(),
+            restoreQueryVersion: vi.fn(),
+            updateQuery: vi.fn(),
+            saveQuery: vi.fn(),
+        } as unknown as ReturnType<typeof useSavedQueries>);
+        vi.mocked(useAlert).mockReturnValue({
+            showAlert: vi.fn(),
+        } as unknown as ReturnType<typeof useAlert>);
+        vi.mocked(useDrivers).mockReturnValue({
+            allDrivers: [],
+        } as unknown as ReturnType<typeof useDrivers>);
+        vi.mocked(useEditor).mockReturnValue({
+            tabs: [],
+            openNotebook: vi.fn(),
+            updateTab: vi.fn(),
+            closeTab: vi.fn(),
+            addTab: vi.fn(),
+            setActiveTabId: vi.fn(),
+        } as unknown as ReturnType<typeof useEditor>);
+        vi.mocked(useSettings).mockReturnValue({
+            settings: {displayTimezone: 'UTC'},
+        } as unknown as ReturnType<typeof useSettings>);
+        vi.mocked(useConnectionLayoutContext).mockReturnValue({
+            splitView: {connectionIds: ['conn-pg', 'conn-mysql']},
+            isSplitVisible: true,
+            explorerConnectionId: null,
+            setExplorerConnectionId: vi.fn(),
+        } as unknown as ReturnType<typeof useConnectionLayoutContext>);
+        vi.mocked(useDatabaseObjectNavigation).mockReturnValue({
+            open: vi.fn(),
+            count: vi.fn(),
+            newConsole: vi.fn(),
+            openRoutineDefinition: vi.fn(),
+            openTriggerDefinition: vi.fn(),
+            openDefinition: vi.fn(),
+        } as unknown as ReturnType<typeof useDatabaseObjectNavigation>);
+    });
+
+    const renderHistorySidebar = () =>
+        render(
+            <ExplorerSidebar
+                sidebarWidth={280}
+                startResize={vi.fn()}
+                onCollapse={vi.fn()}
+                sidebarTab="history"
+                onSidebarTabChange={vi.fn()}
+            />,
+        );
+
+    it('uses MySQL syntax when exporting MySQL history while explorer focuses PostgreSQL', async () => {
+        vi.mocked(useDatabase).mockReturnValue({
+            ...baseDatabaseState,
+            activeConnectionId: 'conn-pg',
+            activeDriver: 'postgres',
+            activeCapabilities: pgCaps,
+        } as unknown as ReturnType<typeof useDatabase>);
+        vi.mocked(useQueryHistory).mockReturnValue({
+            connectionId: 'conn-mysql',
+            entries: [{...baseEntry, sql: 'SELECT 1 # note'}],
+            isLoading: false,
+            deleteEntry: vi.fn(),
+            clearHistory: vi.fn(),
+            recoveryNotice: null,
+            dismissRecoveryNotice: vi.fn(),
+        } as unknown as ReturnType<typeof useQueryHistory>);
+
+        renderHistorySidebar();
+        fireEvent.click(screen.getByRole('button', {name: 'sidebar.exportHistory'}));
+
+        await waitFor(() => expect(downloadFileSpy).toHaveBeenCalledTimes(1));
+        const payload = downloadFileSpy.mock.calls[0][0] as {contents: Uint8Array};
+        expect(new TextDecoder().decode(payload.contents)).toBe(
+            '-- 2026-10-27 09:14:02 · success · 12 ms\nSELECT 1 # note\n;\n',
+        );
+    });
+
+    it('uses PostgreSQL syntax when exporting PostgreSQL history while explorer focuses MySQL', async () => {
+        vi.mocked(useDatabase).mockReturnValue({
+            ...baseDatabaseState,
+            activeConnectionId: 'conn-mysql',
+            activeDriver: 'mysql',
+            activeCapabilities: mysqlCaps,
+        } as unknown as ReturnType<typeof useDatabase>);
+        vi.mocked(useQueryHistory).mockReturnValue({
+            connectionId: 'conn-pg',
+            entries: [{...baseEntry, sql: 'SELECT 1 --note'}],
+            isLoading: false,
+            deleteEntry: vi.fn(),
+            clearHistory: vi.fn(),
+            recoveryNotice: null,
+            dismissRecoveryNotice: vi.fn(),
+        } as unknown as ReturnType<typeof useQueryHistory>);
+
+        renderHistorySidebar();
+        fireEvent.click(screen.getByRole('button', {name: 'sidebar.exportHistory'}));
+
+        await waitFor(() => expect(downloadFileSpy).toHaveBeenCalledTimes(1));
+        const payload = downloadFileSpy.mock.calls[0][0] as {contents: Uint8Array};
+        expect(new TextDecoder().decode(payload.contents)).toBe(
+            '-- 2026-10-27 09:14:02 · success · 12 ms\nSELECT 1 --note\n;\n',
+        );
     });
 });

@@ -216,11 +216,28 @@ function scanEString(source: string, position: number): Token {
 // `$función$` is a tag too.
 const DOLLAR_TAG_RE = /\$((?:[\p{L}_][\p{L}\p{N}_]*)?)\$/uy;
 
+const PG_IDENT_START_RE = /[\p{L}_]/u;
+const PG_IDENT_CONT_RE = /[\p{L}\p{N}_$]/u;
+
+function isDollarQuoteIdentBoundary(source: string, prevIndex: number): boolean {
+    if (prevIndex < 0) return false;
+    const prev = source[prevIndex];
+    if (!PG_IDENT_CONT_RE.test(prev)) return false;
+    if (prev !== '$') return true;
+    // PostgreSQL allows `$` after the first character of an unquoted identifier
+    // (e.g. `foo$$$`). Walk back to distinguish an identifier from a `$`-ended token.
+    let i = prevIndex;
+    while (i > 0 && PG_IDENT_CONT_RE.test(source[i - 1])) {
+        i--;
+    }
+    return PG_IDENT_START_RE.test(source[i]);
+}
+
 function scanDollarQuoted(source: string, position: number): Token | null {
     // PostgreSQL requires a dollar quote that follows an identifier or
     // keyword to be separated from it by whitespace; `foo$tag$` is a
     // single identifier, not an opener.
-    if (isIdentBoundary(source, position - 1)) return null;
+    if (isDollarQuoteIdentBoundary(source, position - 1)) return null;
     DOLLAR_TAG_RE.lastIndex = position;
     const match = DOLLAR_TAG_RE.exec(source);
     if (!match) return null;

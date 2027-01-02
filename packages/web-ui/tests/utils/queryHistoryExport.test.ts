@@ -74,6 +74,8 @@ describe('formatQueryHistoryAsSql', () => {
         ['SELECT 1; /* note */', 'SELECT 1; /* note */'],
         ['SELECT 1 /* note */', 'SELECT 1 /* note */;'],
         ["SELECT 'first;\nsecond'", "SELECT 'first;\nsecond';"],
+        ['SELECT 1 AS foo$$$ -- note', 'SELECT 1 AS foo$$$ -- note\n;'],
+        ['SELECT 1 AS foo$$a$ -- note', 'SELECT 1 AS foo$$a$ -- note\n;'],
     ])('terminates SQL without rewriting its contents: %s', (sql, expected) => {
         const out = formatQueryHistoryAsSql(
             [

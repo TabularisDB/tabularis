@@ -4,6 +4,7 @@ import type {QueryHistoryEntry, QueryHistoryRecoveryNotice} from '@/types/queryH
 export type {QueryHistoryEntry};
 
 export interface QueryHistoryContextType {
+    connectionId: string | null;
     entries: QueryHistoryEntry[];
     isLoading: boolean;
     isPaused: boolean;

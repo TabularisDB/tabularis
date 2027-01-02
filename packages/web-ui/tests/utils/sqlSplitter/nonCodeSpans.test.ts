@@ -186,6 +186,15 @@ describe('scanNonCodeSpans', () => {
                 scanNonCodeSpans('SELECT foo$tag$ + :real + bar$tag$ FROM t', 'postgres'),
             ).toEqual([]);
         });
+
+        it('does not open a dollar quote inside an identifier containing dollar signs', () => {
+            const sql = 'SELECT 1 AS foo$$$ -- note';
+            const commentStart = sql.indexOf('--');
+            expect(scanNonCodeSpans(sql, 'postgres')).toEqual([
+                {start: commentStart, end: sql.length},
+            ]);
+            expect(scanNonCodeSpans('SELECT foo$$a$ + :real FROM t', 'postgres')).toEqual([]);
+        });
     });
 
     describe('oracle and mssql', () => {
