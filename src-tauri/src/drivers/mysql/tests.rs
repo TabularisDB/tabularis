@@ -363,6 +363,36 @@ mod script_sql_mode_tests {
     }
 }
 
+mod dump_sql_mode_tests {
+    use super::super::helpers::mysql_dump_sql_mode;
+
+    #[test]
+    fn takes_out_the_modes_that_refuse_zero_dates() {
+        assert_eq!(
+            mysql_dump_sql_mode("STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ANSI_QUOTES")
+                .as_deref(),
+            Some("STRICT_TRANS_TABLES,ANSI_QUOTES")
+        );
+        assert_eq!(
+            mysql_dump_sql_mode(
+                "STRICT_TRANS_TABLES,STRICT_ALL_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,\
+                 ERROR_FOR_DIVISION_BY_ZERO,TRADITIONAL,NO_ENGINE_SUBSTITUTION"
+            )
+            .as_deref(),
+            Some(
+                "STRICT_TRANS_TABLES,STRICT_ALL_TABLES,ERROR_FOR_DIVISION_BY_ZERO,\
+                 NO_ENGINE_SUBSTITUTION"
+            )
+        );
+    }
+
+    #[test]
+    fn leaves_a_mode_that_accepts_them_alone() {
+        assert_eq!(mysql_dump_sql_mode("STRICT_TRANS_TABLES"), None);
+        assert_eq!(mysql_dump_sql_mode(""), None);
+    }
+}
+
 mod column_default_sql_tests {
     use super::super::helpers::{
         mysql_default_sql, mysql_is_generated, mysql_is_invisible, mysql_on_update, mysql_reports_hex_binary_defaults,

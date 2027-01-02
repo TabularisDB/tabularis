@@ -1075,6 +1075,192 @@ async fn database_dump_restores_triggers() {
     }
 }
 
+/// Zero dates, as values and as a default.
+const ZERO_DATE_FIXTURE: [&str; 3] = [
+    "SET sql_mode = 'ALLOW_INVALID_DATES'",
+    "CREATE TABLE posts (id INT PRIMARY KEY, title VARCHAR(50), \
+     published DATETIME NOT NULL DEFAULT '0000-00-00 00:00:00', day DATE)",
+    "INSERT INTO posts (id, title, day) VALUES \
+     (1, 'first', '0000-00-00'), (2, 'it''s', '2024-00-00'), (3, NULL, NULL)",
+];
+
+/// A dump restores under a `sql_mode` that refuses zero dates, as MySQL's
+/// default does. The rest of the mode stays: an invalid date the server allows
+/// is kept, a value that does not fit is refused, and a script that is not a
+/// dump runs in the mode it always did.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn database_dump_restores_zero_dates() {
+    assert_eq!(required_env(""), "1", "set TABULARIS_TEST_MYSQL=1");
+    let host = required_env("_HOST");
+    let port: u16 = required_env("_PORT").parse().expect("valid MySQL port");
+    let username = required_env("_USER");
+    let password = required_env("_PASSWORD");
+    let options = MySqlConnectOptions::new()
+        .host(&host)
+        .port(port)
+        .username(&username)
+        .password(&password)
+        .ssl_mode(MySqlSslMode::Required);
+
+    tabularis_lib::drivers::registry::register_driver(mysql::MysqlDriver::new()).await;
+    for own_mode in [
+        None,
+        Some("TRADITIONAL"),
+        Some("TRADITIONAL,ANSI_QUOTES"),
+        Some("STRICT_TRANS_TABLES,NO_ZERO_DATE,NO_ZERO_IN_DATE,ALLOW_INVALID_DATES"),
+    ] {
+        let mut connection = MySqlConnection::connect_with(&options)
+            .await
+            .expect("cannot connect to the explicitly configured TLS test server");
+        let source = format!("tabularis_zero_date_{}", uuid::Uuid::new_v4().simple());
+        let target = format!("{source}_copy");
+        let params = ConnectionParams {
+            driver: "mysql".into(),
+            host: Some(host.clone()),
+            port: Some(port),
+            username: Some(username.clone()),
+            password: Some(password.clone()),
+            database: DatabaseSelection::Single(source.clone()),
+            ssl_mode: Some("required".into()),
+            startup_script: own_mode.map(|mode| format!("SET SESSION sql_mode = '{mode}'")),
+            ..Default::default()
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = runtime(temp.path(), &params);
+        let path = temp.path().join("dump.sql");
+        for database in [&source, &target] {
+            let sql = format!("CREATE DATABASE {}", quoted(database));
+            execute(&mut connection, &sql).await;
+        }
+
+        let outcome = AssertUnwindSafe(async {
+            execute(&mut connection, &format!("USE {}", quoted(&source))).await;
+            for sql in ZERO_DATE_FIXTURE {
+                execute(&mut connection, sql).await;
+            }
+            if own_mode.is_some_and(|mode| mode.contains("ALLOW_INVALID_DATES")) {
+                let sql = "INSERT INTO posts (id, day) VALUES (4, '2024-02-31')";
+                execute(&mut connection, sql).await;
+            }
+            // The triggers of a dump switch modes as well.
+            if own_mode.is_none() {
+                let sql = "CREATE TRIGGER stamp BEFORE INSERT ON posts FOR EACH ROW \
+                           SET NEW.title = TRIM(NEW.title)";
+                execute(&mut connection, sql).await;
+            }
+            let contents = |database: &str| {
+                let database = quoted(database);
+                [
+                    format!(
+                        "SELECT CAST(id AS CHAR), title, CAST(published AS CHAR), \
+                         CAST(day AS CHAR) FROM {database}.posts ORDER BY id"
+                    ),
+                    format!("SHOW CREATE TABLE {database}.posts"),
+                ]
+            };
+            let mut expected = Vec::new();
+            for sql in contents(&source) {
+                expected.push(text_rows(&mut connection, &sql).await);
+            }
+            assert_eq!(expected[0][0][2].as_deref(), Some("0000-00-00 00:00:00"));
+
+            dump(&runtime, &path, &["posts"]).await;
+            for database in [&source, &target] {
+                restore(&runtime, &path, database).await.expect("import");
+                for (sql, expected) in contents(database).iter().zip(&expected) {
+                    assert_eq!(&text_rows(&mut connection, sql).await, expected, "{sql}");
+                }
+            }
+
+            // What a server's default refuses depends on the server.
+            if own_mode.is_none() {
+                return;
+            }
+
+            // The same rows into a column that is too short for them.
+            let sql = format!(
+                "ALTER TABLE {}.posts MODIFY title VARCHAR(2)",
+                quoted(&target)
+            );
+            execute(
+                &mut connection,
+                &format!("DELETE FROM {}.posts", quoted(&target)),
+            )
+            .await;
+            execute(&mut connection, &sql).await;
+            let rows = std::fs::read_to_string(&path)
+                .unwrap()
+                .lines()
+                .filter(|line| {
+                    ["-- Tabularis Dump", "-- Database: ", "-- Date: ", "INSERT"]
+                        .iter()
+                        .any(|start| line.starts_with(start))
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let data_only = temp.path().join("data.sql");
+            std::fs::write(&data_only, rows + "\n").unwrap();
+            let error = restore(&runtime, &data_only, &target).await.unwrap_err();
+            assert!(error.contains("1406"), "{error}");
+
+            // Any other script keeps the mode it ran in, also when its first
+            // comment reads like a dump's. A dump is one with Windows line
+            // endings or compressed, too.
+            let sql = "DROP TABLE IF EXISTS days;\n\
+                       CREATE TABLE days (day DATE NOT NULL DEFAULT '0000-00-00');\n";
+            let header = "-- Tabularis Dump\n-- Database: shop\n-- Date: 2026-12-01\n\n";
+            let windows = header.replace('\n', "\r\n");
+            for (header, gzip, is_dump) in [
+                ("", false, false),
+                ("-- Tabularis Dump of last year\n", false, false),
+                ("-- Tabularis Dump\n-- Database: shop\n", false, false),
+                (header, false, true),
+                (windows.as_str(), false, true),
+                (header, true, true),
+            ] {
+                let script = temp
+                    .path()
+                    .join(if gzip { "script.sql.gz" } else { "script.sql" });
+                let contents = format!("{header}{sql}").into_bytes();
+                let contents = if gzip {
+                    let mut encoder =
+                        flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+                    std::io::Write::write_all(&mut encoder, &contents).unwrap();
+                    encoder.finish().unwrap()
+                } else {
+                    contents
+                };
+                std::fs::write(&script, contents).unwrap();
+                let restored = restore(&runtime, &script, &target).await;
+                match (is_dump, &restored) {
+                    (true, Ok(())) => {}
+                    (false, Err(error)) if error.contains("1067") => {}
+                    _ => panic!("{header:?} gzip: {gzip}: {restored:?}"),
+                }
+            }
+        })
+        .catch_unwind()
+        .await;
+
+        for database in [&source, &target] {
+            close_pool(&ConnectionParams {
+                connection_id: Some("mysql".into()),
+                database: DatabaseSelection::Single(database.clone()),
+                ..params.clone()
+            })
+            .await;
+            let sql = format!("DROP DATABASE IF EXISTS {}", quoted(database));
+            execute(&mut connection, &sql).await;
+        }
+        connection.close().await.expect("close fixture connection");
+        if let Err(panic) = outcome {
+            eprintln!("own sql_mode: {own_mode:?}");
+            std::panic::resume_unwind(panic);
+        }
+    }
+}
+
 /// A trigger created with the database in its name (`CREATE TRIGGER src.trg ...
 /// ON src.tbl`) restores into the database that receives the dump, not the
 /// source. MySQL 5.7 and MariaDB keep that qualifier in `SHOW CREATE TRIGGER`,
@@ -1309,6 +1495,7 @@ async fn pool_leftovers(
     params: &ConnectionParams,
     observer: &mut MySqlConnection,
     database: &str,
+    sql_mode: &str,
 ) -> Vec<String> {
     execute(observer, &format!("DELETE FROM {}.edits", quoted(database))).await;
     let pool = get_mysql_pool(params).await.expect("pool");
@@ -1318,17 +1505,19 @@ async fn pool_leftovers(
     }
     let mut leftovers = Vec::new();
     for (id, connection) in held.iter_mut().enumerate() {
-        let flags: (i64, i64, i64, i64) = sqlx::query_as(
+        let flags: (i64, i64, i64, i64, String) = sqlx::query_as(
             "SELECT CAST(@@autocommit AS SIGNED), CAST(@@foreign_key_checks AS SIGNED), \
-             CAST(@@unique_checks AS SIGNED), CAST(@from_file IS NULL AS SIGNED)",
+             CAST(@@unique_checks AS SIGNED), CAST(@from_file IS NULL AS SIGNED), \
+             @@SESSION.sql_mode",
         )
         .fetch_one(&mut **connection)
         .await
         .expect("read the session");
-        if flags != (1, 1, 1, 1) {
+        if flags != (1, 1, 1, 1, sql_mode.to_string()) {
             leftovers.push(format!(
-                "autocommit={} foreign_key_checks={} unique_checks={} file_variable_unset={}",
-                flags.0, flags.1, flags.2, flags.3
+                "autocommit={} foreign_key_checks={} unique_checks={} file_variable_unset={} \
+                 sql_mode={}",
+                flags.0, flags.1, flags.2, flags.3, flags.4
             ));
         }
         sqlx::query(&format!("INSERT INTO edits VALUES ({id})"))
@@ -1400,6 +1589,10 @@ async fn database_import_leaves_no_session_state_in_the_pool() {
             ),
         )
         .await;
+        let sql_mode: String = sqlx::query_scalar("SELECT @@SESSION.sql_mode")
+            .fetch_one(&get_mysql_pool(&params).await.expect("pool"))
+            .await
+            .expect("read the mode");
         let state = DumpCancellationState::default();
         let import = |name: &str, sql: &str| {
             let path = temp.path().join(name);
@@ -1418,11 +1611,11 @@ async fn database_import_leaves_no_session_state_in_the_pool() {
 
         let failed = import(
             "failed.sql",
-            "SET @from_file = 1;\nSELECT * FROM table_that_does_not_exist;\n",
+            "-- Tabularis Dump\n-- Database: x\n-- Date: x\nSET @from_file = 1;\nSELECT * FROM table_that_does_not_exist;\n",
         )
         .await;
         assert!(failed.is_err());
-        let after_failure = pool_leftovers(&params, &mut observer, &database).await;
+        let after_failure = pool_leftovers(&params, &mut observer, &database, &sql_mode).await;
 
         let cancel = async {
             let sql = format!(
@@ -1442,16 +1635,19 @@ async fn database_import_leaves_no_session_state_in_the_pool() {
             cancel_job(&state, None, JobKind::Import, "mysql").expect("cancel");
         };
         let (cancelled, ()) = tokio::join!(
-            import("cancelled.sql", "SET @from_file = 1;\nSELECT SLEEP(3);\n"),
+            import(
+                "cancelled.sql",
+                "-- Tabularis Dump\n-- Database: x\n-- Date: x\nSET @from_file = 1;\nSELECT SLEEP(3);\n",
+            ),
             cancel
         );
         assert_eq!(cancelled, Err("Import cancelled".to_string()));
-        let after_cancel = pool_leftovers(&params, &mut observer, &database).await;
+        let after_cancel = pool_leftovers(&params, &mut observer, &database, &sql_mode).await;
 
-        import("ok.sql", "SET @from_file = 1;\n")
+        import("ok.sql", "-- Tabularis Dump\n-- Database: x\n-- Date: x\nSET @from_file = 1;\n")
             .await
             .expect("import");
-        let after_success = pool_leftovers(&params, &mut observer, &database).await;
+        let after_success = pool_leftovers(&params, &mut observer, &database, &sql_mode).await;
 
         let none = Vec::<String>::new();
         assert_eq!(
