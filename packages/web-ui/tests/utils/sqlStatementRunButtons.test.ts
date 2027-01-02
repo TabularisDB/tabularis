@@ -128,6 +128,19 @@ describe('sqlStatementRunButtons', () => {
             ['several leading comments', '-- a\n/* b */ -- c\nSELECT 1;', 'postgres', 18],
             ['MySQL hash comment', '# note\nSELECT 1;', 'mysql', 7],
             ['comment on the same line', '/* x */ SELECT 1;', 'postgres', 8],
+            [
+                'PostgreSQL nested block comment',
+                '/* outer\n /* inner */\n still outer */\nSELECT 1;',
+                'postgres',
+                38,
+            ],
+            [
+                'MSSQL nested block comment',
+                '/* outer /* inner */ still outer */\nSELECT 1;',
+                'mssql',
+                36,
+            ],
+            ['MySQL flat block comment', '/* outer /* inner */ SELECT 1;', 'mysql', 21],
         ])('skips to the code: %s', (_name, sql, dialect, expected) => {
             const [statement] = splitBatches(sql, dialect);
             expect(getStatementCodeStart(sql, statement, dialect)).toBe(expected);

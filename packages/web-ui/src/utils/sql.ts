@@ -9,7 +9,7 @@ import {
     stripLeadingComments,
     isExplainable,
 } from './sqlSplitter';
-import {leadingKeyword} from './sqlSplitter/classify';
+import {leadingKeyword, type LeadingCommentOptions} from './sqlSplitter/classify';
 import {maskNonCode} from './queryParameters';
 
 export type SqlDialect = Dialect;
@@ -66,6 +66,23 @@ const TRIPLE_QUOTED_BACKSLASH: SqlSyntaxSource = {
     },
 };
 
+const TRIPLE_QUOTED_NESTED_COMMENTS: SqlSyntaxSource = {
+    ...TRIPLE_QUOTED_BACKSLASH,
+    options: {
+        ...TRIPLE_QUOTED_BACKSLASH.options,
+        nestedBlockComments: true,
+    },
+};
+
+const POSTGRES_HASH_COMMENTS: SqlSyntaxSource = {
+    dialect: 'postgres',
+    declared: true,
+    options: {
+        ...dialectOptions('postgres'),
+        hashComments: true,
+    },
+};
+
 const MASK_DIALECTS: readonly DialectInput[] = [
     'postgres',
     'mysql',
@@ -73,7 +90,16 @@ const MASK_DIALECTS: readonly DialectInput[] = [
     'sqlite',
     'oracle',
     TRIPLE_QUOTED_BACKSLASH,
+    TRIPLE_QUOTED_NESTED_COMMENTS,
+    POSTGRES_HASH_COMMENTS,
     'generic',
+];
+
+const LEADING_COMMENT_PROFILES: readonly LeadingCommentOptions[] = [
+    {hashComments: false, nestedBlockComments: false},
+    {hashComments: true, nestedBlockComments: false},
+    {hashComments: false, nestedBlockComments: true},
+    {hashComments: true, nestedBlockComments: true},
 ];
 
 /**
@@ -87,10 +113,10 @@ const MASK_DIALECTS: readonly DialectInput[] = [
  * helpers rather than in the plan analysis package.
  */
 export function isDataModifyingQuery(query: string): boolean {
-    // The dialect is unknown: a statement modifies data if it does under either
-    // reading of a leading `#` (a MySQL comment, or code elsewhere).
-    return [false, true].some((hashComments) => {
-        const keyword = leadingKeyword(query, {hashComments});
+    // The dialect is unknown: a statement modifies data if it does under any
+    // reading of leading `#` comments or nested block comments.
+    return LEADING_COMMENT_PROFILES.some((options) => {
+        const keyword = leadingKeyword(query, options);
         if (DATA_MODIFYING_KEYWORDS.has(keyword)) return true;
         if (keyword === 'SELECT') return matchesOutsideStrings(query, SELECT_INTO_RE);
         if (keyword === 'WITH') return matchesOutsideStrings(query, CTE_WRITE_RE);
@@ -309,8 +335,8 @@ export function getExplainableQueries(
  * falls back to the raw text when the statement is entirely comments
  * (so the label is never blank).
  */
-export function statementLabel(query: string): string {
-    return stripLeadingComments(query) || query;
+export function statementLabel(query: string, options: LeadingCommentOptions = {}): string {
+    return stripLeadingComments(query, options) || query;
 }
 
 /**

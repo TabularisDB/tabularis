@@ -9,7 +9,9 @@ export function supportsDmlPreview(capabilities?: DriverCapabilities | null): bo
 }
 
 export function previewableStatementKind(sql: string): DmlPreviewKind | null {
-    const keyword = leadingKeyword(sql);
+    // DML preview is PostgreSQL-only (`supportsDmlPreview`), where block
+    // comments nest.
+    const keyword = leadingKeyword(sql, {nestedBlockComments: true});
     if (keyword === 'UPDATE') return 'update';
     if (keyword === 'DELETE') return 'delete';
     return null;

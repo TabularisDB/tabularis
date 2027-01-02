@@ -26,6 +26,70 @@ describe('stripLeadingComments', () => {
     it('returns empty string for a comment-only input', () => {
         expect(stripLeadingComments('-- only comment')).toBe('');
         expect(stripLeadingComments('/* never closes')).toBe('');
+        expect(stripLeadingComments('/*/ SELECT 1')).toBe('');
+    });
+});
+
+describe('nested block comments', () => {
+    it('closes at the first */ by default (MySQL, SQLite, Oracle)', () => {
+        expect(stripLeadingComments('/* outer /* inner */ SELECT 1')).toBe('SELECT 1');
+        expect(stripLeadingComments('/* outer /* inner */ still outer */ SELECT 1')).toBe(
+            'still outer */ SELECT 1',
+        );
+        expect(leadingKeyword('/* outer /* inner */ still outer */ SELECT 1')).toBe('STILL');
+    });
+
+    it('tracks nesting depth when nestedBlockComments is enabled', () => {
+        const opts = {nestedBlockComments: true};
+        expect(stripLeadingComments('/* outer /* inner */ still outer */ SELECT 1', opts)).toBe(
+            'SELECT 1',
+        );
+        expect(stripLeadingComments('/**/ SELECT 1', opts)).toBe('SELECT 1');
+        expect(stripLeadingComments('/***/ SELECT 1', opts)).toBe('SELECT 1');
+        expect(stripLeadingComments('/*/**/*/ SELECT 1', opts)).toBe('SELECT 1');
+        expect(stripLeadingComments('/*/***/ SELECT 1', opts)).toBe('');
+        expect(stripLeadingComments('/*/***/ SELECT 1')).toBe('SELECT 1');
+        expect(stripLeadingComments('/*/*/ SELECT 1', opts)).toBe('');
+        expect(stripLeadingComments('/*/*/ SELECT 1')).toBe('SELECT 1');
+        expect(stripLeadingComments('/* outer /* inner */ SELECT 1', opts)).toBe('');
+        expect(stripLeadingComments('/*/*/*/ SELECT 1', opts)).toBe('');
+        expect(
+            stripLeadingComments('/* a /* b */ c */ # d\nSELECT 1', {
+                hashComments: true,
+                nestedBlockComments: true,
+            }),
+        ).toBe('SELECT 1');
+        expect(leadingKeyword('( /* a /* b */ c */ SELECT 1 )', opts)).toBe('SELECT');
+        expect(isSelect('/* outer /* inner */ still outer */ SELECT 1', opts)).toBe(true);
+        expect(returnsResultSet('/* outer /* inner */ still outer */ SELECT 1', opts)).toBe(true);
+        expect(isExplainable('/* outer /* inner */ still outer */ DELETE FROM t', opts)).toBe(true);
+    });
+
+    it('classifies PostgreSQL and MSSQL statements behind nested block comments', () => {
+        for (const dialect of ['postgres', 'mssql'] as const) {
+            const [selectStmt] = splitStatements(
+                '/* outer /* inner */ still outer */ SELECT * FROM t',
+                dialect,
+            );
+            expect(selectStmt.isSelect).toBe(true);
+            expect(selectStmt.returnsResultSet).toBe(true);
+            expect(selectStmt.isExplainable).toBe(true);
+
+            const [deleteStmt] = splitStatements(
+                '/* outer /* inner */ still outer */ DELETE FROM t',
+                dialect,
+            );
+            expect(deleteStmt.isSelect).toBe(false);
+            expect(deleteStmt.returnsResultSet).toBe(false);
+            expect(deleteStmt.isExplainable).toBe(true);
+        }
+    });
+
+    it('keeps non-nested block comment classification for MySQL', () => {
+        const [stmt] = splitStatements('/* outer /* inner */ SELECT * FROM t', 'mysql');
+        expect(stmt.isSelect).toBe(true);
+        expect(stmt.returnsResultSet).toBe(true);
+        expect(stmt.isExplainable).toBe(true);
     });
 });
 

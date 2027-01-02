@@ -206,6 +206,30 @@ describe('SqlCellResult row count check', () => {
         expect(badge()).toHaveTextContent(`${C}.passed {"observed":0,"expected":"0"}`);
     });
 
+    it('uses the cell dialect for nested block-comment row count verdicts and stays conservative without one', () => {
+        const sql = "/* outer /* inner */ don't */ SELECT * FROM t WHERE false";
+        const empty: QueryResult = {columns: [], rows: [], affected_rows: 0};
+
+        const {rerender, onRowCountCheckChange} = renderCheck({
+            result: empty,
+            sql,
+            dialect: 'postgres',
+        });
+        expect(badge()).toHaveTextContent(`${C}.passed {"observed":0,"expected":"0"}`);
+
+        rerender(
+            <SqlCellResult
+                {...makeProps({
+                    result: empty,
+                    sql,
+                    rowCountCheck: {kind: 'zero'},
+                    onRowCountCheckChange,
+                })}
+            />,
+        );
+        expect(badge()).toHaveTextContent(`${C}.noResultSet`);
+    });
+
     it('offers the check on a result that has none yet, and shows no badge', () => {
         renderCheck({rowCountCheck: null});
         expect(header()).toHaveAttribute('aria-expanded', 'false');

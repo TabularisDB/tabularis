@@ -112,6 +112,15 @@ describe('evaluateRowCountCheck', () => {
             [noRows, '-- bump\nPRAGMA main.user_version=2;'],
             // MySQL: a `#` comment before a write.
             [noRows, '# archive\nUPDATE t SET x = 1 WHERE false'],
+            // PostgreSQL / MSSQL: a nested block comment before a write.
+            [noRows, '/* outer /* inner */ still outer */ UPDATE t SET x = 1 WHERE false'],
+            [noRows, "# don't\nWITH c AS (SELECT 1) /* a /* b ' c */ d ' e */ DELETE FROM t"],
+            // Flat-comment statements whose string literal contains `*/ SELECT 1`
+            // must not be misread as zero-row queries via nested comment parsing.
+            [noRows, "/* /* */ PRAGMA user_version = '*/ SELECT 1'"],
+            [noRows, "/* /* */ SET x = '*/ SELECT 1'"],
+            [noRows, '/* /* */ SET @x = "*/ SELECT 1"'],
+            [noRows, "/* /* */ SET x = q'[*/ SELECT 1]'"],
         ];
         for (const [result, sql] of cases) {
             for (const check of [zero, atLeastOne, exactly(0)]) {
@@ -121,12 +130,37 @@ describe('evaluateRowCountCheck', () => {
                 });
             }
         }
+        expect(
+            evaluateRowCountCheck(
+                zero,
+                noRows,
+                "/* /* */ PRAGMA user_version = '*/ SELECT 1'",
+                false,
+                'sqlite',
+            ),
+        ).toEqual({
+            status: 'inconclusive',
+            reason: 'noResultSet',
+        });
+        expect(
+            evaluateRowCountCheck(
+                zero,
+                noRows,
+                '/* outer /* inner */ still outer */ SELECT * FROM t WHERE false',
+                false,
+                'postgres',
+            ),
+        ).toEqual({
+            status: 'passed',
+            observed: 0,
+        });
     });
 
     it('counts an empty read as zero rows after a MySQL comment or as a pragma query', () => {
         const empty: QueryResult = {columns: [], rows: [], affected_rows: 0};
         for (const sql of [
             '# orphans\nSELECT * FROM t WHERE false',
+            '/* outer /* inner */ still outer */ SELECT * FROM t WHERE false',
             'PRAGMA foreign_key_check',
             "PRAGMA index_list('t')",
         ]) {

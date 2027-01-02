@@ -19,7 +19,8 @@ export function getStatementCodeStart(
 ): number {
     const {start, end} = statement.range;
     const slice = source.slice(start, end);
-    const code = stripLeadingComments(slice, {hashComments: optionsFor(dialect).hashComments});
+    const {hashComments, nestedBlockComments} = optionsFor(dialect);
+    const code = stripLeadingComments(slice, {hashComments, nestedBlockComments});
     return code ? start + slice.length - code.length : start;
 }
 

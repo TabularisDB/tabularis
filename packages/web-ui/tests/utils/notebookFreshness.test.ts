@@ -2,11 +2,13 @@ import {describe, expect, it} from 'vitest';
 import type {QueryResult} from '@/types/editor';
 import type {NotebookCell, NotebookParam} from '@/types/notebook';
 import {
+    displayedRunSyntax,
     findOutdatedNotebookResults,
     notebookRunContext,
     recordNotebookRunInputs,
     type NotebookRunContext,
 } from '@/utils/notebookFreshness';
+import {getRowCountCheckState} from '@/utils/notebookRowCountCheck';
 import {createConnectionTarget} from '@/utils/notebookCellConnection';
 import {resolveParams} from '@/utils/notebookParams';
 import {extractCellReferences} from '@/utils/notebookVariables';
@@ -352,5 +354,42 @@ describe('notebookRunContext', () => {
         expect(notebookRunContext({...base, resultPageSize: 25.7}).limit).toBe(25);
         expect(notebookRunContext({...base, resultPageSize: 0}).limit).toBe(100);
         expect(notebookRunContext({...base, resultPageSize: NaN}).limit).toBe(100);
+    });
+});
+
+describe('displayedRunSyntax', () => {
+    it('returns the recorded syntax of a displayed result so row count checks stay stable after disconnect', () => {
+        const mysqlTarget = createConnectionTarget({
+            connectionId: 'mysql-conn',
+            driver: 'mysql',
+            capabilities: null,
+        });
+        const closedTarget = createConnectionTarget({
+            connectionId: 'mysql-conn',
+            driver: null,
+            capabilities: null,
+            problem: 'closed',
+        });
+        const query = '# comment\nSELECT * FROM t WHERE false';
+        const result: QueryResult = {columns: [], rows: [], affected_rows: 0};
+        const cell = sql('c1', query, {connectionId: 'mysql-conn', result});
+        const runCtx = notebookRunContext({
+            target: mysqlTarget,
+            settings: '[]',
+            resultPageSize: 100,
+        });
+        recordNotebookRunInputs(
+            result,
+            {cell, sql: query, schema: undefined, prerequisites: []},
+            [cell],
+            runCtx,
+        );
+
+        const syntax = closedTarget.problem ? displayedRunSyntax(cell) : closedTarget.syntax;
+        expect(syntax).toEqual(mysqlTarget.syntax);
+        expect(
+            getRowCountCheckState({kind: 'zero'}, {sql: query, result, dialect: syntax}),
+        ).toEqual({status: 'passed', observed: 0});
+        expect(displayedRunSyntax(sql('unrecorded', query))).toBeUndefined();
     });
 });

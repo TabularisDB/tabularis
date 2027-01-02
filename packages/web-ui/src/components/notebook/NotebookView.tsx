@@ -66,6 +66,7 @@ import {
     type NotebookRunRequest,
 } from '@/utils/notebookExecutionPlan';
 import {
+    displayedRunSyntax,
     findOutdatedNotebookResults,
     matchesNotebookRunInputs,
     notebookRunContext,
@@ -1810,6 +1811,11 @@ function NotebookContent({
                                         cell.rowCountCheck
                                             ? prepareCheckedSql(cell.content.trim(), cell)
                                             : undefined
+                                    }
+                                    dialect={
+                                        targets[index].problem
+                                            ? displayedRunSyntax(cell)
+                                            : targets[index].syntax
                                     }
                                     onUpdate={(partial) => updateCell(cell.id, partial)}
                                     onDelete={() => {

@@ -5,6 +5,7 @@ import {supportsExplain} from '@/utils/driverCapabilities';
 import type {ResolvedQuery} from '@/utils/notebookVariables';
 import type {AliasChangeCheck, ReferenceSuggestion} from '@/utils/notebookAlias';
 import type {CellConnectionProblem} from '@/utils/notebookCellConnection';
+import type {DialectInput} from '@/utils/sqlSplitter';
 import {restoreFromHistory, getHistorySize} from '@/utils/notebookHistory';
 import {isCellIncludedInReport} from '@/utils/notebook';
 import {NotebookCellHeader} from './NotebookCellHeader';
@@ -62,6 +63,8 @@ interface NotebookCellWrapperProps {
     isInputPartial?: boolean;
     /** The cell's SQL with the notebook parameters filled in, for its row count check. */
     checkedSql?: string;
+    /** The cell's resolved SQL dialect, for dialect-aware row count checks. */
+    dialect?: DialectInput;
     dragHandleProps?: {
         onDragStart: (e: React.DragEvent) => void;
         onDragEnd: (e: React.DragEvent) => void;
@@ -225,6 +228,7 @@ export function NotebookCellWrapper(props: NotebookCellWrapperProps) {
         isInputOutdated,
         isInputPartial,
         checkedSql,
+        dialect,
     } = props;
     const toggleQueryPlan = () => onUpdate({isQueryPlanVisible: !cell.isQueryPlanVisible});
     return (
@@ -255,6 +259,7 @@ export function NotebookCellWrapper(props: NotebookCellWrapperProps) {
                     isInputOutdated={isInputOutdated}
                     isInputPartial={isInputPartial}
                     checkedSql={checkedSql}
+                    dialect={dialect}
                     connectionId={connectionId}
                     explainQuery={explainQuery}
                     explainError={explainError}

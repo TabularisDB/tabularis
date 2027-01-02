@@ -4,6 +4,7 @@ import {DataGrid} from '@/components/ui/DataGrid';
 import {ErrorDisplay} from '@/components/ui/ErrorDisplay';
 import type {QueryResult} from '@/types/editor';
 import type {CellChartConfig, CellKpiConfig, RowCountCheck} from '@/types/notebook';
+import type {DialectInput} from '@/utils/sqlSplitter';
 import {getRowCountCheckState} from '@/utils/notebookRowCountCheck';
 import {canRenderChart, buildDefaultChartConfig} from '@/utils/notebookChart';
 import {buildDefaultKpiConfig} from '@/utils/notebookKpi';
@@ -34,6 +35,8 @@ interface SqlCellResultProps {
     rowCountCheck?: RowCountCheck | null;
     /** The cell's SQL, to tell an empty result set from a statement without one. */
     sql?: string;
+    /** The cell's resolved SQL dialect, for dialect-aware row count classification. */
+    dialect?: DialectInput;
     onRowCountCheckChange?: (check: RowCountCheck | null) => void;
     isDisabled?: boolean;
     /** The output no longer matches the cell's SQL or the notebook parameters. */
@@ -61,6 +64,7 @@ export function SqlCellResult({
     onToggleKpiVisible,
     rowCountCheck,
     sql = '',
+    dialect,
     onRowCountCheckChange,
     isDisabled,
     isOutdated,
@@ -118,6 +122,7 @@ export function SqlCellResult({
                               isDisabled,
                               outdated: isOutdated,
                               partialInput: isInputPartial,
+                              dialect,
                           })
                         : null
                 }

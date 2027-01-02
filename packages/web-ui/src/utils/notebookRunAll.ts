@@ -249,6 +249,7 @@ export async function executeNotebookPlan(
                                 dialect,
                                 prepare,
                             ).size > 0,
+                            typeof dialect === 'function' ? dialect(node.cell) : dialect,
                         ),
                     });
                 }

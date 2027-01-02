@@ -48,6 +48,11 @@ function displayedRunInputs(cell: NotebookCell): RunInputs | undefined {
     return entry ? runInputs.get(entry) : undefined;
 }
 
+/** The SQL syntax recorded when the cell's displayed output ran, if any. */
+export function displayedRunSyntax(cell: NotebookCell): SqlSyntax | undefined {
+    return displayedRunInputs(cell)?.syntax;
+}
+
 export function notebookRunContext({
     target,
     settings,

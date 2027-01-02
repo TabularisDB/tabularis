@@ -354,9 +354,13 @@ function buildStatement(sql: string, group: FoldedGroup, options: DialectOptions
         .map((s) => sql.slice(s.start, s.end))
         .join('')
         .trim();
-    // A leading `#` line is a comment only where the dialect lexes it as one
-    // (MySQL/MariaDB); elsewhere it is code, e.g. PostgreSQL's `#` operator.
-    const keyword = leadingKeyword(text, {hashComments: options.hashComments});
+    // Match the dialect's comment rules (`#` comments in MySQL/MariaDB and
+    // nested block comments in PostgreSQL/T-SQL) so leading comments do not
+    // misclassify the statement.
+    const keyword = leadingKeyword(text, {
+        hashComments: options.hashComments,
+        nestedBlockComments: options.nestedBlockComments,
+    });
     const [start, end] = trimRange(sql, group.meaningful.start, group.meaningful.end);
     return {
         text,

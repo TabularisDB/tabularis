@@ -1,7 +1,9 @@
 import type {QueryResult} from '@/types/editor';
 import type {RowCountCheck, RowCountCheckVerdict} from '@/types/notebook';
 import {isDataModifyingQuery} from './sql';
-import {returnsResultSet, stripLeadingComments} from './sqlSplitter';
+import {maskNonCode} from './queryParameters';
+import {optionsFor, returnsResultSet, stripLeadingComments, type DialectInput} from './sqlSplitter';
+import type {LeadingCommentOptions} from './sqlSplitter/classify';
 import type {Tone} from './tones';
 
 /** Read a check from a notebook file. Anything it does not understand means no check. */
@@ -18,15 +20,51 @@ export function sanitizeRowCountCheck(raw: unknown): RowCountCheck | null {
 // `PRAGMA user_version = 1` sets a value and returns nothing, unlike `PRAGMA table_info(t)`.
 const PRAGMA_ASSIGNMENT_RE = /^PRAGMA\s+[^;=(]*=/i;
 
+const FLAT_COMMENT_PROFILES: readonly LeadingCommentOptions[] = [
+    {hashComments: false, nestedBlockComments: false},
+    {hashComments: true, nestedBlockComments: false},
+];
+
+const NESTED_COMMENT_PROFILES: readonly LeadingCommentOptions[] = [
+    {hashComments: false, nestedBlockComments: true},
+    {hashComments: true, nestedBlockComments: true},
+];
+
+const FLAT_BLOCK_COMMENT_DIALECTS: readonly DialectInput[] = ['sqlite', 'mysql', 'oracle'];
+
+function readsRowsWithOptions(sql: string, options: LeadingCommentOptions): boolean {
+    return (
+        returnsResultSet(sql, options) &&
+        !PRAGMA_ASSIGNMENT_RE.test(stripLeadingComments(sql, options))
+    );
+}
+
+// When the execution dialect is unknown, only allow nested-block-comment
+// inference when every flat-comment dialect leaves an unmatched `*/` outside
+// strings and comments. Otherwise a valid flat-comment statement such as
+// `/* /* */ PRAGMA user_version = '*/ SELECT 1'` stays inconclusive instead of
+// being misread as a zero-row query.
+function requiresNestedBlockComments(sql: string): boolean {
+    return FLAT_BLOCK_COMMENT_DIALECTS.every((dialect) => maskNonCode(sql, dialect).includes('*/'));
+}
+
 /**
- * Whether `sql` is a query that returns rows. The dialect is unknown here, so
- * a leading `#` is read both as a MySQL comment and as code.
+ * Whether `sql` is a query that returns rows. Uses the execution dialect's
+ * comment rules when known; otherwise checks leading `#` comments directly and
+ * applies nested block comments only when flat-comment dialects cannot parse
+ * the statement cleanly.
  */
-function readsRows(sql: string): boolean {
-    return [false, true].some(
-        (hashComments) =>
-            returnsResultSet(sql, {hashComments}) &&
-            !PRAGMA_ASSIGNMENT_RE.test(stripLeadingComments(sql, {hashComments})),
+function readsRows(sql: string, dialect?: DialectInput): boolean {
+    if (dialect !== undefined) {
+        const {hashComments, nestedBlockComments} = optionsFor(dialect);
+        return readsRowsWithOptions(sql, {hashComments, nestedBlockComments});
+    }
+    if (FLAT_COMMENT_PROFILES.some((options) => readsRowsWithOptions(sql, options))) {
+        return true;
+    }
+    return (
+        requiresNestedBlockComments(sql) &&
+        NESTED_COMMENT_PROFILES.some((options) => readsRowsWithOptions(sql, options))
     );
 }
 
@@ -46,13 +84,14 @@ export function evaluateRowCountCheck(
     sql: string,
     /** A referenced cell loaded only part of its rows, so this result proves nothing. */
     partialInput = false,
+    dialect?: DialectInput,
 ): RowCountCheckVerdict {
     // An empty SELECT can still have no columns, as on MySQL behind a bastion.
     // Only a read query counts as zero rows: the missing output of an UPDATE,
     // a CTE write or SELECT INTO never does.
     if (
         result.columns.length === 0 &&
-        (result.affected_rows > 0 || !readsRows(sql) || isDataModifyingQuery(sql))
+        (result.affected_rows > 0 || !readsRows(sql, dialect) || isDataModifyingQuery(sql))
     ) {
         return {status: 'inconclusive', reason: 'noResultSet'};
     }
@@ -101,6 +140,7 @@ export function getRowCountCheckState(
         isDisabled,
         outdated,
         partialInput,
+        dialect,
     }: {
         sql: string;
         result?: QueryResult | null;
@@ -108,6 +148,7 @@ export function getRowCountCheckState(
         isDisabled?: boolean;
         outdated?: boolean;
         partialInput?: boolean;
+        dialect?: DialectInput;
     },
 ): RowCountCheckState {
     // A disabled cell keeps its last output, but no run can confirm it.
@@ -116,7 +157,7 @@ export function getRowCountCheckState(
     if (error) return {status: 'error'};
     if (!result) return {status: 'notRun'};
     if (outdated) return {status: 'outdated'};
-    return evaluateRowCountCheck(check, result, sql, partialInput);
+    return evaluateRowCountCheck(check, result, sql, partialInput, dialect);
 }
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
