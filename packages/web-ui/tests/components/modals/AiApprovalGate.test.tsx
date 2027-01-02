@@ -1,4 +1,4 @@
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {AiApprovalGate} from '@/components/modals/AiApprovalGate';
 import {usePendingApprovals} from '@/hooks/useAiActivity';
@@ -147,6 +147,49 @@ describe('AiApprovalGate', () => {
 
         await waitFor(() => {
             expect(restoreWindowAlwaysOnTop).toHaveBeenCalledWith('approval-1');
+        });
+    });
+
+    it('restores an approval that arrived while the previous one was being restored', async () => {
+        vi.mocked(useSettings).mockReturnValue({
+            settings: {
+                mcpApprovalAlwaysOnTop: true,
+                mcpApprovalNotifySound: false,
+            },
+            isLoading: false,
+            isLanguageReady: true,
+            isLanguageSettled: true,
+            updateSetting: vi.fn(),
+        } as never);
+        const showPending = (...ids: string[]) =>
+            vi.mocked(usePendingApprovals).mockReturnValue({
+                pending: ids.map((id) => ({id, query: 'SELECT 1'})) as never[],
+                loading: false,
+                error: null,
+                refetch: vi.fn(),
+                decide,
+            });
+        let finishFirstRestore = () => {};
+        vi.mocked(restoreWindowAlwaysOnTop).mockReturnValueOnce(
+            new Promise<void>((resolve) => {
+                finishFirstRestore = resolve;
+            }),
+        );
+
+        const {rerender} = render(<AiApprovalGate />);
+        await waitFor(() => expect(focusWindowForApproval).toHaveBeenCalledWith('approval-1'));
+
+        showPending();
+        rerender(<AiApprovalGate />);
+        showPending('approval-2');
+        rerender(<AiApprovalGate />);
+        await waitFor(() => expect(focusWindowForApproval).toHaveBeenCalledWith('approval-2'));
+        await act(async () => finishFirstRestore());
+
+        showPending();
+        rerender(<AiApprovalGate />);
+        await waitFor(() => {
+            expect(restoreWindowAlwaysOnTop).toHaveBeenLastCalledWith('approval-2');
         });
     });
 
