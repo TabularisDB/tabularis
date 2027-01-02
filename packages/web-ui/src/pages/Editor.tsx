@@ -24,6 +24,7 @@ import {
 } from '@/utils/clipboard';
 import {onActivationKey, isTypingTarget} from '@/utils/keyboardEvents';
 import {
+    exportShortensBlobs,
     formatResultForExport,
     defaultExportScope,
     hasUnloadedRows,
@@ -7044,16 +7045,30 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         setExportState((prev) => ({...prev, isOpen: false}));
     }, []);
 
-    const getLoadedRowsWarning = (result: QueryResult): string | undefined => {
+    const getShortenedBlobsWarning = (
+        result: QueryResult,
+        format: EditorExportFormat,
+    ): string | undefined =>
+        exportShortensBlobs(result.rows, format)
+            ? t('editor.exportShortenedBlobsWarning')
+            : undefined;
+
+    const getLoadedRowsWarning = (
+        result: QueryResult,
+        format: EditorExportFormat,
+    ): string | undefined => {
+        const blobsWarning = getShortenedBlobsWarning(result, format);
         const limit = getLoadedRowsExportLimit(result);
-        if (!limit) return undefined;
+        if (!limit) return blobsWarning;
         const loaded = limit.loadedRows.toLocaleString();
-        return limit.totalRows === null
-            ? t('editor.exportLoadedRowsWarningUnknownTotal', {loaded})
-            : t('editor.exportLoadedRowsWarning', {
-                  loaded,
-                  total: limit.totalRows.toLocaleString(),
-              });
+        const rowsWarning =
+            limit.totalRows === null
+                ? t('editor.exportLoadedRowsWarningUnknownTotal', {loaded})
+                : t('editor.exportLoadedRowsWarning', {
+                      loaded,
+                      total: limit.totalRows.toLocaleString(),
+                  });
+        return blobsWarning ? `${rowsWarning} ${blobsWarning}` : rowsWarning;
     };
 
     const handleExportLoadedRows = async (result: QueryResult, format: ResultExportFormat) => {
@@ -7061,7 +7076,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
         const extension = format === 'markdown' ? 'md' : format;
         try {
-            const warningMessage = getLoadedRowsWarning(result);
+            const warningMessage = getLoadedRowsWarning(result, format);
 
             const fileName = buildExportFileName({
                 tableName: activeTab.type === 'table' ? activeTab.activeTable : null,
@@ -7113,7 +7128,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         if (!activeTab) return;
 
         const {extension, filterName} = getExportFileType('xlsx');
-        const warningMessage = getLoadedRowsWarning(result);
+        const warningMessage = getLoadedRowsWarning(result, 'xlsx');
         const fileName = buildExportFileName({
             tableName: activeTab.type === 'table' ? activeTab.activeTable : null,
             extension,
@@ -7172,7 +7187,19 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const handleExportCommon = async (format: EditorExportFormat) => {
         if (!activeTab || !activeConnectionId || !activeExportResult) return;
 
-        const scope = resolveExportScope(activeExportResult, exportScope, canStreamActiveResult);
+        // After a remount only the editor buffer is left, which can hold other
+        // statements than the one that ran.
+        const shownStatementIsKnown = activeResultEntry
+            ? !activeResultEntry.snapshot
+            : (activeTab.type === 'table' && !!activeTab.activeTable) ||
+              lastRunQueryRef.current[activeTab.id] !== undefined;
+        const scope = resolveExportScope(
+            activeExportResult,
+            exportScope,
+            canStreamActiveResult,
+            format,
+            activeDriverIsBuiltin && shownStatementIsKnown,
+        );
         if (scope === 'loaded') {
             if (format === 'xlsx') {
                 await handleExportLoadedRowsXlsx(activeExportResult);
@@ -7231,7 +7258,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 rowsProcessed: 0,
                 fileName,
                 errorMessage: undefined,
-                warningMessage: undefined,
+                // A plugin sends shortened values to the backend as well.
+                warningMessage: activeDriverIsBuiltin
+                    ? undefined
+                    : getShortenedBlobsWarning(activeExportResult, format),
                 cancellable: true,
             });
             setExportMenuOpen(false);
@@ -9429,8 +9459,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 onClose={() => setIsQuerySelectionModalOpen(false)}
             />
             <ConfirmModal
-                key={dangerousQuery?.confirmationId}
                 isOpen={!!dangerousQuery}
+                confirmationId={dangerousQuery?.confirmationId}
                 onClose={() => resolveDangerousQuery(false)}
                 onConfirm={() => resolveDangerousQuery(true)}
                 title={t(

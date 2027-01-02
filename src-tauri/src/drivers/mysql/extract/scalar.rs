@@ -4,7 +4,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::temporal::format_mysql_datetime;
-use crate::drivers::common::{encode_blob, float4_to_json_f64, i64_to_json, u64_to_json};
+use crate::drivers::common::{float4_to_json_f64, i64_to_json, u64_to_json};
 
 pub(super) fn extract_decimal_value(
     row: &sqlx::mysql::MySqlRow,
@@ -45,6 +45,7 @@ pub(super) fn extract_fallback_value(
     row: &sqlx::mysql::MySqlRow,
     index: usize,
     effective_type: &str,
+    encode: fn(&[u8]) -> String,
 ) -> Option<serde_json::Value> {
     if effective_type == "FLOAT" {
         if let Ok(value) = row.try_get::<f32, _>(index) {
@@ -119,7 +120,7 @@ pub(super) fn extract_fallback_value(
         return Some(serde_json::Value::String(value.to_string()));
     }
     if let Ok(value) = row.try_get::<Vec<u8>, _>(index) {
-        return Some(serde_json::Value::String(encode_blob(&value)));
+        return Some(serde_json::Value::String(encode(&value)));
     }
 
     None

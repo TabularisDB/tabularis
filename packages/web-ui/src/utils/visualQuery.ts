@@ -231,6 +231,18 @@ export function generateSelectClause(columns: SelectedColumn[]): string {
 }
 
 /**
+ * The join type to write when `newId` is joined to the tables before it. A connection reads
+ * `source JOIN target`, so LEFT and RIGHT swap when its source is the table being joined.
+ */
+function joinTypeFor(edge: QueryEdge, newId: string): JoinEdgeData['joinType'] {
+    const joinType = edge.data?.joinType || 'INNER';
+    if (edge.source !== newId) return joinType;
+    if (joinType === 'LEFT') return 'RIGHT';
+    if (joinType === 'RIGHT') return 'LEFT';
+    return joinType;
+}
+
+/**
  * Generates the FROM clause with JOINs
  */
 export function generateFromClause(
@@ -282,7 +294,7 @@ export function generateFromClause(
             item +=
                 conditions.length === 0
                     ? `\nCROSS JOIN ${tableList[newIndex]}`
-                    : `\n${conditionEdges[0].data?.joinType || 'INNER'} JOIN ${tableList[newIndex]} ON ${conditions.join(' AND ')}`;
+                    : `\n${joinTypeFor(conditionEdges[0], newId)} JOIN ${tableList[newIndex]} ON ${conditions.join(' AND ')}`;
             processedNodes.add(newId);
             remainingEdges = remainingEdges.filter((edge) => !newEdges.includes(edge));
         }

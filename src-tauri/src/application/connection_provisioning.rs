@@ -31,7 +31,7 @@ pub async fn execute_with_affected(
 ) -> Result<(Value, Vec<crate::application::AccessGrantSubject>), String> {
     // All machine writes are serialized, including their runtime cleanup.
     // Deterministic IDs also make retries after process restarts idempotent.
-    let _guard = state.provisioning_lock.lock().await;
+    let _guard = state.provisioning_lock.write().await;
     let file = load_file(runtime)?;
     let reference = match &command {
         ProvisionCommand::List => {

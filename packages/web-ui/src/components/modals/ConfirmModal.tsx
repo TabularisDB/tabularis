@@ -26,6 +26,8 @@ interface ConfirmModalProps {
      * message before confirming a destructive action.
      */
     confirmDelaySeconds?: number;
+    /** Changes when a new confirmation replaces the current one without closing the dialog. */
+    confirmationId?: number;
     /** Forwarded to the underlying Modal, e.g. to raise z-index above another modal. */
     overlayClassName?: string;
     /**
@@ -51,6 +53,7 @@ export const ConfirmModal = ({
     onConfirm,
     variant = 'danger',
     confirmDelaySeconds,
+    confirmationId,
     overlayClassName,
     initialFocus,
 }: ConfirmModalProps) => {
@@ -59,11 +62,10 @@ export const ConfirmModal = ({
     const messageId = useId();
     const [remaining, setRemaining] = useState(confirmDelaySeconds ?? 0);
 
-    // Reset the countdown whenever the modal transitions to open — done during
-    // render (React's recommended pattern) rather than in an effect.
-    const [prevOpen, setPrevOpen] = useState(isOpen);
-    if (isOpen !== prevOpen) {
-        setPrevOpen(isOpen);
+    // Reset during render so a new confirmation never inherits an enabled button.
+    const [previous, setPrevious] = useState({isOpen, confirmationId});
+    if (isOpen !== previous.isOpen || confirmationId !== previous.confirmationId) {
+        setPrevious({isOpen, confirmationId});
         setRemaining(isOpen ? (confirmDelaySeconds ?? 0) : 0);
     }
 
@@ -73,7 +75,7 @@ export const ConfirmModal = ({
             setRemaining((prev) => (prev <= 1 ? 0 : prev - 1));
         }, 1000);
         return () => clearInterval(interval);
-    }, [isOpen, confirmDelaySeconds]);
+    }, [isOpen, confirmDelaySeconds, confirmationId]);
 
     const dialogRef = useRef<HTMLDivElement>(null);
     const cancelRef = useRef<HTMLButtonElement>(null);
