@@ -87,19 +87,21 @@ export function exportShortensBlobs(rows: unknown[][], format: EditorExportForma
  * Binary values that the grid holds only in part are the exception: a complete
  * result is streamed after all if the file needs them in full. Only a paged
  * result qualifies, because the grid runs such a query again for each page
- * anyway. `streamsFullBlobs` is false for drivers that cut the values in the
- * streamed export too, and the backend doesn't know `sql-insert`.
+ * anyway. `canStreamFullBlobs` is false when that wouldn't give the values of
+ * the shown rows: the driver cuts them in the streamed export too, the pages
+ * come from a snapshot, or it isn't known which statement ran. The backend
+ * doesn't know `sql-insert`.
  */
 export function resolveExportScope(
     result: QueryResult,
     requested: ExportScope,
     canStream: boolean,
     format: EditorExportFormat,
-    streamsFullBlobs: boolean,
+    canStreamFullBlobs: boolean,
 ): ExportScope {
     if (!canStream) return 'loaded';
     if (hasUnloadedRows(result)) return requested;
-    return streamsFullBlobs &&
+    return canStreamFullBlobs &&
         result.pagination &&
         format !== 'sql-insert' &&
         exportShortensBlobs(result.rows, format)

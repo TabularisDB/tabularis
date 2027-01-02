@@ -7187,12 +7187,18 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const handleExportCommon = async (format: EditorExportFormat) => {
         if (!activeTab || !activeConnectionId || !activeExportResult) return;
 
+        // After a remount only the editor buffer is left, which can hold other
+        // statements than the one that ran.
+        const shownStatementIsKnown = activeResultEntry
+            ? !activeResultEntry.snapshot
+            : (activeTab.type === 'table' && !!activeTab.activeTable) ||
+              lastRunQueryRef.current[activeTab.id] !== undefined;
         const scope = resolveExportScope(
             activeExportResult,
             exportScope,
             canStreamActiveResult,
             format,
-            activeDriverIsBuiltin,
+            activeDriverIsBuiltin && shownStatementIsKnown,
         );
         if (scope === 'loaded') {
             if (format === 'xlsx') {

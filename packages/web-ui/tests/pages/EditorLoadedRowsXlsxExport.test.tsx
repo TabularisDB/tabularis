@@ -465,8 +465,30 @@ describe('Loaded rows with binary values cut to a preview', () => {
         mocks.driver = 'postgres';
     });
 
+    const entryTab = (snapshot?: QueryResult): Tab => {
+        const tab = blobTab();
+        const entry = {
+            id: 'entry-1',
+            queryIndex: 0,
+            query: 'SELECT id, data FROM files',
+            result: tab.result,
+            snapshot,
+            error: '',
+            executionTime: 3,
+            page: 1,
+            activeTable: 'files',
+            pkColumns: ['id'],
+        };
+        return {
+            ...tab,
+            query: 'SELECT id, data FROM files; DELETE FROM files',
+            results: [entry],
+            activeResultId: entry.id,
+        };
+    };
+
     it.each(['CSV', 'JSON', 'NDJSON'])('streams a complete result for %s', async (format) => {
-        await exportTo(format, blobTab());
+        await exportTo(format, entryTab());
 
         expect(streamedQueries()).toEqual(['SELECT id, data FROM files']);
         expect(writtenFiles()).toEqual([]);
@@ -480,6 +502,33 @@ describe('Loaded rows with binary values cut to a preview', () => {
         expect(streamedQueries()).toEqual([]);
         expect(writtenFiles()).toEqual([`id,data\n1,${whole}\n`]);
         expect(screen.getByTestId('export-modal')).not.toHaveTextContent(warning);
+    });
+
+    it('streams a complete table tab', async () => {
+        await exportTo('CSV', {...blobTab(), type: 'table', activeTable: 'files'});
+
+        expect(streamedQueries()).toHaveLength(1);
+        expect(streamedQueries()[0]).toContain('files');
+    });
+
+    it('never runs the editor buffer when the shown statement is unknown', async () => {
+        // As after a visit to the settings: the result is kept, the last run isn't.
+        await exportTo('CSV', {
+            ...blobTab(),
+            query: 'SELECT id, data FROM files; DELETE FROM files',
+        });
+
+        expect(streamedQueries()).toEqual([]);
+        expect(writtenFiles()).toEqual([`id,data\n1,${previewedBlob}\n`]);
+        expect(screen.getByTestId('export-modal')).toHaveTextContent(warning);
+    });
+
+    it('writes the captured rows of a batch snapshot', async () => {
+        await exportTo('CSV', entryTab(blobTab().result!));
+
+        expect(streamedQueries()).toEqual([]);
+        expect(writtenFiles()).toEqual([`id,data\n1,${previewedBlob}\n`]);
+        expect(screen.getByTestId('export-modal')).toHaveTextContent(warning);
     });
 
     it('warns instead of running a statement again that may write', async () => {
